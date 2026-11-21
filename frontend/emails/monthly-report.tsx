@@ -58,7 +58,7 @@ export default function MonthlyReport({
   matches = [],
   paymentsEnabled = false,
   unsubscribeUrl = "#",
-  platformUrl = "https://platform.metatron.id",
+  platformUrl = "https://kevin.metatron.id",
 }: MonthlyReportProps) {
   const founder = audience === "founder";
   const showUpgrade = tier === "free" && paymentsEnabled;

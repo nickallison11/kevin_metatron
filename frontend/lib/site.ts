@@ -2,4 +2,4 @@
 // founder's public /startups/[id] profile). Matches the convention already
 // used ad hoc in the weekly-matches cron routes.
 export const PUBLIC_URL =
-  process.env.NEXT_PUBLIC_PLATFORM_URL ?? "https://platform.metatron.id";
+  process.env.NEXT_PUBLIC_PLATFORM_URL ?? "https://kevin.metatron.id";

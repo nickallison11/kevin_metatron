@@ -193,7 +193,7 @@ pub struct TelegramAuthRequest {
 
 /// New accounts are refused until launch unless REGISTRATION_OPEN is set.
 fn registration_closed() -> (StatusCode, String) {
-    (StatusCode::FORBIDDEN, "Sign-ups open at launch. Join the waitlist at platform.metatron.id.".to_string())
+    (StatusCode::FORBIDDEN, "Sign-ups open at launch. Join the waitlist at kevin.metatron.id.".to_string())
 }
 
 fn require_registration_open(state: &AppState) -> Result<(), (StatusCode, String)> {

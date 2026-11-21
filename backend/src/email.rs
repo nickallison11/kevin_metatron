@@ -6,7 +6,7 @@ use serde_json::json;
 /// Production web app address. Templates and messages are written with it;
 /// `localize_links` points them at this environment's `FRONTEND_URL` instead
 /// (a no-op on production, where FRONTEND_URL is this same address).
-pub const PROD_FRONTEND_URL: &str = "https://platform.metatron.id";
+pub const PROD_FRONTEND_URL: &str = "https://kevin.metatron.id";
 
 static FRONTEND_URL: OnceLock<String> = OnceLock::new();
 
@@ -20,8 +20,8 @@ pub fn frontend_url() -> &'static str {
     FRONTEND_URL.get().map(String::as_str).unwrap_or(PROD_FRONTEND_URL)
 }
 
-/// Rewrites platform links and mentions (`https://platform.metatron.id/...` and
-/// bare `platform.metatron.id`) to this environment's frontend.
+/// Rewrites platform links and mentions (`https://kevin.metatron.id/...` and
+/// bare `kevin.metatron.id`) to this environment's frontend.
 pub fn localize_links(s: &str) -> String {
     let base = frontend_url();
     if base == PROD_FRONTEND_URL {
@@ -29,7 +29,7 @@ pub fn localize_links(s: &str) -> String {
     }
     let host = base.trim_start_matches("https://").trim_start_matches("http://");
     s.replace(PROD_FRONTEND_URL, base)
-        .replace("platform.metatron.id", host)
+        .replace("kevin.metatron.id", host)
 }
 
 /// Derives a plaintext fallback from one of our own HTML templates (not a
@@ -514,7 +514,7 @@ pub fn founder_invite_signup_notification_html(
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     };
-    let admin_profile_url = format!("https://platform.metatron.id/admin/users/{user_id}");
+    let admin_profile_url = format!("https://kevin.metatron.id/admin/users/{user_id}");
     shell_html(
         "Invite signup",
         &format!(
@@ -608,7 +608,7 @@ pub fn welcome_email_html(role: &str, weekly_matches: i64) -> String {
             r#"
 <p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. On the free plan:</p>
 {}<p style="margin:0 0 0 0;">
-  <a href="https://platform.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
+  <a href="https://kevin.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
 </p>
 "#,
             bullet_list_html(&items)
@@ -662,7 +662,7 @@ pub fn plan_started_email_html(plan_name: &str, includes: &[String], renews: &st
 <p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">You're on metatron {plan_name}. It includes:</p>
 {list}<p style="margin:0 0 16px 0;font-size:13px;color:#8888a0;">Renews {renews}. Your receipt comes separately from Stripe.</p>
 <p style="margin:0 0 0 0;">
-  <a href="https://platform.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
+  <a href="https://kevin.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
 </p>
 "#
         ),
@@ -703,14 +703,14 @@ pub fn password_changed_notice_html() -> String {
         "Your metatron password was changed",
         r#"
 <p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">This is a confirmation that your metatron password was changed. Other devices have been signed out.</p>
-<p style="margin:0 0 0 0;font-size:14px;color:#e8e8ed;">If you did not make this change, reset your password at <a href="https://platform.metatron.id/auth/forgot-password" style="color:#6c5ce7;text-decoration:none;">platform.metatron.id</a> and contact us at <a href="mailto:hello@metatron.id" style="color:#6c5ce7;text-decoration:none;">hello@metatron.id</a>.</p>
+<p style="margin:0 0 0 0;font-size:14px;color:#e8e8ed;">If you did not make this change, reset your password at <a href="https://kevin.metatron.id/auth/forgot-password" style="color:#6c5ce7;text-decoration:none;">kevin.metatron.id</a> and contact us at <a href="mailto:hello@metatron.id" style="color:#6c5ce7;text-decoration:none;">hello@metatron.id</a>.</p>
 "#,
     )
 }
 
 fn password_reset_email_html(token_hex: &str) -> String {
     let reset_url = format!(
-        "https://platform.metatron.id/auth/reset-password?token={}",
+        "https://kevin.metatron.id/auth/reset-password?token={}",
         token_hex
     );
     shell_html(
@@ -947,7 +947,7 @@ pub fn intro_founder_confirmation_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://platform.metatron.id/startup/profile" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Update your profile →</a>
+  <a href="https://kevin.metatron.id/startup/profile" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Update your profile →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
@@ -968,7 +968,7 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://platform.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
@@ -996,7 +996,7 @@ pub fn intro_accepted_founder_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://platform.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
+  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
@@ -1032,7 +1032,7 @@ pub fn intro_accepted_investor_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://platform.metatron.id/investor/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
+  <a href="https://kevin.metatron.id/investor/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
@@ -1050,7 +1050,7 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str) -> String {
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;line-height:1.7;">{escaped}</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Kevin will keep working to find the right investors for your raise.</p>
 <p style="margin:0 0 24px 0;">
-  <a href="https://platform.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
 "#
@@ -1064,7 +1064,7 @@ pub fn kevin_intro_suggestion_email_html(
     fit_reason: &str,
     draft_message: &str,
 ) -> String {
-    let dashboard_url = "https://platform.metatron.id/startup/matches";
+    let dashboard_url = "https://kevin.metatron.id/startup/matches";
     shell_html(
         "Kevin found a match — ready to send?",
         &format!(

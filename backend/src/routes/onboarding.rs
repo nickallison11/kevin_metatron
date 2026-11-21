@@ -15,7 +15,7 @@ pub(crate) async fn handle_messaging_onboarding(
     text: &str,
 ) -> Result<String, String> {
     if !state.registration_open {
-        return Ok("Hi, I'm Kevin from metatron. We're not open for sign-ups just yet. Join the waitlist at platform.metatron.id and we'll let you know the moment we launch.".to_string());
+        return Ok("Hi, I'm Kevin from metatron. We're not open for sign-ups just yet. Join the waitlist at kevin.metatron.id and we'll let you know the moment we launch.".to_string());
     }
     onboarding_reply(state, channel, channel_id, text)
         .await
@@ -82,7 +82,7 @@ async fn onboarding_reply(
                         "Telegram"
                     };
                     return Ok(format!(
-                        "An account with {} already exists. Log in at platform.metatron.id and link your {} in Profile Settings.",
+                        "An account with {} already exists. Log in at kevin.metatron.id and link your {} in Profile Settings.",
                         text_lower, channel_label
                     ));
                 }
@@ -203,7 +203,7 @@ async fn onboarding_reply(
                     if let SqlxError::Database(db) = &e {
                         if db.code().as_deref() == Some("23505") {
                             return Ok(format!(
-                                "An account with {} already exists. Log in at platform.metatron.id.",
+                                "An account with {} already exists. Log in at kevin.metatron.id.",
                                 email
                             ));
                         }
@@ -246,7 +246,7 @@ async fn onboarding_reply(
             }
 
             "complete" => Ok(
-                "Your account is ready. Visit platform.metatron.id to complete your profile and start using Kevin."
+                "Your account is ready. Visit kevin.metatron.id to complete your profile and start using Kevin."
                     .to_string(),
             ),
 

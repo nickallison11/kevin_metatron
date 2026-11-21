@@ -90,7 +90,7 @@ BOT_PATH = Path("/root/wallet_bot.py")
 NADIRCLAW_MARKER = "NADIRCLAW_URL = 'http://localhost:8856/v1/chat/completions'"
 
 INSERT_AFTER = \"\"\"
-PLATFORM_URL = os.getenv('PLATFORM_URL', 'https://platform.metatron.id')
+PLATFORM_URL = os.getenv('PLATFORM_URL', 'https://kevin.metatron.id')
 PLATFORM_BOT_SECRET = os.getenv('PLATFORM_BOT_SECRET', '')
 platform_jwt_cache = {{}}
 \"\"\"

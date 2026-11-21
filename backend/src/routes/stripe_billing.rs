@@ -465,7 +465,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             &crate::email::plan_ended_email_html(
                 name,
                 &plan_includes(state, &role, "free"),
-                &format!("https://platform.metatron.id{base}/settings/subscription"),
+                &format!("https://kevin.metatron.id{base}/settings/subscription"),
             ),
         )
         .await;

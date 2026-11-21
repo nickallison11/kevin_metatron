@@ -38,7 +38,7 @@ export default function FounderWeeklyMatches({
   tier = "basic",
   matches = [],
   unsubscribeUrl = "#",
-  platformUrl = "https://platform.metatron.id",
+  platformUrl = "https://kevin.metatron.id",
   paymentsEnabled = false,
 }: FounderWeeklyMatchesProps) {
   const showUpgrade = tier === "free" && paymentsEnabled;

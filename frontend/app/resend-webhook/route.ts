@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "https://platform.metatron.id";
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "https://kevin.metatron.id";
 const RESEND_WEBHOOK_SECRET = process.env.RESEND_WEBHOOK_SECRET ?? "";
 const CRON_SECRET = process.env.CRON_SECRET ?? "";
 

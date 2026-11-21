@@ -67,7 +67,7 @@ pub async fn safe_get(url: &str, max_bytes: usize, allow_http: bool) -> Result<F
     let client = reqwest::Client::builder()
         .redirect(policy)
         .timeout(Duration::from_secs(30))
-        .user_agent("metatron-bot/1.0 (+https://platform.metatron.id)")
+        .user_agent("metatron-bot/1.0 (+https://kevin.metatron.id)")
         .build()
         .map_err(|_| "Couldn't download that.".to_string())?;
     let resp = client.get(url).send().await.map_err(|_| "Couldn't download that.".to_string())?;

@@ -103,7 +103,7 @@ pub(crate) fn free_limit_message(state: &AppState, limit: i32) -> String {
         ""
     };
     if state.payments_enabled {
-        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at platform.metatron.id/pricing for 200 messages/day."))
+        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at kevin.metatron.id/pricing for 200 messages/day."))
     } else {
         format!("You've used your {limit} daily Kevin messages across all channels.{reduced} They reset at midnight UTC.
 
@@ -2006,7 +2006,7 @@ pub(crate) async fn execute_kevin_tool(
                 notify.as_ref().and_then(|n| n.telegram_id.as_deref()).filter(|t| !t.is_empty()),
             ) {
                 let text = email::localize_links(&format!(
-                    "You have a new intro request from {} on metatron. Log in to platform.metatron.id to respond.",
+                    "You have a new intro request from {} on metatron. Log in to kevin.metatron.id to respond.",
                     requester_display
                 ));
                 let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
@@ -2177,7 +2177,7 @@ pub(crate) async fn execute_kevin_tool(
     </div>
     <p style="color:#8888a0;font-size:12px;text-align:center;margin:24px 0 0;line-height:1.6">
       — The metatron team &nbsp;·&nbsp;
-      <a href="https://platform.metatron.id" style="color:#6c5ce7;text-decoration:none">platform.metatron.id</a>
+      <a href="https://kevin.metatron.id" style="color:#6c5ce7;text-decoration:none">kevin.metatron.id</a>
     </p>
   </div>
 </body>
@@ -2445,7 +2445,7 @@ pub(crate) async fn execute_kevin_tool(
     </div>
     <p style="color:#8888a0;font-size:12px;text-align:center;margin:24px 0 0;line-height:1.6">
       — The metatron team &nbsp;·&nbsp;
-      <a href="https://platform.metatron.id" style="color:#6c5ce7;text-decoration:none">platform.metatron.id</a>
+      <a href="https://kevin.metatron.id" style="color:#6c5ce7;text-decoration:none">kevin.metatron.id</a>
     </p>
   </div>
 </body>

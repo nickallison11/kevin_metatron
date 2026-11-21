@@ -28,7 +28,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 /** Signup link on whichever site the connector is using (dev or production). */
 function referralLink(code: string) {
-  const origin = typeof window === "undefined" ? "https://platform.metatron.id" : window.location.origin;
+  const origin = typeof window === "undefined" ? "https://kevin.metatron.id" : window.location.origin;
   return `${origin}/auth/signup?ref=${code}`;
 }
 

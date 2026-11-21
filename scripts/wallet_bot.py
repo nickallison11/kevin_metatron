@@ -15,7 +15,7 @@ import time
 import requests
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-PLATFORM_URL = os.getenv("PLATFORM_URL", "https://platform.metatron.id")
+PLATFORM_URL = os.getenv("PLATFORM_URL", "https://kevin.metatron.id")
 BOT_SECRET = os.getenv("PLATFORM_BOT_SECRET", "")
 ELEVENLABS_KEY = os.getenv("ELEVENLABS_API_KEY", "")
 ELEVENLABS_VOICE = os.getenv("ELEVENLABS_VOICE_ID", "")
@@ -173,7 +173,7 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
         send_text(
             chat_id,
             "👋 You need a metatron account to chat with Kevin.\n\n"
-            "Sign up free at platform.metatron.id, then link your Telegram in Settings.",
+            "Sign up free at kevin.metatron.id, then link your Telegram in Settings.",
         )
         return
 
@@ -248,14 +248,14 @@ def main():
                         send_text(
                             chat_id,
                             "❌ That code is invalid or expired. Go to Settings on "
-                            "platform.metatron.id to get a new one.",
+                            "kevin.metatron.id to get a new one.",
                         )
                 else:
                     send_text(
                         chat_id,
                         "👋 Welcome to *metatron*!\n\n"
                         "I'm Kevin, your AI copilot for fundraising.\n\n"
-                        "To get started, sign up at platform.metatron.id and link your "
+                        "To get started, sign up at kevin.metatron.id and link your "
                         "Telegram in Settings.",
                     )
                 continue

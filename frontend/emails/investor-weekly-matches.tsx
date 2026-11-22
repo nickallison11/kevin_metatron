@@ -41,7 +41,7 @@ export default function InvestorWeeklyMatches({
   tier = "basic",
   matches = [],
   unsubscribeUrl = "#",
-  platformUrl = "https://platform.metatron.id",
+  platformUrl = "https://kevin.metatron.id",
   paymentsEnabled = false,
 }: InvestorWeeklyMatchesProps) {
   const showUpgrade = tier === "free" && paymentsEnabled;

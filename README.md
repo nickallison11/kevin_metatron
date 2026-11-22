@@ -3,7 +3,7 @@
 metatron connects founders, investors and connectors (ecosystem partners) through
 AI matching and warm introductions. Its assistant, **Kevin from metatron**, works over
 WhatsApp, Telegram and email, and over MCP from the user's own AI. The web platform
-lives at [platform.metatron.id](https://platform.metatron.id).
+lives at [kevin.metatron.id](https://kevin.metatron.id).
 
 ## Repository
 

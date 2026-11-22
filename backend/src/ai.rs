@@ -397,7 +397,7 @@ async fn complete_chat_openrouter(
         HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|e| e.to_string())?,
     );
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert("HTTP-Referer", HeaderValue::from_static("https://platform.metatron.id"));
+    headers.insert("HTTP-Referer", HeaderValue::from_static("https://kevin.metatron.id"));
     headers.insert("X-Title", HeaderValue::from_static("metatron Kevin"));
 
     let res = client

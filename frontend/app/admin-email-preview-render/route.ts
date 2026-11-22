@@ -8,7 +8,7 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
 const CRON_SECRET = process.env.CRON_SECRET ?? "";
 const PLATFORM_URL =
-  process.env.NEXT_PUBLIC_PLATFORM_URL ?? "https://platform.metatron.id";
+  process.env.NEXT_PUBLIC_PLATFORM_URL ?? "https://kevin.metatron.id";
 
 export async function POST(req: NextRequest) {
   const { template, userId } = await req.json();

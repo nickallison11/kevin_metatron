@@ -199,7 +199,7 @@ export default function SubscriptionInvoiceView({
         </div>
         <div className="my-6 border-t border-[var(--border)]" />
         <p className="text-center text-xs text-[var(--text-muted)]">
-          metatron · platform.metatron.id
+          metatron · kevin.metatron.id
         </p>
         <p className="mt-1 text-center text-xs text-[var(--text-muted)]">metatronAI</p>
       </div>

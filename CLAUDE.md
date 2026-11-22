@@ -12,7 +12,7 @@ Nick has spoken to founders across Africa, Asia, India, USA, Europe, LATAM, and 
 |---|---|
 | `metatrondao.io` | DAO / foundation layer (stays as-is, will become metatron foundation) |
 | `metatron.id` | Consumer product / Kevin landing page. Links to Kevin on Telegram/WhatsApp/email and to the platform |
-| `platform.metatron.id` | Web app (this repo replaces the legacy CRA version) |
+| `kevin.metatron.id` | Web app (this repo replaces the legacy CRA version) |
 | `agent.metatrondao.io` | OpenClaw web interface (stays as-is) |
 
 ## Repository Structure
@@ -151,7 +151,7 @@ The production server runs:
 - `openclaw` — web interface only (Telegram disabled)
 - `ipfs.py` — Pinata IPFS helper module
 - Whisper API Docker container (port 9000) — audio transcription
-- nginx serving platform.metatron.id (port 8080, `/var/www/platform`)
+- nginx serving kevin.metatron.id (port 8080, `/var/www/platform`)
 - Key data files: `/root/.metatron_profiles.json`, `/root/.metatron_investors.json`, `/root/.metatron_intros.json`
 - Env: `/root/.env` (contains `PINATA_JWT`, `ANTHROPIC_API_KEY`, etc.)
 

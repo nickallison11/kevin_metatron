@@ -185,7 +185,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         sqlx::query_as(
             r#"SELECT u.email, u.telegram_id, u.whatsapp_number, p.company_name,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END,
-                    u.first_name, u.last_name, u.shared_phone
+                    u.first_name, u.last_name, COALESCE(u.shared_phone, u.phone_number)
              FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1"#,
         )
         .bind(founder_user_id)
@@ -262,8 +262,8 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         // investor are on the same app, that app's native contact card is used
         // (WhatsApp `contacts` / Telegram `sendContact`); across apps (WhatsApp <->
         // Telegram) a native card is the wrong app's contact, so the details go as
-        // plain text instead. Phone is the founder's WhatsApp number, or the number
-        // they shared via the Telegram bot. Investors don't get the reverse (their own
+        // plain text instead. Phone is the founder's WhatsApp number, else the number
+        // they shared via the Telegram bot, else their sign-up phone number. Investors don't get the reverse (their own
         // card pushed to the founder) — the founder-facing block above stays email-only.
         let founder_on_whatsapp = f_wa.is_some();
         let founder_on_telegram = !founder_on_whatsapp && f_tg.is_some();

@@ -20,8 +20,12 @@ use crate::state::AppState;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_memos).post(generate_memo))
+        .route("/usage", get(memo_usage))
         .route("/:id", delete(delete_memo))
 }
+
+/// Free investors get this many memos a month; Basic and Pro are unlimited.
+const FREE_MEMOS_PER_MONTH: i64 = 3;
 
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
     tracing::error!("{e}");
@@ -42,15 +46,38 @@ struct GenerateMemoBody {
     founder_user_id: Uuid,
 }
 
-async fn get_investor_tier(state: &AppState, user_id: Uuid) -> Result<String, (StatusCode, String)> {
-    let tier: Option<String> = sqlx::query_scalar(
-        "SELECT investor_tier FROM investor_profiles WHERE user_id = $1",
+/// Memos written this calendar month, counted from the AI usage log so deleting
+/// a memo doesn't give the allowance back.
+async fn memos_this_month(state: &AppState, user_id: Uuid) -> Result<i64, (StatusCode, String)> {
+    sqlx::query_scalar(
+        r#"SELECT COUNT(*)::bigint FROM llm_usage
+           WHERE user_id = $1 AND feature = 'investment_memo'
+             AND created_at >= date_trunc('month', NOW())"#,
     )
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_one(&state.db)
     .await
-    .map_err(internal)?;
-    Ok(tier.unwrap_or_else(|| "free".to_string()))
+    .map_err(internal)
+}
+
+#[derive(Serialize)]
+struct MemoUsage {
+    used: i64,
+    /// None = unlimited.
+    limit: Option<i64>,
+}
+
+async fn memo_usage(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<MemoUsage>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    if user.role != "INVESTOR" {
+        return Err((StatusCode::FORBIDDEN, "investors only".to_string()));
+    }
+    let used = memos_this_month(&state, user.id).await?;
+    let limit = if user.is_basic || user.is_pro { None } else { Some(FREE_MEMOS_PER_MONTH) };
+    Ok(Json(MemoUsage { used, limit }))
 }
 
 async fn list_memos(
@@ -86,24 +113,11 @@ async fn generate_memo(
         return Err((StatusCode::FORBIDDEN, "investors only".to_string()));
     }
 
-    let tier = get_investor_tier(&state, user.id).await?;
-    if tier == "free" {
-        return Err((StatusCode::PAYMENT_REQUIRED, "upgrade to generate investment memos".to_string()));
-    }
-
-    if tier == "basic" {
-        let count: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*)::bigint FROM investment_memos
-               WHERE investor_user_id = $1
-               AND date_trunc('month', generated_at) = date_trunc('month', NOW())"#,
-        )
-        .bind(user.id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(internal)?;
-        if count >= 5 {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "5 memo limit reached for this month".to_string()));
-        }
+    if !user.is_basic && !user.is_pro && memos_this_month(&state, user.id).await? >= FREE_MEMOS_PER_MONTH {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("You've used your {FREE_MEMOS_PER_MONTH} free memos this month. Upgrade for unlimited memos."),
+        ));
     }
 
     let profile: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
@@ -120,7 +134,7 @@ async fn generate_memo(
 
     let pitch: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as(
-            "SELECT problem, solution, market_size, business_model, traction, funding_ask, use_of_funds FROM pitches WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1",
+            "SELECT problem, solution, market_size, business_model, traction, funding_ask, use_of_funds FROM pitches WHERE created_by = $1 ORDER BY updated_at DESC LIMIT 1",
         )
         .bind(body.founder_user_id)
         .fetch_optional(&state.db)

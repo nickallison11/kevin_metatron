@@ -498,6 +498,12 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
         _ => "20 Kevin messages a day".to_string(),
     };
     let paid = plan != "free";
+    // Network search limits from mcp.rs search_network.
+    let search_results = |plan: &str| match plan {
+        "pro" => "50 search results".to_string(),
+        "basic" => "20 search results with details".to_string(),
+        _ => "5 search results".to_string(),
+    };
     match role {
         "INVESTOR" => {
             let limit = match plan {
@@ -506,6 +512,13 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 _ => state.investor_match_limit_free,
             };
             let mut items = vec![per_week(limit, "founder"), messages];
+            if paid {
+                items.push("Strong-match alerts".to_string());
+                items.push("Unlimited investment memos".to_string());
+            } else {
+                items.push("3 investment memos a month".to_string());
+            }
+            items.push(search_results(plan));
             if plan == "pro" {
                 items.push("Call Intelligence".to_string());
             }
@@ -519,6 +532,10 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 _ => state.match_limit_free,
             };
             let mut items = vec![per_week(limit, "investor"), messages];
+            if paid {
+                items.push("Strong-match alerts".to_string());
+            }
+            items.push(search_results(plan));
             if plan == "pro" {
                 items.push("Call Intelligence".to_string());
             }

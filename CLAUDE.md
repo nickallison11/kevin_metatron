@@ -208,8 +208,12 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 | Kevin imports deck into profile | No | Yes | Yes |
 | Call Intelligence (incl. note-taker imports) | No | No | Yes (Pro only since 2026-11-05) |
 | Angel Score detail | Summary only | Full breakdown | Full breakdown |
+| Strong-match alerts | No | Yes | Yes |
+| Network search (`search_network`) | 5 results, basics | 20 results + details | 50 results + profile links |
+| Investment memos (investors) | 3/month | Unlimited | Unlimited |
+| Investor deal flow list | 10 startups | All | All |
 
-Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-landing `app/page.tsx`) list only what is built and enforced. Investor deal flow, pipeline and memos have no plan gate yet, so they are listed under Free.
+Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-landing `app/page.tsx`) list only what is built and enforced. The investor pipeline has no plan gate and is listed under Free. Memos are counted from `llm_usage` (feature `investment_memo`), so deleting a memo does not give the allowance back. Plan checks use `users.is_basic`/`is_pro`; the old `investor_profiles.investor_tier` column is no longer read for gating.
 
 ### Match Limits — Critical Rules
 - Match limits apply to **ALL roles equally** — founders AND investors see the same limits

@@ -326,7 +326,8 @@ def main():
                                 "✅ Your Telegram is now linked to your metatron account!\n\n"
                                 "You can now chat with Kevin here. What would you like to work on?",
                             )
-                            ask_for_phone(chat_id)
+                            # No phone prompt here: the contact card falls back to the
+                            # sign-up phone number. /phone still sets a different one.
                         else:
                             send_text(
                                 chat_id,

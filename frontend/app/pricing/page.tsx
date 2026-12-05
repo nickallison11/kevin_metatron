@@ -36,6 +36,8 @@ const basicFeatures = [
   "Everything in Free",
   "200 Kevin messages/day",
   "10 investor matches/week",
+  "Strong-match alerts",
+  "20 search results with details",
   "Kevin fills in your profile from your deck",
   "Full Angel Score breakdown",
 ];
@@ -44,6 +46,7 @@ const founderProFeatures = [
   "Everything in Basic",
   "Unlimited Kevin messages",
   "25 investor matches/week",
+  "50 search results",
   "Call recording + AI analysis",
 ];
 
@@ -51,7 +54,7 @@ const investorFreeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
   "20 Kevin messages/day",
   "Browse founder profiles + decks",
-  "Pipeline + investment memos",
+  "Pipeline + 3 investment memos/month",
   "1 founder match/week",
 ];
 
@@ -59,12 +62,16 @@ const investorBasicFeatures = [
   "Everything in Free",
   "200 Kevin messages/day",
   "10 founder matches/week",
+  "Strong-match alerts",
+  "Unlimited investment memos",
+  "20 search results with details",
 ];
 
 const investorProFeatures = [
   "Everything in Basic",
   "Unlimited Kevin messages",
   "25 founder matches/week",
+  "50 search results",
   "Call recording + AI analysis",
 ];
 

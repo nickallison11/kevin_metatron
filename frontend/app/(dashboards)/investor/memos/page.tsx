@@ -2,12 +2,14 @@
 
 import { UpgradeButton } from "@/components/upgrade/UpgradeProvider";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 type Memo = { id: string; founder_user_id: string; content: string; generated_at: string; company_name: string | null };
 type Option = { id: string; name: string };
+/** limit null = unlimited (Basic and Pro). */
+type Usage = { used: number; limit: number | null };
 
 const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--card-shadow)]";
 const btn =
@@ -17,7 +19,7 @@ const btnPrimary =
 
 export default function InvestorMemosPage() {
   const { token, loading } = useAuth("INVESTOR");
-  const [tier, setTier] = useState<string | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [memos, setMemos] = useState<Memo[]>([]);
   const [options, setOptions] = useState<Option[]>([]);
   const [pick, setPick] = useState("");
@@ -28,14 +30,14 @@ export default function InvestorMemosPage() {
   const load = useCallback(async () => {
     if (!token) return;
     const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [ip, list, pipeline, matches, following] = await Promise.all([
-      get("/investor-profile"),
+    const [u, list, pipeline, matches, following] = await Promise.all([
+      get("/investment-memos/usage"),
       get("/investment-memos"),
       get("/investor-pipeline"),
       get("/kevin-matches"),
       get("/connections/following"),
     ]);
-    setTier((ip as { investor_tier?: string | null } | null)?.investor_tier ?? "free");
+    setUsage((u as Usage | null) ?? { used: 0, limit: 3 });
     setMemos(Array.isArray(list) ? (list as Memo[]) : []);
     // Startups you can write about: your pipeline, Kevin's matches and the ones you follow.
     const seen = new Map<string, string>();
@@ -53,10 +55,7 @@ export default function InvestorMemosPage() {
     void load();
   }, [load]);
 
-  const monthCount = useMemo(() => {
-    const thisMonth = new Date().toISOString().slice(0, 7);
-    return memos.filter((m) => m.generated_at?.startsWith(thisMonth)).length;
-  }, [memos]);
+  const usedUp = usage !== null && usage.limit !== null && usage.used >= usage.limit;
 
   async function draft() {
     if (!token || !pick) return;
@@ -72,6 +71,7 @@ export default function InvestorMemosPage() {
       const memo = (await res.json()) as Memo;
       setMemos((prev) => [memo, ...prev.filter((m) => m.id !== memo.id)]);
       setOpen(memo.id);
+      setUsage((cur) => (cur ? { ...cur, used: cur.used + 1 } : cur));
       setMsg({ ok: true, text: `Memo for ${memo.company_name ?? "the startup"} is ready.` });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Kevin couldn't write that memo." });
@@ -106,15 +106,19 @@ export default function InvestorMemosPage() {
             <h1 className="text-[28px] font-semibold tracking-tight">Investment memos</h1>
             <p className="text-sm text-[var(--text-muted)]">Kevin drafts a first memo from the startup&apos;s pitch, deck and Angel Score.</p>
           </div>
-          {tier === "basic" && <span className="text-sm text-[var(--text-muted)]">{monthCount} of 5 memos this month</span>}
+          {usage?.limit != null && (
+            <span className="text-sm text-[var(--text-muted)]">
+              {Math.min(usage.used, usage.limit)} of {usage.limit} free memos this month
+            </span>
+          )}
         </header>
 
-        {tier === null ? (
+        {usage === null ? (
           <p className="text-sm text-[var(--text-muted)]">Loading…</p>
-        ) : tier === "free" ? (
+        ) : usedUp ? (
           <section className={`${card} flex flex-col items-start gap-3 p-6`}>
-            <h2 className="text-lg font-semibold">Memos are on Basic and Pro</h2>
-            <p className="text-sm text-[var(--text-muted)]">Kevin writes a structured first memo for any startup: market, model, traction, team, risks and a recommendation.</p>
+            <h2 className="text-lg font-semibold">Free memos used for this month</h2>
+            <p className="text-sm text-[var(--text-muted)]">Basic and Pro include unlimited memos.</p>
             <UpgradeButton className={btnPrimary}>Upgrade to Basic</UpgradeButton>
           </section>
         ) : (
@@ -148,7 +152,7 @@ export default function InvestorMemosPage() {
         )}
 
         {memos.length === 0 ? (
-          tier !== "free" && tier !== null && <p className="text-sm text-[var(--text-muted)]">No memos yet.</p>
+          usage !== null && <p className="text-sm text-[var(--text-muted)]">No memos yet.</p>
         ) : (
           <div className="flex flex-col gap-3">
             {memos.map((m) => {

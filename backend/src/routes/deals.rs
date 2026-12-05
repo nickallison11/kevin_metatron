@@ -49,7 +49,7 @@ async fn list_startups(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
-    let AuthedUser { id: investor_id, .. } =
+    let AuthedUser { id: investor_id, is_basic, is_pro, .. } =
         require_role(&state, bearer.token(), &["INVESTOR"]).await?;
 
     let inv = sqlx::query_as::<_, InvestorFilter>(
@@ -60,14 +60,7 @@ async fn list_startups(
     .await
     .map_err(internal)?;
 
-    let investor_tier: String = sqlx::query_scalar(
-        "SELECT COALESCE(investor_tier, 'free') FROM investor_profiles WHERE user_id = $1",
-    )
-    .bind(investor_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?
-    .unwrap_or_else(|| "free".to_string());
+    let investor_tier = if is_pro { "pro" } else if is_basic { "basic" } else { "free" };
 
     let mut startups = sqlx::query_as::<_, StartupCard>(
         r#"

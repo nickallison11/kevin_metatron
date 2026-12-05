@@ -13,12 +13,15 @@ export default function TermsPage() {
             ← metatron.id
           </Link>
           <h1 className="mt-4 text-3xl font-semibold">Terms of Service</h1>
-          <p className="mt-2 text-sm text-[var(--text-muted)]">Last updated: 30 October 2026</p>
+          <p className="mt-2 text-sm text-[var(--text-muted)]">Last updated: 5 December 2026</p>
         </div>
 
         <Section title="1. About metatron">
           <p>
             metatron (metatron.id) is an AI-powered network that connects founders, investors, and ecosystem partners globally.
+            metatron is operated by metatron Labs, the trading name of Andrew Nicholas Allison, a sole trader in
+            Austria (Obermayrstraße 5/4, 4240 Freistadt, Austria; see the{" "}
+            <a href="https://metatron.id/impressum" className="text-metatron-accent hover:underline">Impressum</a>).
             By creating an account you agree to these Terms of Service (&ldquo;Terms&rdquo;) and our{" "}
             <Link href="/privacy" className="text-metatron-accent hover:underline">
               Privacy Policy
@@ -128,9 +131,15 @@ export default function TermsPage() {
 
         <Section title="10. Plans and billing">
           <p>
-            Paid plans (Basic and Pro) are billed monthly or yearly through Stripe and renew automatically. You can cancel
-            at any time; cancellation takes effect at the end of the current billing period. We don&apos;t refund partial
-            periods.
+            Paid plans (Basic and Pro) are billed monthly or yearly in USD or EUR by card through Stripe. Prices are
+            shown before checkout; any applicable VAT is added on top. Plans renew automatically until cancelled. You
+            can change plan or cancel at any time under Billing; cancellation takes effect at the end of the current
+            billing period. We don&apos;t refund partial periods.
+          </p>
+          <p>
+            If you are a consumer in the EU, you have a 14-day right to withdraw from a subscription. By starting a
+            paid plan you ask us to provide it immediately and acknowledge that you lose the right of withdrawal once
+            the service has been fully provided; if you withdraw earlier, you pay for the part already provided.
           </p>
         </Section>
 
@@ -156,7 +165,15 @@ export default function TermsPage() {
           </p>
         </Section>
 
-        <Section title="14. Contact">
+        <Section title="14. Governing law">
+          <p>
+            These Terms are governed by Austrian law, excluding its conflict-of-law rules and the UN Convention on
+            Contracts for the International Sale of Goods. If you are a consumer, you keep the protection of the
+            mandatory consumer laws of the country where you live.
+          </p>
+        </Section>
+
+        <Section title="15. Contact">
           <p>
             For questions about these Terms, contact us at{" "}
             <a href="mailto:hello@metatron.id" className="text-metatron-accent hover:underline">

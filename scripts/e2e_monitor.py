@@ -132,7 +132,7 @@ CRON_SECRET        = os.environ["CRON_SECRET"]
 # production actually gets checked instead.
 GMAIL_USER         = "kevin.metatron.testing@gmail.com"
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
-REPORT_TO          = "nick.allison@metatrondao.io"
+REPORT_TO          = "nick@metatron.id"
 
 # Dev environment (separate database + backend, port 4001) — the tier-gating
 # fixes and Investor Pro tier from the 2026-07-28 subscription-engine audit

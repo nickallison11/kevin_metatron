@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const ALERT_TO: &str = "nick.allison@metatrondao.io";
+const ALERT_TO: &str = "nick@metatron.id";
 /// At most one alert per provider and problem in this window, however many calls fail.
 const ALERT_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 

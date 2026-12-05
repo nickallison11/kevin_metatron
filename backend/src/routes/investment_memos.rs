@@ -134,7 +134,7 @@ async fn generate_memo(
 
     let pitch: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as(
-            "SELECT problem, solution, market_size, business_model, traction, funding_ask, use_of_funds FROM pitches WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1",
+            "SELECT problem, solution, market_size, business_model, traction, funding_ask, use_of_funds FROM pitches WHERE created_by = $1 ORDER BY updated_at DESC LIMIT 1",
         )
         .bind(body.founder_user_id)
         .fetch_optional(&state.db)

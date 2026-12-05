@@ -30,7 +30,7 @@ run identically against both environments.
      real product regression. See project-launch-checklist memory,
      2026-09-23 entry, for the incident that surfaced this.
   6. IMAP scan (last 36h from metatron.id) [shared — reflects dev]
-  7. Email cadence compliance (7-day, 1-day, expired) [shared — reflects dev]
+  7. (removed 2026-12-05: deck-expiry emails no longer exist)
   8. Weekly matches cron (founders + investors) [shared — reflects dev].
      Requires "weekly" AND "match" in the subject, not either alone -- the
      proactive single-match notification ("Kevin found a strong match for
@@ -63,8 +63,8 @@ run identically against both environments.
   15a. Tier assignments — logs into all 7 dev test accounts (founder/
       founderbasic/founderpro/investor/investorbasic/investorpro/connector)
       and verifies is_basic/is_pro match what each account's name promises.
-  16a. Call Intelligence gating — free tier must get 403, basic/pro must
-      get 200. This is the exact bug fixed in the 2026-07-28 subscription
+  16a. Call Intelligence gating — free and basic must get 403, pro must
+      get 200 (Pro only since 2026-11-05). Started as the bug fixed in the 2026-07-28 subscription
       audit (a legacy investor bypass let free investors in).
   17a/17b. Stripe billing: /commerce/config payments switch, and the Stripe
       webhook rejecting a bad signature (400). Dev must have payments on;
@@ -108,6 +108,7 @@ credentials, so those checks read them straight out of /root/.env.dev
 file. DEV_BACKEND_URL defaults to http://localhost:4001.
 """
 
+import json
 import os
 import re
 import imaplib
@@ -132,7 +133,9 @@ CRON_SECRET        = os.environ["CRON_SECRET"]
 # production actually gets checked instead.
 GMAIL_USER         = "kevin.metatron.testing@gmail.com"
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
-REPORT_TO          = "nick.allison@metatrondao.io"
+REPORT_TO          = "nick@metatron.id"
+SECURITY_SEEN_FILE = "/root/.e2e_security_seen.json"  # check 21: first day each pending update was seen
+SECURITY_GRACE_DAYS = 2
 
 # Dev environment (separate database + backend, port 4001) — the tier-gating
 # fixes and Investor Pro tier from the 2026-07-28 subscription-engine audit
@@ -510,14 +513,14 @@ def check_tier_assignments(base_url, password, accounts=DEV_ACCOUNTS):
 
 def check_call_intelligence_gating(base_url, password, accounts=DEV_ACCOUNTS):
     """
-    Free tier must get 403 from Call Intelligence, Basic/Pro must get 200 --
+    Free and Basic must get 403 from Call Intelligence, Pro must get 200 --
     this is the exact bug fixed in the 2026-07-28 audit (a legacy investor
-    bypass could let free-tier investors through). Checks one free + one
-    paid account per role. Returns a list of failure strings, empty if clean.
+    bypass could let free-tier investors through). Checks one Free, one
+    Basic + one Pro account per role. Returns a list of failure strings, empty if clean.
     """
     cases = [
-        ("founder", 403), ("founderbasic", 200),
-        ("investor", 403), ("investorbasic", 200),
+        ("founder", 403), ("founderbasic", 403), ("founderpro", 200),
+        ("investor", 403), ("investorbasic", 403), ("investorpro", 200),
     ]
     failures = []
     for name, expected_status in cases:
@@ -831,7 +834,7 @@ def render_tier_assignment_check(lines, drifts, number, tag, base_url, password)
 
 def render_call_intelligence_gating_check(lines, drifts, number, tag, base_url, password):
     """Check 16a/16b."""
-    lines.append(f"## Check {number} — Call Intelligence gating (free=403, basic/pro=200) [{tag}]")
+    lines.append(f"## Check {number} — Call Intelligence gating (free/basic=403, pro=200) [{tag}]")
     if not password:
         lines.append(f"- ⚠ DRIFT — no password available for {tag}")
         drifts.append(f"call intelligence gating check ({tag}): no password available")
@@ -1108,12 +1111,47 @@ def render_security_updates_check(lines, drifts, number, tag):
         lines.append(f"- running kernel: {running}")
 
         if security:
-            names = [l.split("/")[0] for l in security]
-            kernel = [n for n in names if n.startswith("linux-")]
-            if kernel:
-                drift(f"kernel security update available ({', '.join(kernel)}) — apt upgrade + reboot")
-            drift(f"{len(security)} security update(s) pending: {', '.join(names)}")
+            # unattended-upgrades installs security updates every morning
+            # (~06:30 UTC), so anything Ubuntu released after that run is
+            # pending at 10:00 and gone the next day. Only DRIFT on updates
+            # still pending SECURITY_GRACE_DAYS after this check first saw them.
+            seen = {}
+            try:
+                with open(SECURITY_SEEN_FILE) as f:
+                    seen = json.load(f)
+            except (OSError, ValueError):
+                pass
+            today_s = datetime.date.today().isoformat()
+            current = {}
+            for l in security:
+                key = l.split(" ")[0] + " " + l.split(" ")[1]  # name/pocket version
+                current[key] = seen.get(key, today_s)
+            try:
+                with open(SECURITY_SEEN_FILE, "w") as f:
+                    json.dump(current, f)
+            except OSError:
+                pass
+            stale, fresh = [], []
+            for key, first in current.items():
+                age = (datetime.date.today() - datetime.date.fromisoformat(first)).days
+                (stale if age >= SECURITY_GRACE_DAYS else fresh).append(key.split("/")[0])
+            if fresh:
+                lines.append(
+                    f"- {len(fresh)} new security update(s), auto-install pending: {', '.join(fresh)}"
+                )
+            if stale:
+                kernel = [n for n in stale if n.startswith("linux-")]
+                if kernel:
+                    drift(f"kernel security update available ({', '.join(kernel)}) — apt upgrade + reboot")
+                drift(
+                    f"{len(stale)} security update(s) pending {SECURITY_GRACE_DAYS}+ days "
+                    f"(auto-install not working?): {', '.join(stale)}"
+                )
         else:
+            try:
+                os.remove(SECURITY_SEEN_FILE)
+            except OSError:
+                pass
             lines.append("- no pending security updates ✓")
         if other:
             lines.append(f"- {len(other)} other update(s) (not security): {', '.join(l.split('/')[0] for l in other)}")
@@ -1357,38 +1395,6 @@ def main():
         drifts.append(f"IMAP error: {e}")
     lines.append("")
 
-    # ── Check 7: Email cadence compliance (free founder) ─────────────────────
-    lines.append("## Check 7 — Email cadence compliance (free founder, last 36h) [SHARED — reflects dev]")
-    cadence = {
-        "expires in 7 days":  (7, 13),
-        "goes dark tomorrow": (13, 20),
-        "has expired":        (14, 99),
-    }
-    try:
-        all_mail = imap_fetch(days_since * 24 + 48)
-        subjects = [
-            m.get("subject", "").lower()
-            for m in all_mail
-            if "metatron.id" in m.get("from", "")
-        ]
-        for pattern, (start_day, end_day) in cadence.items():
-            found = any(pattern in s for s in subjects)
-            if days_since < start_day:
-                lines.append(f"- pattern '{pattern}': ⏸ not yet (window day {start_day}-{end_day})")
-            elif start_day <= days_since <= end_day:
-                lines.append(
-                    f"- pattern '{pattern}': {'✓ seen' if found else f'⏳ pending (window day {start_day}-{end_day})'}"
-                )
-            else:
-                if not found:
-                    lines.append(f"- pattern '{pattern}': ⚠ DRIFT — expected but never received")
-                    drifts.append(f"email cadence '{pattern}' never received")
-                else:
-                    lines.append(f"- pattern '{pattern}': ✓ seen (past window)")
-    except Exception as e:
-        lines.append(f"- ⚠ cadence check error: {e}")
-    lines.append("")
-
     # ── Check 8: Weekly matches email ────────────────────────────────────────
     # Vercel blocks external calls to cron routes — verified by IMAP instead.
     # Not a Vercel cron at all anymore: fires hourly via a KVM2 root crontab
@@ -1500,7 +1506,7 @@ def main():
     render_na_check(lines, "15b", "PRODUCTION", "Tier assignments (founder/investor free-basic-pro ladder)")
 
     render_call_intelligence_gating_check(lines, drifts, "16a", "DEV", DEV_BACKEND_URL, DEV_TEST_PASSWORD)
-    render_na_check(lines, "16b", "PRODUCTION", "Call Intelligence gating (free=403, basic/pro=200)")
+    render_na_check(lines, "16b", "PRODUCTION", "Call Intelligence gating (free/basic=403, pro=200)")
 
     # ── Checks 17-19: Stripe billing (the only payment provider since 2026-10-22)
     render_stripe_endpoint_check(lines, drifts, "17a", "DEV", DEV_BACKEND_URL, payments_required=True)
@@ -1521,7 +1527,7 @@ def main():
     lines.append(
         "(15 checks on [DEV]: 1a,2a,3a,4a,5a,9a,10a,11a,12a,13a,14a,15a,16a,17a,18a · "
         "15 on [PRODUCTION]: 1b,2b,3b,4b,5b,9b,10b,11b,12b,13b,14b,15b,16b,17b,18b · "
-        "6 [SHARED] shown in both: 6,7,8,19,20,21 · 21 checks per environment)"
+        "5 [SHARED] shown in both: 6,8,19,20,21 · 20 checks per environment)"
     )
     if drifts:
         for d in drifts:

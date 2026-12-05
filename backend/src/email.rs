@@ -601,65 +601,48 @@ pub fn waitlist_admin_notification_html(
     )
 }
 
-pub fn welcome_email_html(role: &str) -> String {
-    let body = match role {
-        "INVESTOR" => r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. Here's what you can do as a free investor:</p>
-<ul style="margin:0 0 14px 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Build your investor profile with thesis, sectors, stages, and ticket size</li>
-  <li>Browse Kevin-matched founders aligned with your thesis</li>
-  <li>Request warm intros to founders you want to meet</li>
-  <li>Chat with Kevin, your AI deal-flow co-pilot</li>
-</ul>
-<p style="margin:0 0 8px 0;font-size:14px;color:#e8e8ed;">Ready to unlock more?</p>
-<p style="margin:0 0 14px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="color:#6c5ce7;text-decoration:none;">View Free → Basic plans</a>
+/// `weekly_matches` is the Free plan's weekly match limit for this role.
+pub fn welcome_email_html(role: &str, weekly_matches: i64) -> String {
+    let free = |items: [String; 4]| {
+        format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. On the free plan:</p>
+{}<p style="margin:0 0 0 0;">
+  <a href="https://kevin.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
 </p>
-<ul style="margin:0 0 0 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Unlimited match feed (vs. 1/week on Free)</li>
-  <li>Pipeline stage management</li>
-  <li>Investment memo generation</li>
-  <li>Public investor profile on metatron</li>
-</ul>
 "#,
-        "INTERMEDIARY" => r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. Here's what you can do as a free connector:</p>
-<ul style="margin:0 0 14px 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Import your founder & investor network via CSV</li>
-  <li>Enrich contacts with AI to surface intro opportunities</li>
-  <li>Get credited for warm intros that lead to deals</li>
-  <li>Chat with Kevin, your AI network co-pilot</li>
-</ul>
-<p style="margin:0 0 8px 0;font-size:14px;color:#e8e8ed;">Ready to unlock more?</p>
-<p style="margin:0 0 14px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="color:#6c5ce7;text-decoration:none;">View Free → Basic plans</a>
-</p>
-<ul style="margin:0 0 0 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Unlimited contact imports & enrichments</li>
-  <li>Referral and introduction tracking</li>
-  <li>IPFS-anchored network ownership</li>
-</ul>
-"#,
-        _ => r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. Here's what you can do as a free founder:</p>
-<ul style="margin:0 0 14px 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Build your founder profile with company details, stage, and sector</li>
-  <li>Share your pitch deck link with investors</li>
-  <li>Chat with Kevin, your AI fundraising co-pilot</li>
-</ul>
-<p style="margin:0 0 8px 0;font-size:14px;color:#e8e8ed;">Ready to unlock more?</p>
-<p style="margin:0 0 14px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="color:#6c5ce7;text-decoration:none;">View Free → Basic plans</a>
-</p>
-<ul style="margin:0 0 0 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;">
-  <li>Private &amp; public IPFS pitch deck storage</li>
-  <li>Call intelligence (upload recordings for AI analysis)</li>
-  <li>Full contact card sharing on investor intros</li>
-  <li>Pitches management</li>
-</ul>
-"#,
+            bullet_list_html(&items)
+        )
     };
-    shell_html("Welcome to metatron", body)
+    let matches = |what: &str| {
+        if weekly_matches == 1 {
+            format!("1 {what} match a week from Kevin")
+        } else {
+            format!("{weekly_matches} {what} matches a week from Kevin")
+        }
+    };
+    let messages = "Up to 20 messages a day with Kevin on WhatsApp or Telegram".to_string();
+    let body = match role {
+        "INVESTOR" => free([
+            "Your investor profile: thesis, sectors, stages and cheque size".to_string(),
+            matches("founder"),
+            messages,
+            "Intro requests from founders who fit your thesis".to_string(),
+        ]),
+        "INTERMEDIARY" => free([
+            "Your connector profile".to_string(),
+            "Import up to 50 contacts from your network".to_string(),
+            messages,
+            "Track the intros and referrals you make".to_string(),
+        ]),
+        _ => free([
+            "Your founder profile and pitch deck, live for investors".to_string(),
+            matches("investor"),
+            messages,
+            "Warm intros when an investor wants to meet you".to_string(),
+        ]),
+    };
+    shell_html("Welcome to metatron", &body)
 }
 
 fn bullet_list_html(items: &[String]) -> String {
@@ -699,48 +682,6 @@ pub fn plan_ended_email_html(plan_name: &str, free_includes: &[String], resubscr
 </p>
 "#
         ),
-    )
-}
-
-pub fn deck_expiry_7_days_html() -> String {
-    shell_html(
-        "Your pitch deck expires in 7 days",
-        r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your free pitch deck on metatron IPFS storage will expire in <strong>7 days</strong>.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">After expiry, your deck link will stop working and investors will no longer be able to view it through the platform.</p>
-<p style="margin:0 0 16px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;">Upgrade to Basic — keep your deck live →</a>
-</p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">Basic includes permanent IPFS storage, unlimited re-uploads, and Kevin re-extraction on every update.</p>
-"#,
-    )
-}
-
-pub fn deck_expiry_1_day_html() -> String {
-    shell_html(
-        "Investors are looking — your deck goes dark tomorrow",
-        r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Kevin has been matching you with investors this week. Tomorrow your pitch deck link goes dead — and anyone Kevin sends your way will hit a blank page.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Upgrading to Basic keeps your deck live permanently, so every intro Kevin makes can actually land.</p>
-<p style="margin:0 0 16px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;">Upgrade Plan — keep your deck live →</a>
-</p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">Basic includes permanent IPFS storage, unlimited re-uploads, and Kevin re-extraction on every update.</p>
-"#,
-    )
-}
-
-pub fn deck_expired_html() -> String {
-    shell_html(
-        "Your pitch deck has expired",
-        r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your free pitch deck on metatron has expired and your deck link is no longer active.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Upgrade to Basic to re-upload your deck and keep it permanently live for investors.</p>
-<p style="margin:0 0 16px 0;font-size:14px;">
-  <a href="https://kevin.metatron.id/pricing" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;">Upgrade Plan →</a>
-</p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">Questions? Reply to this email — we're happy to help.</p>
-"#,
     )
 }
 

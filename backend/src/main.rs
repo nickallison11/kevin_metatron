@@ -45,6 +45,7 @@ async fn main() {
     let app = app::build_app(&settings, shared_state.clone());
     cleanup::start_cleanup_task(shared_state.clone());
     cleanup::start_kevin_suggestions_task(shared_state.clone());
+    routes::hello_triage::start_digest_task(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
 
     let port = settings.port;

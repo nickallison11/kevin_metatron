@@ -156,7 +156,14 @@ Keep it under 120 words.
 
 Write a one-sentence summary for the reviewer.
 
-Return JSON: {"category": "...", "needs_reply": true|false, "summary": "...", "draft": "..." or null}"#;
+Set auto_send to true ONLY when all of these hold:
+- the category is founder, investor or connector;
+- it is a routine enquiry (how metatron works, how matching works, pricing, signing up, decks, the Angel Score) that your draft answers completely using only the facts above;
+- it contains no complaint, problem with an account or payment, refund, legal, privacy or data request, press or media request, partnership or business proposal, request to speak to a person, or anything personal or sensitive;
+- you are confident the reply is correct and appropriate.
+Otherwise set auto_send to false and a person will review it.
+
+Return JSON: {"category": "...", "needs_reply": true|false, "auto_send": true|false, "summary": "...", "draft": "..." or null}"#;
 
 /// Called for mail sent to the hello@ copy address.
 pub async fn process(state: Arc<AppState>, from: &str, subject: &str, raw: &str) {
@@ -240,6 +247,21 @@ pub async fn process(state: Arc<AppState>, from: &str, subject: &str, raw: &str)
     let needs_reply = v["needs_reply"].as_bool().unwrap_or(false) && !matches!(category.as_str(), "spam" | "other");
     let summary = v["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     let draft = v["draft"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    // Routine enquiries go out automatically; the rest wait for Nick. Never
+    // auto-reply to the same address twice in a day (guards against loops
+    // with auto-responders that slip past the header checks).
+    let recent_auto: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM hello_triage WHERE from_addr = $1 AND status = 'auto_sent' AND created_at > NOW() - INTERVAL '24 hours')",
+    )
+    .bind(&p.from_addr)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(true);
+    let auto = needs_reply
+        && v["auto_send"].as_bool().unwrap_or(false)
+        && matches!(category.as_str(), "founder" | "investor" | "connector")
+        && draft.is_some()
+        && !recent_auto;
     let status = if needs_reply { "pending" } else { "skipped" };
 
     let id: Option<Uuid> = sqlx::query_scalar(
@@ -266,8 +288,123 @@ pub async fn process(state: Arc<AppState>, from: &str, subject: &str, raw: &str)
     if !needs_reply {
         return;
     }
-    let _ = &p.references;
+    if auto {
+        let text = draft.clone().unwrap_or_default();
+        if send_reply(&state, &p.from_addr, &p.subject, p.message_id.as_deref(), &text).await {
+            let _ = sqlx::query("UPDATE hello_triage SET status = 'auto_sent', decided_at = NOW() WHERE id = $1")
+                .bind(id)
+                .execute(&state.db)
+                .await;
+            return;
+        }
+        tracing::warn!("hello triage: auto-send failed for {id}; asking for review");
+    }
     notify_reviewer(&state, id, &p, &category, summary.as_deref(), draft.as_deref()).await;
+}
+
+/// Sends a reply from hello@ in the sender's thread. True when Resend accepted it.
+async fn send_reply(state: &AppState, to: &str, original_subject: &str, message_id: Option<&str>, text: &str) -> bool {
+    let subject = if original_subject.to_ascii_lowercase().starts_with("re:") {
+        original_subject.to_string()
+    } else if original_subject.trim().is_empty() {
+        "Re: your message".into()
+    } else {
+        format!("Re: {original_subject}")
+    };
+    let html = format!(
+        "<p>{}</p>",
+        esc(text.trim()).replace("\r\n", "\n").replace("\n\n", "</p><p>").replace('\n', "<br>")
+    );
+    let mut headers = serde_json::json!({ "Reply-To": "hello@metatron.id" });
+    if let Some(mid) = message_id {
+        headers["In-Reply-To"] = serde_json::json!(mid);
+        headers["References"] = serde_json::json!(mid);
+    }
+    crate::email::send_email_with_headers(
+        &state.http_client,
+        state.resend_api_key.as_deref(),
+        &state.account_email_from,
+        to,
+        &subject,
+        &html,
+        headers,
+    )
+    .await
+    .is_some()
+}
+
+/// Once a day (17:00 UTC) emails Nick every reply Kevin sent on his own since
+/// the last digest. Runs inside the backend; checks hourly.
+pub fn start_digest_task(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60 * 20)).await;
+            if chrono::Utc::now().format("%H").to_string() != "17" {
+                continue;
+            }
+            if let Err(e) = send_digest(&state).await {
+                tracing::error!("hello triage digest: {e}");
+            }
+        }
+    });
+}
+
+async fn send_digest(state: &AppState) -> Result<(), String> {
+    #[derive(sqlx::FromRow)]
+    struct D {
+        id: Uuid,
+        from_addr: String,
+        from_name: Option<String>,
+        subject: String,
+        category: String,
+        body_text: String,
+        draft: Option<String>,
+    }
+    let rows: Vec<D> = sqlx::query_as(
+        "SELECT id, from_addr, from_name, subject, category, body_text, draft FROM hello_triage \
+         WHERE status = 'auto_sent' AND digest_sent_at IS NULL ORDER BY created_at",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut html = format!("<p>Kevin replied to {} hello@ email{} on his own today.</p>", rows.len(), if rows.len() == 1 { "" } else { "s" });
+    for r in &rows {
+        let who = match &r.from_name {
+            Some(n) => format!("{} &lt;{}&gt;", esc(n), esc(&r.from_addr)),
+            None => esc(&r.from_addr),
+        };
+        let q: String = r.body_text.chars().take(600).collect();
+        html.push_str(&format!(
+            r#"<hr><p><strong>{cat}</strong> · {who}<br>{subject}</p>
+<p style="color:#666;white-space:pre-wrap">{q}</p>
+<p><strong>Kevin replied</strong></p>
+<pre style="white-space:pre-wrap;font-family:inherit;background:#f4f4f5;padding:12px;border-radius:8px">{a}</pre>"#,
+            cat = esc(&capitalise(&r.category)),
+            subject = esc(&r.subject),
+            q = esc(q.trim()),
+            a = esc(r.draft.as_deref().unwrap_or("")),
+        ));
+    }
+    let n = rows.len();
+    crate::email::send_email(
+        &state.http_client,
+        state.resend_api_key.as_deref(),
+        &state.email_from,
+        REVIEWER,
+        &format!("hello@ digest: Kevin replied to {n} email{}", if n == 1 { "" } else { "s" }),
+        &html,
+    )
+    .await;
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+    sqlx::query("UPDATE hello_triage SET digest_sent_at = NOW() WHERE id = ANY($1)")
+        .bind(&ids)
+        .execute(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn sig(state: &AppState, id: Uuid) -> String {
@@ -432,33 +569,8 @@ async fn review_action(
             if text.trim().is_empty() {
                 return done("The reply is empty; nothing was sent.");
             }
-            let subject = if r.subject.to_ascii_lowercase().starts_with("re:") {
-                r.subject.clone()
-            } else if r.subject.trim().is_empty() {
-                "Re: your message".into()
-            } else {
-                format!("Re: {}", r.subject)
-            };
-            let html = format!(
-                "<p>{}</p>",
-                esc(text.trim()).replace("\r\n", "\n").replace("\n\n", "</p><p>").replace('\n', "<br>")
-            );
-            let mut headers = serde_json::json!({ "Reply-To": "hello@metatron.id" });
-            if let Some(mid) = &r.message_id {
-                headers["In-Reply-To"] = serde_json::json!(mid);
-                headers["References"] = serde_json::json!(mid);
-            }
-            let sent = crate::email::send_email_with_headers(
-                &state.http_client,
-                state.resend_api_key.as_deref(),
-                &state.account_email_from,
-                &r.from_addr,
-                &subject,
-                &html,
-                headers,
-            )
-            .await;
-            if sent.is_none() {
+            let sent = send_reply(&state, &r.from_addr, &r.subject, r.message_id.as_deref(), &text).await;
+            if !sent {
                 return done("Sending failed. Try again, or reply from your inbox.");
             }
             let _ = sqlx::query("UPDATE hello_triage SET status = 'sent', draft = $2, decided_at = NOW() WHERE id = $1")

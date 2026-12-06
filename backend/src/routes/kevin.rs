@@ -308,10 +308,20 @@ struct ChatResponse {
     pub reply: String,
 }
 
+#[derive(Serialize)]
+struct TelegramChatResponse {
+    pub reply: String,
+    /// True when the bot should send the reply as a voice note.
+    pub voice: bool,
+}
+
 #[derive(Deserialize)]
 pub struct TelegramInboundRequest {
     pub telegram_id: i64,
     pub message: String,
+    /// The user sent a voice note (already transcribed into `message`).
+    #[serde(default)]
+    pub is_voice: bool,
 }
 
 #[derive(Deserialize)]
@@ -628,6 +638,7 @@ async fn telegram_kevin(
     }
 
     let tg_id = body.telegram_id.to_string();
+    let is_voice = body.is_voice;
     let message = body.message;
 
     let user_row: Option<UserForTelegram> = match sqlx::query_as(
@@ -665,8 +676,14 @@ async fn telegram_kevin(
         return Json(ChatResponse { reply }).into_response();
     };
 
+    let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
+    let user_text = message.clone();
     match kevin_reply_for_linked_user(&state, user, message).await {
-        Ok(reply) => Json(ChatResponse { reply }).into_response(),
+        Ok(reply) => {
+            let voice = is_voice
+                && crate::voice::should_reply_with_voice(&state, user_id, &role, &tier, &user_text, &reply).await;
+            Json(TelegramChatResponse { reply, voice }).into_response()
+        }
         Err(KevinReplyError::Limit(msg)) => (
             StatusCode::TOO_MANY_REQUESTS,
             Json(TelegramJsonError {

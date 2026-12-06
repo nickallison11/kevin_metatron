@@ -96,6 +96,7 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
 
                 let msg_type = msg.get("type").and_then(|t| t.as_str());
 
+                let is_voice = msg_type == Some("audio");
                 let text_opt: Option<String> = if msg_type == Some("text") {
                     msg.get("text")
                         .and_then(|t| t.get("body"))
@@ -130,7 +131,7 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                     }
                 }
 
-                let _ = handle_whatsapp_message(state, &from_id, text).await;
+                let _ = handle_whatsapp_message(state, &from_id, text, is_voice).await;
             }
         }
     }
@@ -290,6 +291,7 @@ async fn handle_whatsapp_message(
     state: &Arc<AppState>,
     from_wa_id: &str,
     text: String,
+    is_voice: bool,
 ) -> Result<(), String> {
     let norm = normalize_digits(from_wa_id);
 
@@ -334,8 +336,24 @@ async fn handle_whatsapp_message(
         return send_whatsapp_text(state, from_wa_id, &onboarding::messaging_welcome(&role)).await;
     }
 
+    let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
+    let user_text = text.clone();
     match kevin_reply_for_linked_user(state, user, text).await {
-        Ok(reply) => send_whatsapp_text(state, from_wa_id, &reply).await,
+        Ok(reply) => {
+            if is_voice
+                && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await
+            {
+                let sent = match crate::voice::tts_ogg(state, &reply).await {
+                    Ok(audio) => crate::voice::send_whatsapp_voice(state, from_wa_id, audio).await,
+                    Err(e) => Err(e),
+                };
+                match sent {
+                    Ok(()) => return Ok(()),
+                    Err(e) => tracing::warn!("whatsapp voice reply failed, sending text: {e}"),
+                }
+            }
+            send_whatsapp_text(state, from_wa_id, &reply).await
+        }
         Err(KevinReplyError::Limit(msg)) => send_whatsapp_text(state, from_wa_id, &msg).await,
         Err(KevinReplyError::ServiceUnavailable) => {
             send_whatsapp_text(state, from_wa_id, "Kevin is temporarily unavailable.").await

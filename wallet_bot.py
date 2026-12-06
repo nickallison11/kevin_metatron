@@ -105,7 +105,7 @@ def send_voice(chat_id, audio_bytes):
     try:
         r = requests.post(
             f"{API}/sendVoice",
-            files={"voice": ("reply.mp3", audio_bytes, "audio/mpeg")},
+            files={"voice": ("reply.ogg", audio_bytes, "audio/ogg")},
             data={"chat_id": chat_id},
             timeout=30,
         )
@@ -157,31 +157,35 @@ def transcribe(audio_bytes):
         return None
 
 
-def ask_kevin(telegram_id, message):
+def ask_kevin(telegram_id, message, is_voice=False):
+    """Returns (reply, error, voice). voice=True means the backend wants a voice-note reply."""
     started = time.monotonic()
     try:
         r = requests.post(
             f"{PLATFORM_URL}/kevin/telegram",
-            json={"telegram_id": telegram_id, "message": message},
+            json={"telegram_id": telegram_id, "message": message, "is_voice": is_voice},
             headers={"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"},
             timeout=60,
         )
         elapsed = time.monotonic() - started
         if r.status_code == 404:
             log.warning("ask_kevin: telegram_id=%s not_registered (%.1fs)", telegram_id, elapsed)
-            return None, "not_registered"
+            return None, "not_registered", False
         if r.status_code == 429:
             log.info("ask_kevin: telegram_id=%s daily_limit_reached (%.1fs)", telegram_id, elapsed)
-            return None, r.json().get("message", "Daily limit reached.")
+            return None, r.json().get("message", "Daily limit reached."), False
         if r.status_code == 200:
-            reply = r.json().get("reply", "")
-            log.info("ask_kevin: telegram_id=%s ok reply_chars=%s (%.1fs)", telegram_id, len(reply), elapsed)
-            return reply, None
+            data = r.json()
+            reply = data.get("reply", "")
+            # Older backends (prod before voice routing ships) send no "voice": keep mirroring the voice note.
+            voice = bool(data.get("voice", is_voice))
+            log.info("ask_kevin: telegram_id=%s ok reply_chars=%s voice=%s (%.1fs)", telegram_id, len(reply), voice, elapsed)
+            return reply, None, voice
         log.warning("ask_kevin: telegram_id=%s status=%s body=%s (%.1fs)", telegram_id, r.status_code, r.text[:200], elapsed)
-        return None, f"Error {r.status_code}"
+        return None, f"Error {r.status_code}", False
     except Exception as e:
         log.error("ask_kevin error: telegram_id=%s %s", telegram_id, redact(e))
-        return None, "error"
+        return None, "error", False
 
 
 def tts(text):
@@ -189,7 +193,7 @@ def tts(text):
         return None
     try:
         r = requests.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE}",
+            f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE}?output_format=opus_48000_64",
             json={
                 "text": text,
                 "model_id": "eleven_turbo_v2_5",
@@ -245,7 +249,7 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
         "handle_message: telegram_id=%s chat_id=%s type=%s chars=%s",
         telegram_id, chat_id, "voice" if is_voice else "text", len(text),
     )
-    reply, error = ask_kevin(telegram_id, text)
+    reply, error, voice = ask_kevin(telegram_id, text, is_voice=is_voice)
     if error == "not_registered":
         send_text(
             chat_id,
@@ -261,7 +265,9 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
             else "Sorry, Kevin is temporarily unavailable. Please try again.",
         )
         return
-    if is_voice:
+    # The backend decides: voice only for conversational replies to a voice
+    # note; facts, contact details, links and lists come back as text.
+    if voice:
         audio = tts(reply)
         if audio:
             send_voice(chat_id, audio)

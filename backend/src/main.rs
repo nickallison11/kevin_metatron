@@ -20,6 +20,7 @@ mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", route
 mod session_cookie;
 mod settings;
 mod state;
+mod voice;
 
 #[tokio::main]
 async fn main() {

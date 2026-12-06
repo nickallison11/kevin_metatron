@@ -29,6 +29,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/:id/approve", post(approve_request))
         .route("/:id/decline", post(decline_request))
         .route("/open/:startup_user_id", get(open_deck))
+        .route("/access/:startup_user_id", get(deck_access))
 }
 
 type ApiError = (StatusCode, String);
@@ -265,6 +266,32 @@ async fn open_deck(
         .execute(&state.db)
         .await;
     Ok(Json(json!({ "url": deck_store::signed_url(&state, &url, chrono::Duration::minutes(30)) })))
+}
+
+/// Whether the viewer can open a founder's deck, and the state of their
+/// request; for the button label. Unlike /open it records no view.
+async fn deck_access(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Path(startup): Path<Uuid>,
+) -> Result<Json<JsonValue>, ApiError> {
+    let user = require_user(&state, bearer.token()).await?;
+    let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
+        .bind(user.id)
+        .bind(startup)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(false);
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM deck_requests WHERE startup_user_id = $1 AND requester_user_id = $2",
+    )
+    .bind(startup)
+    .bind(user.id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    Ok(Json(json!({ "can_view": can, "request_status": status })))
 }
 
 async fn display_name(state: &AppState, user_id: Uuid) -> String {

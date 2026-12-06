@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { API_BASE, apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/lib/tokenStore";
 
@@ -30,6 +30,28 @@ export function TrackedDeckLink({
 }) {
   const [state, setState] = useState<RequestState>("idle");
   const [busy, setBusy] = useState(false);
+  // For a hidden deck, ask once whether this viewer already has access or a
+  // request, so the button says View deck / Deck requested / Deck not shared.
+  const [canView, setCanView] = useState(false);
+  const isPrivate = PRIVATE_DECK.test(href);
+
+  useEffect(() => {
+    if (!isPrivate || deckPublic !== false || !getAccessToken()) return;
+    let cancelled = false;
+    void apiFetch(`/deck-requests/access/${startupUserId}`)
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const a = (await res.json()) as { can_view: boolean; request_status: string | null };
+        if (cancelled) return;
+        if (a.can_view) setCanView(true);
+        else if (a.request_status === "pending") setState("requested");
+        else if (a.request_status === "declined") setState("declined");
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isPrivate, deckPublic, startupUserId]);
 
   function trackView() {
     const token = getAccessToken();
@@ -82,9 +104,15 @@ export function TrackedDeckLink({
     }
   }
 
-  if (PRIVATE_DECK.test(href)) {
+  if (isPrivate) {
     const label =
-      state === "requested" ? "Deck requested" : state === "declined" ? "Deck not shared" : deckPublic === false ? "Request deck" : children;
+      state === "requested"
+        ? "Deck requested"
+        : state === "declined"
+          ? "Deck not shared"
+          : deckPublic === false && !canView
+            ? "Request deck"
+            : children;
     return (
       <a
         href={href}

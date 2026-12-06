@@ -169,7 +169,7 @@ pub async fn office_to_pdf(state: &AppState, bytes: Vec<u8>, ext: &str) -> Resul
     let base = std::env::var("GOTENBERG_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "http://172.18.0.3:3000".into());
+        .unwrap_or_else(|| "http://127.0.0.1:3001".into());
     let part = reqwest::multipart::Part::bytes(bytes)
         .file_name(format!("deck.{ext}"))
         .mime_str("application/octet-stream")

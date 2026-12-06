@@ -102,6 +102,24 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                         .and_then(|t| t.get("body"))
                         .and_then(|b| b.as_str())
                         .map(|s| s.to_string())
+                } else if msg_type == Some("document") {
+                    if let Some(mid) = &msg_id {
+                        if let Err(e) = mark_read_and_typing(state, mid).await {
+                            tracing::warn!("whatsapp mark_read_and_typing: {e}");
+                        }
+                    }
+                    let doc = msg.get("document");
+                    let media_id = doc.and_then(|d| d.get("id")).and_then(|v| v.as_str());
+                    let name = doc
+                        .and_then(|d| d.get("filename"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("deck")
+                        .to_string();
+                    if let Some(mid) = media_id {
+                        let reply = whatsapp_deck(state, &from_id, mid, &name).await;
+                        let _ = send_whatsapp_text(state, &from_id, &reply).await;
+                    }
+                    continue;
                 } else if msg_type == Some("audio") {
                     let media_id = msg
                         .get("audio")
@@ -136,6 +154,29 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
         }
     }
     Ok(())
+}
+
+/// A document sent on WhatsApp by a linked founder becomes their deck.
+async fn whatsapp_deck(state: &Arc<AppState>, from_wa_id: &str, media_id: &str, name: &str) -> String {
+    let norm = normalize_digits(from_wa_id);
+    let uid: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = $1",
+    )
+    .bind(&norm)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(uid) = uid else {
+        return "Sign up at kevin.metatron.id first, then send me your deck here.".into();
+    };
+    match download_whatsapp_media(state, media_id).await {
+        Ok(bytes) => crate::routes::deck_intake::intake_file(state, uid, bytes, name).await,
+        Err(e) => {
+            tracing::warn!("whatsapp deck download: {e}");
+            "I couldn't download that file. Please try sending it again.".into()
+        }
+    }
 }
 
 async fn download_whatsapp_media(state: &AppState, media_id: &str) -> Result<Vec<u8>, String> {

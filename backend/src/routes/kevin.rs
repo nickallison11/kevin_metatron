@@ -33,6 +33,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/chat", post(chat))
         .route("/inbound-email", post(inbound_email))
         .route("/telegram", post(telegram_kevin))
+        .route("/telegram/deck", post(crate::routes::deck_intake::telegram_deck))
         .route("/telegram/phone", post(telegram_share_phone))
         .route("/usage", get(usage))
 }
@@ -440,6 +441,10 @@ pub(crate) async fn kevin_reply_for_linked_user(
     if let Some(reply) =
         handle_notify_me(state, user.id, user.is_basic || user.is_pro, &message, "messaging").await
     {
+        return Ok(reply);
+    }
+    // A founder sending a deck link (Slides, Drive, Dropbox, OneDrive).
+    if let Some(reply) = crate::routes::deck_intake::intake_link(state, user.id, &user.role, &message).await {
         return Ok(reply);
     }
     if state.ai_api_key.is_none() && state.anthropic_api_key.is_none() {
@@ -1927,7 +1932,18 @@ pub(crate) async fn execute_kevin_tool(
                     .flatten();
 
                     if let Some((Some(url),)) = deck {
-                        info.push_str(&format!("\nPitch deck: {url}"));
+                        let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
+                            .bind(user_id)
+                            .bind(r.matched_user_id)
+                            .fetch_one(&state.db)
+                            .await
+                            .unwrap_or(false);
+                        if can {
+                            let link = crate::deck_store::signed_url(state, &url, chrono::Duration::days(7));
+                            info.push_str(&format!("\nPitch deck: {link}"));
+                        } else {
+                            info.push_str("\nPitch deck: private (the user can request it from the founder)");
+                        }
                     }
                 }
 
@@ -2431,6 +2447,21 @@ pub(crate) async fn execute_kevin_tool(
                 Some(ref u) => u.clone(),
                 None => return "This startup's pitch deck has expired.".to_string(),
             };
+            // Hidden decks: ask the founder instead of sending the link.
+            let can_view: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
+                .bind(user_id)
+                .bind(matched_id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(false);
+            if !can_view {
+                return match crate::routes::deck_requests::request_deck(state, user_id, matched_id, None).await {
+                    Ok(v) if v["status"] == "declined" => "This founder keeps their deck private and declined to share it.".to_string(),
+                    Ok(_) => "This founder keeps their deck private. A request to see it has been sent to them; the user will be notified when they approve.".to_string(),
+                    Err((_, m)) => m,
+                };
+            }
+            let deck_url = crate::deck_store::signed_url(state, &deck_url, chrono::Duration::days(30));
 
             if let Some(resend_key) = &state.resend_api_key {
                 let sector_stage = match (&pd.sector, &pd.stage) {

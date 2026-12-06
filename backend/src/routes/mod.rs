@@ -37,6 +37,8 @@ pub mod reviewer_accounts;
 pub mod stripe_billing;
 pub mod subscriptions;
 pub mod uploads;
+pub mod deck_requests;
+pub mod deck_intake;
 pub mod unsubscribe;
 pub mod waitlist;
 pub mod weekly_matches;

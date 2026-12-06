@@ -1514,9 +1514,12 @@ async fn request_intro(
     let founder_one_liner = fp_one_liner.unwrap_or_default();
     let founder_stage = fp_stage.unwrap_or_default();
     let founder_sector = fp_sector.unwrap_or_default();
+    // The founder is sharing their deck with this investor: a signed link opens
+    // it for 30 days even if the deck is hidden in the directory.
     let founder_deck_url = fp_deck_url
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .map(|u| crate::deck_store::signed_url(&state, &u, chrono::Duration::days(30)));
 
     // Default investor_channels reflects what we dispatched to the investor.
     // For external-connector intros, the investor is reached via their connector (email).

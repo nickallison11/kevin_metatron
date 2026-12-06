@@ -51,6 +51,9 @@ pub struct KevinMatch {
     pub intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
     pub deck_url: Option<String>,
     pub logo_url: Option<String>,
+    /// False when the founder hid their deck (it can be requested).
+    #[sqlx(default)]
+    pub deck_public: Option<bool>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -91,7 +94,8 @@ const FETCH_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url
+        u.logo_url,
+        COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
     LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
@@ -118,7 +122,8 @@ const FETCH_TYPED_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url
+        u.logo_url,
+        COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
     LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id

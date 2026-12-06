@@ -87,6 +87,8 @@ struct StartupPublicSummary {
     sector: Option<String>,
     country: Option<String>,
     pitch_deck_url: Option<String>,
+    #[sqlx(default)]
+    deck_public: Option<bool>,
     angel_score: Option<i32>,
     community_score: Option<f64>,
     rating_count: i64,
@@ -113,6 +115,7 @@ async fn list_startups(
             p.country::text AS country,
             CASE WHEN p.deck_expires_at IS NOT NULL AND p.deck_expires_at <= NOW() THEN NULL
                  ELSE p.pitch_deck_url END AS pitch_deck_url,
+             COALESCE(p.deck_public, TRUE) AS deck_public,
             a.score AS angel_score,
             c.community_score::float8 AS community_score,
             COALESCE(c.rating_count, 0) AS rating_count,
@@ -164,6 +167,8 @@ struct StartupProfilePublic {
     country: Option<String>,
     website: Option<String>,
     pitch_deck_url: Option<String>,
+    #[sqlx(default)]
+    deck_public: Option<bool>,
     logo_url: Option<String>,
 }
 
@@ -208,6 +213,7 @@ async fn get_startup(
                p.country::text AS country, p.website,
                CASE WHEN p.deck_expires_at IS NOT NULL AND p.deck_expires_at <= NOW() THEN NULL
                     ELSE p.pitch_deck_url END AS pitch_deck_url,
+                COALESCE(p.deck_public, TRUE) AS deck_public,
                u.logo_url
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id

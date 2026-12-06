@@ -36,6 +36,9 @@ pub struct ProfileDto {
     pub website: Option<String>,
     pub pitch_deck_url: Option<String>,
     pub ipfs_visibility: Option<String>,
+    /// Deck shown in the directory (founder's choice); hidden decks can be requested.
+    #[serde(default = "default_true")]
+    pub deck_public: bool,
     /// RFC3339 timestamp when the uploaded deck link expires (deck hosting window).
     #[serde(default)]
     pub deck_expires_at: Option<String>,
@@ -75,6 +78,7 @@ impl Default for ProfileDto {
             website: None,
             pitch_deck_url: None,
             ipfs_visibility: None,
+            deck_public: true,
             deck_expires_at: None,
             deck_upload_count: 0,
             context_ipfs_url: None,
@@ -102,6 +106,7 @@ async fn fetch_profile(
         r#"
         SELECT p.company_name, p.legal_name, p.one_liner, p.stage, p.sector, p.country::text as country,
                p.website, p.pitch_deck_url, p.ipfs_visibility,
+               COALESCE(p.deck_public, TRUE) AS deck_public,
                p.deck_expires_at::text as deck_expires_at,
                COALESCE(p.deck_upload_count, 0)::int as deck_upload_count,
                p.context_ipfs_url, COALESCE(p.is_publicly_listed, TRUE) as is_publicly_listed,
@@ -115,7 +120,12 @@ async fn fetch_profile(
     .await
     .map_err(internal)?;
 
-    Ok(Json(row.map(Into::into).unwrap_or_default()))
+    let mut dto: ProfileDto = row.map(Into::into).unwrap_or_default();
+    // The founder's own link opens even when the deck is hidden.
+    dto.pitch_deck_url = dto
+        .pitch_deck_url
+        .map(|u| crate::deck_store::signed_url(state, &u, chrono::Duration::days(1)));
+    Ok(Json(dto))
 }
 
 #[derive(sqlx::FromRow)]
@@ -129,6 +139,7 @@ struct ProfileRow {
     website: Option<String>,
     pitch_deck_url: Option<String>,
     ipfs_visibility: Option<String>,
+    deck_public: bool,
     deck_expires_at: Option<String>,
     deck_upload_count: i32,
     context_ipfs_url: Option<String>,
@@ -149,6 +160,7 @@ impl From<ProfileRow> for ProfileDto {
             website: r.website,
             pitch_deck_url: r.pitch_deck_url,
             ipfs_visibility: r.ipfs_visibility,
+            deck_public: r.deck_public,
             deck_expires_at: r.deck_expires_at,
             deck_upload_count: r.deck_upload_count,
             context_ipfs_url: r.context_ipfs_url,
@@ -213,12 +225,19 @@ async fn put_profile(
         }
     });
 
-    let old_name: Option<String> = sqlx::query_scalar("SELECT company_name FROM profiles WHERE user_id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal)?
-        .flatten();
+    let old: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT company_name, pitch_deck_url FROM profiles WHERE user_id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal)?;
+    let (old_name, old_deck) = old.unwrap_or((None, None));
+    // A stored deck (private file token) can only come from an upload: a
+    // founder must not point their profile at someone else's private file.
+    let deck_url = match body.pitch_deck_url.as_deref() {
+        Some(u) if crate::deck_store::token_from_url(u).is_some() && old_deck.as_deref() != Some(u) => old_deck.clone(),
+        _ => body.pitch_deck_url.clone(),
+    };
 
     sqlx::query(
         r#"
@@ -245,7 +264,7 @@ async fn put_profile(
     .bind(&body.sector)
     .bind(&country)
     .bind(&body.website)
-    .bind(&body.pitch_deck_url)
+    .bind(&deck_url)
     .bind(body.legal_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .execute(&state.db)
     .await

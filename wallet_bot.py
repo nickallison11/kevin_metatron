@@ -142,6 +142,48 @@ def download_file(file_id):
         return None
 
 
+DECK_EXTS = (".pdf", ".pptx", ".ppt")
+TG_MAX_DOWNLOAD = 20 * 1024 * 1024  # Telegram bots can only download files up to 20 MB
+
+
+def send_deck(telegram_id, chat_id, document):
+    """A founder sent a file: if it's a deck (PDF/PPT/PPTX), store it as their deck."""
+    name = document.get("file_name") or "deck"
+    if not name.lower().endswith(DECK_EXTS):
+        send_text(chat_id, "I can take your pitch deck as a PDF or PowerPoint file, or a Google Slides, Drive, Dropbox or OneDrive link.")
+        return
+    if (document.get("file_size") or 0) > TG_MAX_DOWNLOAD:
+        send_text(chat_id, "That file is over Telegram's 20 MB limit for bots. Send a Google Slides, Drive, Dropbox or OneDrive link instead, or upload it at kevin.metatron.id.")
+        return
+    typing(chat_id)
+    data = download_file(document["file_id"])
+    if not data:
+        send_text(chat_id, "I couldn't download that file. Please try again.")
+        return
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/deck",
+            data={"telegram_id": str(telegram_id)},
+            files={"file": (name, data, document.get("mime_type") or "application/octet-stream")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        log.info("send_deck: telegram_id=%s status=%s bytes=%s", telegram_id, r.status_code, len(data))
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code == 200:
+            send_text(chat_id, body.get("reply", "Got it, your deck is saved."))
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "Sign up at kevin.metatron.id and link your Telegram first, then send me your deck.")
+        else:
+            send_text(chat_id, "Sorry, I couldn't save your deck right now. You can upload it at kevin.metatron.id.")
+    except Exception as e:
+        log.error("send_deck error: telegram_id=%s %s", telegram_id, redact(e))
+        send_text(chat_id, "Sorry, I couldn't save your deck right now. Please try again.")
+
+
 def transcribe(audio_bytes):
     try:
         r = requests.post(
@@ -377,6 +419,10 @@ def main():
                         "No problem. Investors will get your name, company and email. Use /phone any time to add your number.",
                         {"remove_keyboard": True},
                     )
+                    continue
+                document = msg.get("document")
+                if document:
+                    send_deck(telegram_id, chat_id, document)
                     continue
                 if voice:
                     audio_bytes = download_file(voice["file_id"])

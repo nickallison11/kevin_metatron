@@ -2,6 +2,7 @@
 
 import { UpgradeButton } from "@/components/upgrade/UpgradeProvider";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
+import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 
 export type FounderPublic = {
   user_id: string;
@@ -11,6 +12,7 @@ export type FounderPublic = {
   sector?: string | null;
   country?: string | null;
   pitch_deck_url?: string | null;
+  deck_public?: boolean | null;
 };
 
 type Props = {
@@ -94,23 +96,14 @@ export function FounderCard({
       </div>
       <div className="mt-auto flex flex-wrap gap-2">
         {founder.pitch_deck_url ? (
-          <a
+          <TrackedDeckLink
+            startupUserId={founder.user_id}
             href={founder.pitch_deck_url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={() => {
-              fetch(`${API_BASE}/deck-views/${founder.user_id}`, {
-                method: "POST",
-                headers: authJsonHeaders(token),
-                keepalive: true,
-              }).catch(() => {
-                /* view tracking is best-effort, never block the link */
-              });
-            }}
+            deckPublic={founder.deck_public ?? undefined}
             className="rounded-lg border border-metatron-accent/30 bg-metatron-accent/15 px-3 py-1.5 text-xs font-semibold text-metatron-accent hover:bg-metatron-accent/25"
           >
             Pitch deck
-          </a>
+          </TrackedDeckLink>
         ) : (
           <span className="text-[11px] text-[var(--text-muted)]">
             No deck on file

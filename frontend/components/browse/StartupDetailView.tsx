@@ -44,6 +44,7 @@ export type StartupDetail = {
     country: string | null;
     website: string | null;
     pitch_deck_url: string | null;
+    deck_public?: boolean | null;
   };
   angel_score: AngelScore | null;
   community_score: CommunityScoreSummary | null;
@@ -138,6 +139,7 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
               <TrackedDeckLink
                 startupUserId={profile.user_id}
                 href={profile.pitch_deck_url}
+                deckPublic={profile.deck_public ?? undefined}
                 className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover"
               >
                 View deck

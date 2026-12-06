@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import { IconCheck, IconCircle, IconSparkles, IconUpload } from "@tabler/icons-react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import DeckRequests from "@/components/startup/DeckRequests";
 import DeckCard, { type DeckStatus } from "@/components/startup/DeckCard";
 import AngelBoostCard, { type FounderExtras } from "@/components/startup/AngelBoostCard";
 import { COUNTRIES } from "@/lib/countries";
@@ -22,6 +23,7 @@ type ApiProfile = {
   country?: string | null;
   website?: string | null;
   pitch_deck_url?: string | null;
+  deck_public?: boolean;
   ipfs_visibility?: string | null;
   deck_expires_at?: string | null;
   deck_upload_count?: number;
@@ -226,6 +228,20 @@ export default function StartupProfilePage() {
       setReadFailed(true);
     } finally {
       setImporting(false);
+    }
+  }
+
+  async function setDeckShown(shown: boolean) {
+    if (!token) return;
+    setProfile((p) => (p ? { ...p, deck_public: shown } : p));
+    const res = await fetch(`${API_BASE}/uploads/pitch-deck/visibility`, {
+      method: "PUT",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ public: shown }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setProfile((p) => (p ? { ...p, deck_public: !shown } : p));
+      setNotice({ kind: "error", text: "Couldn't change who sees your deck. Try again." });
     }
   }
 
@@ -509,7 +525,11 @@ export default function StartupProfilePage() {
           onUpload={(f) => void uploadDeck(f)}
           onImport={() => void importDeck()}
           onRemove={() => void removeDeck()}
+          shown={profile?.deck_public !== false}
+          onToggleShown={(v) => void setDeckShown(v)}
         />
+
+        {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
 

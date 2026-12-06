@@ -109,7 +109,7 @@ pub(crate) async fn request_deck(
     let who = display_name(state, requester).await;
     let note = message.map(|m| format!("\n\nTheir note: {m}")).unwrap_or_default();
     let text = format!(
-        "{who} would like to see the {} deck.{note}\n\nApprove or decline on your dashboard: {}/startup",
+        "{who} would like to see the {} deck.{note}\n\nShare it or decline on your profile: {}/startup/profile",
         company.unwrap_or_else(|| "your".into()),
         crate::email::frontend_url()
     );

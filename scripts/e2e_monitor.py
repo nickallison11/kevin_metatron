@@ -629,14 +629,30 @@ def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts)
                     pass
 
             if deck_url and deck_url != "—":
-                # Decks are stored as {site}/deck/<cid> (older ones: gateway /ipfs/<cid>).
-                cid = deck_url.split("/deck/")[-1].split("/ipfs/")[-1]
-                s1, sz1 = check_pinata(cid)
-                if s1 == 200:
-                    lines.append(f"- deck CID: HTTP {s1}, {sz1}B ✓")
+                # Decks are stored as {site}/deck/<token>. Since 2026-12-06 the
+                # token is a private file (32 hex) served by the backend; older
+                # decks are IPFS CIDs (or gateway /ipfs/<cid>).
+                cid = deck_url.split("/deck/")[-1].split("/ipfs/")[-1].split("?")[0]
+                if re.fullmatch(r"[0-9a-f]{32}", cid):
+                    try:
+                        r = requests.get(f"{base_url or BACKEND_URL}/uploads/file/{cid}", timeout=30)
+                        s1, sz1 = r.status_code, len(r.content)
+                    except Exception as e:
+                        s1, sz1 = None, str(e)
+                    public = founder_profile.get("deck_public", True)
+                    want = 200 if public else 403
+                    if s1 == want:
+                        lines.append(f"- private deck: HTTP {s1} ({'shown' if public else 'hidden'}), {sz1}B ✓")
+                    else:
+                        lines.append(f"- private deck: ⚠ DRIFT — HTTP {s1}, expected {want}: {sz1}")
+                        drifts.append(f"private deck unreachable ({tag}): {s1}")
                 else:
-                    lines.append(f"- deck CID: ⚠ DRIFT — HTTP {s1}: {sz1}")
-                    drifts.append(f"deck Pinata unreachable ({tag}): {s1}")
+                    s1, sz1 = check_pinata(cid)
+                    if s1 == 200:
+                        lines.append(f"- deck CID: HTTP {s1}, {sz1}B ✓")
+                    else:
+                        lines.append(f"- deck CID: ⚠ DRIFT — HTTP {s1}: {sz1}")
+                        drifts.append(f"deck Pinata unreachable ({tag}): {s1}")
 
             context_url = founder_profile.get("context_ipfs_url")
             if context_url:

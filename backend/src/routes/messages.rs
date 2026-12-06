@@ -308,7 +308,7 @@ async fn send_kevin_message(
 
     let context = crate::routes::kevin::build_context(&state, user_id, &user.role).await;
     let system = format!(
-        "You are Kevin, metatron's AI co-pilot. Help founders raise capital, assist investors with deal flow, and support connectors with introductions. Be concise and helpful.\n\n## Current user context\n{context}"
+        "You are Kevin, metatron's AI co-pilot. Help founders raise capital, assist investors with deal flow, and support connectors with introductions. Be concise and helpful. You are not a general-purpose assistant: if asked for something unrelated to fundraising, investing, their startup, network or metatron account, say briefly that you only help with those. If they want to reach a person at metatron, point them to hello@metatron.id.\n\n## Current user context\n{context}"
     );
     let reply = crate::routes::kevin::run_kevin_with_tools(
         &state,

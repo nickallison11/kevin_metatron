@@ -39,6 +39,7 @@ pub mod subscriptions;
 pub mod uploads;
 pub mod deck_requests;
 pub mod deck_intake;
+pub mod hello_triage;
 pub mod unsubscribe;
 pub mod waitlist;
 pub mod weekly_matches;

@@ -1,0 +1,487 @@
+//! hello@ triage (2026-12-06).
+//!
+//! Google Workspace copies mail for hello@metatron.id to
+//! hello-triage@mail.metatron.id; Cloudflare's Email Worker posts it to
+//! /kevin/inbound-email, which hands it here. Kevin skips bulk/automatic mail
+//! and ignored senders, classifies the rest, and for anything that needs an
+//! answer drafts a reply and emails Nick a summary with a review link. The
+//! review page (signed link, no login) lets him edit and send the reply from
+//! hello@ in the same thread, dismiss it, or block the sender.
+//! Nick's mailbox is never read or changed.
+
+use std::sync::Arc;
+
+use axum::{
+    extract::{Form, Path, Query, State},
+    http::StatusCode,
+    response::{Html, IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use hmac::{Hmac, Mac};
+use serde::Deserialize;
+use sha2::Sha256;
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+/// Who reviews hello@ mail.
+const REVIEWER: &str = "nick@metatron.id";
+const MAX_BODY_CHARS: usize = 8000;
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new().route("/:id", get(review_page).post(review_action))
+}
+
+/// True when the inbound address is the hello@ copy.
+pub fn is_hello_copy(to: &str) -> bool {
+    let to = to.trim().to_ascii_lowercase();
+    to.starts_with("hello-triage@") || to.starts_with("hello@")
+}
+
+struct Parsed {
+    from_addr: String,
+    from_name: Option<String>,
+    subject: String,
+    body: String,
+    message_id: Option<String>,
+    references: Option<String>,
+    automatic: bool,
+}
+
+fn parse(raw: &str, from_fallback: &str, subject_fallback: &str) -> Parsed {
+    let msg = mail_parser::MessageParser::default().parse(raw.as_bytes());
+    let header = |name: &str| -> Option<String> {
+        msg.as_ref()
+            .and_then(|m| m.header_raw(name))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let (from_addr, from_name) = msg
+        .as_ref()
+        .and_then(|m| m.from())
+        .and_then(|a| a.first())
+        .map(|a| {
+            (
+                a.address().map(|s| s.to_string()),
+                a.name().map(|s| s.to_string()),
+            )
+        })
+        .unwrap_or((None, None));
+    let from_addr = from_addr
+        .unwrap_or_else(|| crate::routes::kevin::parse_email_address(from_fallback))
+        .to_ascii_lowercase();
+    let subject = msg
+        .as_ref()
+        .and_then(|m| m.subject())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| subject_fallback.to_string());
+    let body = msg
+        .as_ref()
+        .and_then(|m| m.body_text(0))
+        .map(|b| b.to_string())
+        .unwrap_or_default();
+    let body: String = body.chars().take(MAX_BODY_CHARS).collect();
+    let message_id = msg.as_ref().and_then(|m| m.message_id()).map(|s| format!("<{s}>"));
+    let references = header("References");
+
+    // Newsletters, receipts, auto-replies and bounces don't need a person.
+    let auto_submitted = header("Auto-Submitted").is_some_and(|v| !v.eq_ignore_ascii_case("no"));
+    let bulk = header("List-Unsubscribe").is_some()
+        || header("List-Id").is_some()
+        || header("Precedence").is_some_and(|v| {
+            let v = v.to_ascii_lowercase();
+            v.contains("bulk") || v.contains("list") || v.contains("junk")
+        })
+        || header("X-Autoreply").is_some()
+        || header("X-Autorespond").is_some();
+    let local = from_addr.split('@').next().unwrap_or("");
+    let robot = ["noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "bounce", "notifications", "notification"]
+        .iter()
+        .any(|p| local.contains(p));
+
+    Parsed {
+        from_addr,
+        from_name,
+        subject,
+        body,
+        message_id,
+        references,
+        automatic: auto_submitted || bulk || robot,
+    }
+}
+
+async fn ignored(state: &AppState, addr: &str) -> bool {
+    let Some((local, domain)) = addr.split_once('@') else { return false };
+    let prefix = format!("{}@{domain}", local.split('+').next().unwrap_or(local));
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM email_monitor_ignore_list WHERE \
+         (match_type = 'email' AND pattern = $1) OR (match_type = 'prefix' AND pattern = $2) OR (match_type = 'domain' AND pattern = $3))",
+    )
+    .bind(addr)
+    .bind(&prefix)
+    .bind(domain)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
+const SYSTEM: &str = r#"You triage email sent to hello@metatron.id for metatron (kevin.metatron.id), a fundraising network connecting verified startup founders, investors and connectors, with Kevin, an AI assistant on WhatsApp, Telegram and the user's own AI app.
+
+Classify the email into one category:
+- founder: a startup founder or team looking to raise, be listed, or asking how metatron helps them
+- investor: someone with their own capital to deploy (angel, VC, family office, fund manager)
+- connector: an intermediary (deal sourcer, adviser, scout, accelerator, placement agent, broker)
+- support: an existing or would-be user with a problem or question about their account, billing, login or the product
+- partnership: a business proposal, press, event or collaboration request that a person should read
+- other: anything else that doesn't need an answer
+- spam: cold sales pitches, SEO/marketing/dev agency outreach, scams, phishing
+
+Set needs_reply to true for founder, investor, connector, support and genuine partnership emails.
+
+When needs_reply is true, draft a short, warm, plain-text reply (no markdown) from Kevin at metatron:
+- Answer what they asked, using only facts in this prompt. Never invent features, prices, numbers or people.
+- For founders, investors and connectors: invite them to sign up free at kevin.metatron.id, where Kevin matches them and they can chat with him on WhatsApp or Telegram.
+- For support: acknowledge the problem clearly and say the team will look into it; ask for any detail needed (such as the email on their account).
+- Never offer a call or a meeting.
+- Sign off exactly: Kevin\nmetatron
+Keep it under 120 words.
+
+Write a one-sentence summary for the reviewer.
+
+Return JSON: {"category": "...", "needs_reply": true|false, "summary": "...", "draft": "..." or null}"#;
+
+/// Called for mail sent to the hello@ copy address.
+pub async fn process(state: Arc<AppState>, from: &str, subject: &str, raw: &str) {
+    let p = parse(raw, from, subject);
+    if p.from_addr.ends_with("@metatron.id") || p.from_addr.ends_with("@metatrondao.io") || p.from_addr.ends_with(".metatron.id") {
+        return;
+    }
+    if p.body.trim().is_empty() && p.subject.trim().is_empty() {
+        return;
+    }
+    let skip_reason = if p.automatic {
+        Some("automatic")
+    } else if ignored(&state, &p.from_addr).await {
+        Some("ignored")
+    } else {
+        None
+    };
+
+    let user: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, role::text FROM users WHERE LOWER(email) = LOWER($1)")
+            .bind(&p.from_addr)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+
+    if let Some(reason) = skip_reason {
+        let _ = sqlx::query(
+            "INSERT INTO hello_triage (from_addr, from_name, subject, body_text, message_id, category, status, user_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'skipped', $7) ON CONFLICT DO NOTHING",
+        )
+        .bind(&p.from_addr)
+        .bind(&p.from_name)
+        .bind(&p.subject)
+        .bind(&p.body)
+        .bind(&p.message_id)
+        .bind(reason)
+        .bind(user.as_ref().map(|u| u.0))
+        .execute(&state.db)
+        .await;
+        return;
+    }
+
+    let Some(key) = state.ai_api_key.as_deref() else {
+        tracing::warn!("hello triage: no AI key");
+        return;
+    };
+    let account = match &user {
+        Some((_, role)) => format!("The sender has a metatron account (role: {role})."),
+        None => "The sender has no metatron account.".into(),
+    };
+    let prompt = format!(
+        "{account}\nFrom: {} <{}>\nSubject: {}\n\n{}",
+        p.from_name.as_deref().unwrap_or(""),
+        p.from_addr,
+        p.subject,
+        p.body
+    );
+    let (v, usage) = match crate::ai::complete_json_object(&state.http_client, "gemini", key, &state.gemini_model, SYSTEM, &prompt).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("hello triage: classify failed: {e}");
+            crate::alerts::check_gemini_error(&e);
+            return;
+        }
+    };
+    crate::cost::record_llm_usage(
+        &state.db,
+        user.as_ref().map(|u| u.0),
+        user.as_ref().map(|u| u.1.as_str()),
+        None,
+        "hello_triage",
+        "gemini",
+        &state.gemini_model,
+        usage.input_tokens,
+        usage.output_tokens,
+    )
+    .await;
+
+    let category = v["category"].as_str().unwrap_or("other").to_ascii_lowercase();
+    let needs_reply = v["needs_reply"].as_bool().unwrap_or(false) && !matches!(category.as_str(), "spam" | "other");
+    let summary = v["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let draft = v["draft"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let status = if needs_reply { "pending" } else { "skipped" };
+
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO hello_triage (from_addr, from_name, subject, body_text, message_id, category, summary, draft, status, user_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(&p.from_addr)
+    .bind(&p.from_name)
+    .bind(&p.subject)
+    .bind(&p.body)
+    .bind(&p.message_id)
+    .bind(&category)
+    .bind(&summary)
+    .bind(&draft)
+    .bind(status)
+    .bind(user.as_ref().map(|u| u.0))
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::error!("hello triage: insert failed: {e}");
+        None
+    });
+    let Some(id) = id else { return }; // duplicate delivery
+    if !needs_reply {
+        return;
+    }
+    let _ = &p.references;
+    notify_reviewer(&state, id, &p, &category, summary.as_deref(), draft.as_deref()).await;
+}
+
+fn sig(state: &AppState, id: Uuid) -> String {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&state.encryption_key).expect("hmac key");
+    m.update(format!("hello-triage:{id}").as_bytes());
+    hex::encode(m.finalize().into_bytes())
+}
+
+fn sig_ok(state: &AppState, id: Uuid, t: &str) -> bool {
+    let expected = sig(state, id);
+    expected.len() == t.len() && expected.bytes().zip(t.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+async fn notify_reviewer(state: &AppState, id: Uuid, p: &Parsed, category: &str, summary: Option<&str>, draft: Option<&str>) {
+    let link = format!("{}/hello-triage/{id}?t={}", state.public_base_url, sig(state, id));
+    let who = match &p.from_name {
+        Some(n) => format!("{n} &lt;{}&gt;", esc(&p.from_addr)),
+        None => esc(&p.from_addr),
+    };
+    let html = format!(
+        r#"<p><strong>{cat}</strong> · {who}<br>{subject}</p>
+<p>{summary}</p>
+<p><strong>Kevin's draft</strong></p>
+<pre style="white-space:pre-wrap;font-family:inherit;background:#f4f4f5;padding:12px;border-radius:8px">{draft}</pre>
+<p><a href="{link}" style="display:inline-block;background:#6c5ce7;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Review and send</a></p>
+<p style="color:#888;font-size:12px">The original is in your inbox. Reply there yourself if you'd rather write it.</p>"#,
+        cat = esc(&capitalise(category)),
+        subject = esc(&p.subject),
+        summary = esc(summary.unwrap_or("")),
+        draft = esc(draft.unwrap_or("(no draft)")),
+    );
+    crate::email::send_email(
+        &state.http_client,
+        state.resend_api_key.as_deref(),
+        &state.email_from,
+        REVIEWER,
+        &format!("hello@ · {}: {}", capitalise(category), p.subject),
+        &html,
+    )
+    .await;
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    t: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    from_addr: String,
+    from_name: Option<String>,
+    subject: String,
+    body_text: String,
+    message_id: Option<String>,
+    category: String,
+    summary: Option<String>,
+    draft: Option<String>,
+    status: String,
+}
+
+async fn load(state: &AppState, id: Uuid) -> Option<Row> {
+    sqlx::query_as(
+        "SELECT from_addr, from_name, subject, body_text, message_id, category, summary, draft, status FROM hello_triage WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+}
+
+fn page(title: &str, inner: &str) -> Html<String> {
+    Html(format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>{title}</title>
+<style>
+:root{{--bg:#0b0b0f;--card:#15151c;--text:#ececf1;--muted:#9a9aa8;--border:#2a2a35;--accent:#6c5ce7}}
+@media (prefers-color-scheme: light){{:root{{--bg:#f6f6f8;--card:#fff;--text:#16161d;--muted:#5d5d6b;--border:#e3e3ea}}}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
+main{{max-width:720px;margin:0 auto;padding:24px 16px}}.card{{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:16px}}
+.muted{{color:var(--muted);font-size:13px}}.chip{{display:inline-block;border:1px solid var(--border);border-radius:99px;padding:2px 10px;font-size:12px;margin-right:6px}}
+pre{{white-space:pre-wrap;font:inherit;margin:0;max-height:320px;overflow:auto}}textarea{{width:100%;min-height:220px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:12px;font:inherit}}
+.row{{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}}button{{min-height:44px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);padding:0 16px;font:600 14px inherit;cursor:pointer}}
+button.primary{{background:var(--accent);border-color:var(--accent);color:#fff}}
+</style></head><body><main>{inner}</main></body></html>"#
+    ))
+}
+
+async fn review_page(State(state): State<Arc<AppState>>, Path(id): Path<Uuid>, Query(q): Query<TokenQuery>) -> Response {
+    if !sig_ok(&state, id, &q.t) {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    let Some(r) = load(&state, id).await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let from = match &r.from_name {
+        Some(n) => format!("{} &lt;{}&gt;", esc(n), esc(&r.from_addr)),
+        None => esc(&r.from_addr),
+    };
+    let actions = if r.status == "pending" {
+        format!(
+            r#"<form method="post" action="?t={t}">
+<textarea name="draft">{draft}</textarea>
+<div class="row"><button class="primary" name="action" value="send">Send from hello@</button>
+<button name="action" value="dismiss">Dismiss</button>
+<button name="action" value="block">Block sender</button></div></form>"#,
+            t = esc(&q.t),
+            draft = esc(r.draft.as_deref().unwrap_or("")),
+        )
+    } else {
+        format!(r#"<p class="muted">Status: {}</p><pre>{}</pre>"#, esc(&r.status), esc(r.draft.as_deref().unwrap_or("")))
+    };
+    page(
+        "hello@ review",
+        &format!(
+            r#"<div class="card"><span class="chip">{cat}</span><span class="muted">{from}</span>
+<h2 style="margin:8px 0 4px;font-size:18px">{subject}</h2><p class="muted">{summary}</p><pre>{body}</pre></div>
+<div class="card"><strong>Reply</strong>{actions}</div>"#,
+            cat = esc(&capitalise(&r.category)),
+            subject = esc(&r.subject),
+            summary = esc(r.summary.as_deref().unwrap_or("")),
+            body = esc(&r.body_text),
+        ),
+    )
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ActionForm {
+    action: String,
+    draft: Option<String>,
+}
+
+async fn review_action(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TokenQuery>,
+    Form(f): Form<ActionForm>,
+) -> Response {
+    if !sig_ok(&state, id, &q.t) {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    let Some(r) = load(&state, id).await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    if r.status != "pending" {
+        return page("Done", &format!(r#"<div class="card">Already {}.</div>"#, esc(&r.status))).into_response();
+    }
+    let done = |msg: &str| page("Done", &format!(r#"<div class="card">{msg}</div>"#)).into_response();
+    match f.action.as_str() {
+        "send" => {
+            let text = f.draft.unwrap_or_default();
+            if text.trim().is_empty() {
+                return done("The reply is empty; nothing was sent.");
+            }
+            let subject = if r.subject.to_ascii_lowercase().starts_with("re:") {
+                r.subject.clone()
+            } else if r.subject.trim().is_empty() {
+                "Re: your message".into()
+            } else {
+                format!("Re: {}", r.subject)
+            };
+            let html = format!(
+                "<p>{}</p>",
+                esc(text.trim()).replace("\r\n", "\n").replace("\n\n", "</p><p>").replace('\n', "<br>")
+            );
+            let mut headers = serde_json::json!({ "Reply-To": "hello@metatron.id" });
+            if let Some(mid) = &r.message_id {
+                headers["In-Reply-To"] = serde_json::json!(mid);
+                headers["References"] = serde_json::json!(mid);
+            }
+            let sent = crate::email::send_email_with_headers(
+                &state.http_client,
+                state.resend_api_key.as_deref(),
+                &state.account_email_from,
+                &r.from_addr,
+                &subject,
+                &html,
+                headers,
+            )
+            .await;
+            if sent.is_none() {
+                return done("Sending failed. Try again, or reply from your inbox.");
+            }
+            let _ = sqlx::query("UPDATE hello_triage SET status = 'sent', draft = $2, decided_at = NOW() WHERE id = $1")
+                .bind(id)
+                .bind(text.trim())
+                .execute(&state.db)
+                .await;
+            done(&format!("Sent to {}.", esc(&r.from_addr)))
+        }
+        "dismiss" => {
+            let _ = sqlx::query("UPDATE hello_triage SET status = 'dismissed', decided_at = NOW() WHERE id = $1")
+                .bind(id)
+                .execute(&state.db)
+                .await;
+            done("Dismissed.")
+        }
+        "block" => {
+            let _ = sqlx::query(
+                "INSERT INTO email_monitor_ignore_list (pattern, match_type, reason) VALUES ($1, 'email', 'blocked from hello@ review') \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&r.from_addr)
+            .execute(&state.db)
+            .await;
+            let _ = sqlx::query("UPDATE hello_triage SET status = 'blocked', decided_at = NOW() WHERE id = $1")
+                .bind(id)
+                .execute(&state.db)
+                .await;
+            done(&format!("Blocked {}. Kevin will skip their mail from now on.", esc(&r.from_addr)))
+        }
+        _ => (StatusCode::BAD_REQUEST, "Unknown action").into_response(),
+    }
+}

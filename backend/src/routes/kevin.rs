@@ -143,7 +143,7 @@ fn telegram_bot_secret_header_ok(headers: &HeaderMap, expected: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn parse_email_address(from_header: &str) -> String {
+pub(crate) fn parse_email_address(from_header: &str) -> String {
     let s = from_header.trim();
     if let Some(start) = s.find('<') {
         if let Some(end) = s.rfind('>') {
@@ -211,8 +211,19 @@ struct InboundEmailRequest {
 
 async fn inbound_email(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: Result<Json<InboundEmailRequest>, JsonRejection>,
 ) -> StatusCode {
+    // When INBOUND_EMAIL_SECRET is set, only the Cloudflare Worker (which
+    // sends it as X-Inbound-Secret) may post mail here.
+    if let Ok(secret) = std::env::var("INBOUND_EMAIL_SECRET") {
+        let secret = secret.trim();
+        let got = headers.get("x-inbound-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if !secret.is_empty() && got != secret {
+            tracing::warn!("inbound-email: missing or wrong X-Inbound-Secret");
+            return StatusCode::UNAUTHORIZED;
+        }
+    }
     let body = match body {
         Ok(Json(b)) => b,
         Err(e) => {
@@ -233,7 +244,9 @@ async fn inbound_email(
 /// writes to kevin@metatron.id gets a fixed reply pointing to the channels
 /// where Kevin talks.
 async fn inbound_email_process(state: Arc<AppState>, body: InboundEmailRequest) {
-    let _ = &body.to;
+    if crate::routes::hello_triage::is_hello_copy(&body.to) {
+        return crate::routes::hello_triage::process(state, &body.from, &body.subject, &body.raw).await;
+    }
     let from_addr = parse_email_address(&body.from);
     let resend_key = state.resend_api_key.as_deref().unwrap_or("");
 

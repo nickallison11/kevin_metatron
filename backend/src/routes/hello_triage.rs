@@ -149,7 +149,7 @@ When needs_reply is true, draft a short, warm, plain-text reply (no markdown) fr
   - Founders get an Angel Score on their dashboard, showing how ready their profile looks to investors and how to raise it.
   - Investors set their investment focus and Kevin matches them with founders who fit; strong matches are flagged.
   - Joining is free for founders, investors and connectors; paid plans (Basic, Pro) add more.
-- If someone asks Kevin to review, read or give feedback on their deck by email, don't say you can't: point them to uploading it on their dashboard (or sending it on WhatsApp or Telegram) so Kevin can read it, and to their Angel Score for what to improve. If they have no account, invite them to sign up first.
+- If someone asks Kevin to review, read or give feedback on their deck by email, don't say you can't: point them to uploading it on their dashboard (or sending it on WhatsApp or Telegram) and to their Angel Score for what to improve. Whenever you say Kevin reads or imports a deck, always say in the same sentence that this is on the Basic and Pro plans (anyone can upload a deck for free). If they have no account, invite them to sign up first.
 - Never offer a call or a meeting.
 - Sign off exactly: Kevin\nmetatron
 Keep it under 120 words.

@@ -119,11 +119,35 @@ export default function PrivacyPage() {
           </ul>
         </Section>
 
+        <Section title="Pitch decks">
+          <ul>
+            <li>
+              Decks you upload, or send to Kevin on WhatsApp or Telegram or as a link, are stored encrypted on our servers in
+              Germany. We keep one deck per founder: when you replace or remove it, or delete your account, the file is
+              deleted.
+            </li>
+            <li>
+              You decide whether your deck is shown to investors in the directory. If you hide it, only investors whose
+              request you approve, people you have an accepted intro with, and investors you ask Kevin to introduce you to
+              can open it. We record who views your deck and show you the count.
+            </li>
+            <li>
+              Kevin reads your deck to fill in your profile and pitch (on Basic and Pro). That text stays on your profile
+              until you change it or delete your account.
+            </li>
+            <li>
+              Decks often name team members, advisers or investors. If yours does, you confirm you may share their details
+              with metatron for this purpose (see the Terms). Anyone named in a deck can contact <Mail /> to have their
+              details removed.
+            </li>
+          </ul>
+        </Section>
+
         <Section title="Who processes data for us">
           <p>
             We use these providers, bound by data processing terms: Hostinger (servers), Vercel and Cloudflare (website
             hosting and network), Resend (email), Stripe (payments), Anthropic, OpenAI and Google (AI models that power
-            Kevin), Pinata (deck file storage), Meta (WhatsApp) and Telegram (messaging). Some are outside the EU;
+            Kevin), Pinata (company logos and profile snapshots), Meta (WhatsApp) and Telegram (messaging). Some are outside the EU;
             transfers rely on the EU–US Data Privacy Framework or the European Commission&apos;s standard contractual
             clauses.
           </p>

@@ -2406,6 +2406,9 @@ async fn delete_account(
         }
     }
 
+    // Private deck files live on disk, not in the database: collect them
+    // before the profile row cascades away, delete them after.
+    let deck_files = crate::deck_store::user_tokens(&state, authed.id).await;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(authed.id)
         .execute(&state.db)
@@ -2419,6 +2422,7 @@ async fn delete_account(
                 }),
             )
         })?;
+    crate::deck_store::remove_all(&state, &deck_files).await;
 
     if file_delete_failures > 0 {
         return Err((

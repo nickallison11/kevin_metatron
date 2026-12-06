@@ -31,12 +31,55 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Saves bytes privately and returns the new token.
+/// Files on disk are encrypted (AES-256-GCM): MAGIC + 12-byte nonce + ciphertext.
+const MAGIC: &[u8; 4] = b"MTD1";
+
+/// A key just for deck files, derived from the app encryption key.
+fn file_key(state: &AppState) -> [u8; 32] {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&state.encryption_key).expect("hmac key");
+    m.update(b"metatron deck files v1");
+    m.finalize().into_bytes().into()
+}
+
+fn encrypt(state: &AppState, plain: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit};
+    use rand::RngCore;
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&file_key(state)).map_err(|e| e.to_string())?;
+    let mut nonce = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let ct = cipher
+        .encrypt(aes_gcm::Nonce::from_slice(&nonce), plain)
+        .map_err(|e| format!("encrypt: {e}"))?;
+    let mut out = Vec::with_capacity(4 + 12 + ct.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+fn decrypt(state: &AppState, data: Vec<u8>) -> Option<Vec<u8>> {
+    use aes_gcm::aead::{Aead, KeyInit};
+    if !data.starts_with(MAGIC) {
+        // Written before encryption (dev only, 2026-12-06).
+        return Some(data);
+    }
+    if data.len() < 4 + 12 + 16 {
+        return None;
+    }
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&file_key(state)).ok()?;
+    cipher
+        .decrypt(aes_gcm::Nonce::from_slice(&data[4..16]), &data[16..])
+        .map_err(|e| tracing::error!("deck decrypt failed: {e}"))
+        .ok()
+}
+
+/// Saves bytes privately (encrypted) and returns the new token.
 pub async fn save(state: &AppState, bytes: &[u8]) -> Result<String, String> {
     let d = dir(state);
     tokio::fs::create_dir_all(&d).await.map_err(|e| format!("deck dir: {e}"))?;
     let token = uuid::Uuid::new_v4().simple().to_string();
-    tokio::fs::write(d.join(&token), bytes)
+    let enc = encrypt(state, bytes)?;
+    tokio::fs::write(d.join(&token), enc)
         .await
         .map_err(|e| format!("deck write: {e}"))?;
     Ok(token)
@@ -46,7 +89,28 @@ pub async fn read(state: &AppState, token: &str) -> Option<Vec<u8>> {
     if !is_token(token) {
         return None;
     }
-    tokio::fs::read(dir(state).join(token)).await.ok()
+    let data = tokio::fs::read(dir(state).join(token)).await.ok()?;
+    decrypt(state, data)
+}
+
+/// The private files (deck, cover) a user owns. Call before deleting the
+/// account (the profile row cascades away), then `remove_all`.
+pub async fn user_tokens(state: &AppState, user_id: uuid::Uuid) -> Vec<String> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT pitch_deck_url, deck_cover_url FROM profiles WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+    row.map(|(d, c)| [d, c].into_iter().flatten().filter_map(|u| token_from_url(&u)).collect())
+        .unwrap_or_default()
+}
+
+pub async fn remove_all(state: &AppState, tokens: &[String]) {
+    for t in tokens {
+        remove(state, t).await;
+    }
 }
 
 pub async fn remove(state: &AppState, token: &str) {
@@ -218,6 +282,11 @@ mod tests {
         assert!(!is_token("QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"));
         assert_eq!(token_from_url(&format!("https://kevin.metatron.id/deck/{t}")), Some(t.clone()));
         assert_eq!(token_from_url(&format!("https://kevin.metatron.id/deck/{t}?t=1.ab")), Some(t));
+    }
+
+    #[test]
+    fn magic_is_not_pdf() {
+        assert!(!MAGIC.starts_with(b"%PDF"));
     }
 
     #[test]

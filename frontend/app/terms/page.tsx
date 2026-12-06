@@ -13,7 +13,7 @@ export default function TermsPage() {
             ← metatron.id
           </Link>
           <h1 className="mt-4 text-3xl font-semibold">Terms of Service</h1>
-          <p className="mt-2 text-sm text-[var(--text-muted)]">Last updated: 5 December 2026</p>
+          <p className="mt-2 text-sm text-[var(--text-muted)]">Last updated: 6 December 2026</p>
         </div>
 
         <Section title="1. About metatron">
@@ -65,6 +65,13 @@ export default function TermsPage() {
           <p>
             Your contact details are shared with another user only when you accept an intro with them. metatron does not
             sell your data. You can ask us to delete it at any time at hello@metatron.id.
+          </p>
+          <p>
+            <strong>Pitch decks.</strong> Your deck is stored privately and shown to investors only as you choose: in the
+            directory, or only to investors you approve, have an accepted intro with, or ask Kevin to introduce you to.
+            Anyone who opens your deck may read and keep what they saw; metatron can&apos;t take that back. If your deck
+            includes other people&apos;s personal data (such as team members, advisers or investors), you confirm you
+            have the right to share it with metatron and with the investors who see your deck.
           </p>
         </Section>
 

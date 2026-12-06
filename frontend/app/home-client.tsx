@@ -276,8 +276,25 @@ function LandingPage({ startOpen, referralCode }: { startOpen: boolean; referral
         <div className="mx-auto flex max-w-5xl items-center justify-center gap-3">
           <img src="/metatron-logo.png" alt="metatron" className="h-[28px] w-auto opacity-70" />
           <p className="text-[12px] text-[var(--text-muted)]">
-            © {new Date().getFullYear()} metatron
+            © {new Date().getFullYear()} metatron Labs
           </p>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[12px] text-[var(--text-muted)]">
+          <Link href="/terms" className="hover:text-[var(--text)]">
+            Terms
+          </Link>
+          <span className="text-[var(--border)]">·</span>
+          <Link href="/privacy" className="hover:text-[var(--text)]">
+            Privacy
+          </Link>
+          <span className="text-[var(--border)]">·</span>
+          <a href="https://metatron.id/impressum" className="hover:text-[var(--text)]">
+            Impressum
+          </a>
+          <span className="text-[var(--border)]">·</span>
+          <a href="mailto:hello@metatron.id" className="hover:text-[var(--text)]">
+            hello@metatron.id
+          </a>
         </div>
       </footer>
     </div>

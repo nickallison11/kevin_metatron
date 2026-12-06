@@ -55,16 +55,21 @@ async fn onboarding_reply(
             .await
             .map_err(|e| e.to_string())?;
 
+            let channel_label = if channel == "whatsapp" { "WhatsApp" } else { "Telegram" };
             Ok(format!(
-                "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors.\n\nBy signing up you agree to our Terms and Privacy Policy, including that we use what you share to improve matching for everyone: {}/terms\n\nWhat's your email address?",
-                crate::email::frontend_url()
+                "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors.\n\nThis {channel_label} isn't connected to a metatron account yet. Already have one? Log in at {site} and connect {channel_label} in Profile Settings. Each account uses either WhatsApp or Telegram.\n\nNew here? By signing up you agree to our Terms and Privacy Policy, including that we use what you share to improve matching for everyone: {site}/terms\n\nWhat's your email address?",
+                site = crate::email::frontend_url()
             ))
         }
 
         Some((current_state, email, _role)) => match current_state.as_str() {
             "awaiting_email" => {
                 if !text_lower.contains('@') || !text_lower.contains('.') {
-                    return Ok("That doesn't look like a valid email address. Please try again.".to_string());
+                    let channel_label = if channel == "whatsapp" { "WhatsApp" } else { "Telegram" };
+                    return Ok(format!(
+                        "This {channel_label} isn't connected to a metatron account, so I can't see your details yet.\n\nAlready have an account? Log in at {site} and connect {channel_label} in Profile Settings. Each account uses either WhatsApp or Telegram.\n\nNew to metatron? Send me your email address to sign up.",
+                        site = crate::email::frontend_url()
+                    ));
                 }
 
                 let exists: bool = sqlx::query_scalar(
@@ -82,8 +87,8 @@ async fn onboarding_reply(
                         "Telegram"
                     };
                     return Ok(format!(
-                        "An account with {} already exists. Log in at kevin.metatron.id and link your {} in Profile Settings.",
-                        text_lower, channel_label
+                        "An account with {} already exists. Log in at {} and connect {} in Profile Settings. Each account uses either WhatsApp or Telegram.",
+                        text_lower, crate::email::frontend_url(), channel_label
                     ));
                 }
 

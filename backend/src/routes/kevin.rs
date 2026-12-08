@@ -569,6 +569,12 @@ pub(crate) async fn kevin_reply_for_linked_user(
         }
         _ => system,
     };
+    let system = if force_tool.is_none() && is_meeting_prep(&message) {
+        force_tool = Some("search_web");
+        format!("{system}\n\n{MEETING_PREP_NOTE}")
+    } else {
+        system
+    };
 
     let reply = run_kevin_with_tools(
         state,
@@ -818,6 +824,12 @@ async fn chat(
             system
         }
         None => system,
+    };
+    let system = if force_tool.is_none() && is_meeting_prep(&last_user_message) {
+        force_tool = Some("search_web");
+        format!("{system}\n\n{MEETING_PREP_NOTE}")
+    } else {
+        system
     };
 
     let daily_limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
@@ -3002,6 +3014,26 @@ fn is_short_confirmation(msg: &str) -> bool {
     phrases.iter().any(|p| joined == *p || joined.starts_with(&format!("{p} ")))
 }
 
+/// "I'm pitching Sean at TLcom Capital on Thursday": the user is preparing to
+/// meet a named investor or firm. Kevin must look them up first; asked in the
+/// prompt alone, Flash-Lite skipped the search (found live 2026-12-08).
+fn is_meeting_prep(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    let meeting = [
+        "pitching", "pitch to", "pitch at", "meeting", "meet with", "meeting with", "call with",
+        "speaking to", "speaking with", "talking to", "presenting to", "present to", "intro call",
+        "first call", "catch up with", "coffee with",
+    ];
+    let investorish = [
+        "capital", "ventures", "venture", " vc", "partners", "fund", "investor", "angel",
+        "family office", "accelerator", "holdings", "invest",
+    ];
+    meeting.iter().any(|k| m.contains(k)) && investorish.iter().any(|k| m.contains(k))
+}
+
+/// Added to the system prompt when `is_meeting_prep` forces a search_web call.
+const MEETING_PREP_NOTE: &str = "The user is preparing to meet or pitch a named investor or firm. You must call search_web for that firm (and the person, if named) before answering. Then tailor everything you write to them: name their focus, stage, region or relevant portfolio companies that the search returned, and connect the user's startup to it in a sentence or two (for example why this firm in particular should care). Say briefly what you found. Never invent facts about the investor; if the search found little, say so.";
+
 /// "hi", "hey kevin", "good morning" — a message that only says hello.
 fn is_greeting(msg: &str) -> bool {
     let cleaned: String = msg
@@ -3444,5 +3476,24 @@ fn format_check_size(n: i64) -> String {
         format!("{}K", n / 1_000)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod meeting_prep_tests {
+    use super::is_meeting_prep;
+
+    #[test]
+    fn detects_named_investor_meetings() {
+        assert!(is_meeting_prep("Hello, Kevin. I'm pitching Sean Smith at TLCOM Capital on Thursday morning. Write me the opening."));
+        assert!(is_meeting_prep("I have a call with an angel investor tomorrow"));
+        assert!(is_meeting_prep("meeting with Sequoia partners next week, help me prep"));
+    }
+
+    #[test]
+    fn ignores_other_messages() {
+        assert!(!is_meeting_prep("Yes, let's continue with those."));
+        assert!(!is_meeting_prep("what is my email address?"));
+        assert!(!is_meeting_prep("find me investors in fintech"));
     }
 }

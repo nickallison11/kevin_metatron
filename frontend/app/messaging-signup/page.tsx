@@ -7,6 +7,7 @@ import { setAccessToken } from "@/lib/tokenStore";
 import { passwordMeetsRules } from "@/lib/passwordRules";
 import { PasswordRules } from "@/components/PasswordRules";
 import { PasswordInput } from "@/components/PasswordInput";
+import { KEVIN_TELEGRAM, KEVIN_WHATSAPP } from "@/lib/kevinChannels";
 
 function MessagingSignupInner() {
   const params = useSearchParams();
@@ -17,6 +18,7 @@ function MessagingSignupInner() {
   const [error, setError] = useState<string | null>(null);
   const [jwt, setJwt] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const [channel, setChannel] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
@@ -33,9 +35,10 @@ function MessagingSignupInner() {
         if (!r.ok) throw new Error("invalid or expired link");
         return r.json();
       })
-      .then((data: { token?: string; role?: string }) => {
+      .then((data: { token?: string; role?: string; channel?: string }) => {
         setJwt(data.token ?? null);
         setRole(data.role ?? null);
+        setChannel(data.channel ?? null);
         setStep("set-password");
       })
       .catch(() => {
@@ -64,9 +67,7 @@ function MessagingSignupInner() {
       if (!res.ok) throw new Error("Could not set password");
       const pair = (await res.json()) as { token: string };
       setAccessToken(pair.token);
-      const dest =
-        role === "INVESTOR" ? "/investor" : role === "INTERMEDIARY" ? "/connector" : "/startup";
-      router.replace(dest);
+      finish();
     } catch {
       setError("Could not set password. Please try again.");
     } finally {
@@ -74,12 +75,21 @@ function MessagingSignupInner() {
     }
   }
 
+  const dashboard = role === "INVESTOR" ? "/investor" : role === "INTERMEDIARY" ? "/connector" : "/startup";
+  const chatLink = channel === "whatsapp" ? KEVIN_WHATSAPP : channel === "telegram" ? KEVIN_TELEGRAM : null;
+  const chatName = channel === "whatsapp" ? "WhatsApp" : "Telegram";
+
+  // Opened from a WhatsApp or Telegram link: send them back to the chat
+  // instead of loading the dashboard inside the app's browser.
+  function finish() {
+    if (chatLink) setStep("done");
+    else router.replace(dashboard);
+  }
+
   function skipPassword() {
     if (!jwt) return;
     setAccessToken(jwt);
-    const dest =
-      role === "INVESTOR" ? "/investor" : role === "INTERMEDIARY" ? "/connector" : "/startup";
-    router.replace(dest);
+    finish();
   }
 
   return (
@@ -89,6 +99,25 @@ function MessagingSignupInner() {
 
         {step === "loading" && (
           <p className="text-sm text-[var(--text-muted)]">Verifying your link…</p>
+        )}
+
+        {step === "done" && chatLink && (
+          <div className="flex flex-col gap-4">
+            <h1 className="text-xl font-semibold text-[var(--text)]">You&apos;re all set</h1>
+            <a
+              href={chatLink}
+              className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-center text-sm font-semibold text-white hover:bg-[var(--accent-hover)]"
+            >
+              Back to Kevin on {chatName}
+            </a>
+            <button
+              type="button"
+              onClick={() => router.replace(dashboard)}
+              className="w-full text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+            >
+              Open dashboard
+            </button>
+          </div>
         )}
 
         {step === "error" && (
@@ -130,14 +159,14 @@ function MessagingSignupInner() {
                 disabled={saving}
                 className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                {saving ? "Saving…" : "Set password & go to dashboard"}
+                {saving ? "Saving…" : "Set password"}
               </button>
               <button
                 type="button"
                 onClick={skipPassword}
                 className="w-full text-xs text-[var(--text-muted)] hover:text-[var(--text)] mt-1"
               >
-                Skip for now — I&apos;ll set a password later
+                Skip for now
               </button>
             </form>
           </div>

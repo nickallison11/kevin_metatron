@@ -1513,8 +1513,8 @@ async fn messaging_signup(
     State(state): State<Arc<AppState>>,
     Query(q): Query<MessagingSignupQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        r#"SELECT user_id, role::text FROM messaging_onboarding
+    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+        r#"SELECT user_id, role::text, channel FROM messaging_onboarding
            WHERE token = $1 AND token_expires_at > NOW() AND state = 'complete'"#,
     )
     .bind(&q.token)
@@ -1525,7 +1525,7 @@ async fn messaging_signup(
         (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
     })?;
 
-    let (user_id, role) =
+    let (user_id, role, channel) =
         row.ok_or((StatusCode::NOT_FOUND, "invalid or expired link".to_string()))?;
 
     let (jwt, refresh_token) = auth::issue_token_pair(&state, user_id, &role)
@@ -1542,7 +1542,8 @@ async fn messaging_signup(
         .execute(&state.db)
         .await;
 
-    Ok(Json(serde_json::json!({ "token": jwt, "refresh_token": refresh_token, "role": role })))
+    // channel: the page sends the user back to that chat when they're done.
+    Ok(Json(serde_json::json!({ "token": jwt, "refresh_token": refresh_token, "role": role, "channel": channel })))
 }
 
 #[derive(Serialize, sqlx::FromRow)]

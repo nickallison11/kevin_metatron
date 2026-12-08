@@ -36,6 +36,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/telegram/deck", post(crate::routes::deck_intake::telegram_deck))
         .route("/telegram/phone", post(telegram_share_phone))
         .route("/usage", get(usage))
+        .route("/test-reply", post(test_reply))
 }
 
 #[derive(Serialize)]
@@ -446,6 +447,52 @@ async fn last_reply_in_session(state: &AppState, session_id: Uuid) -> Option<Str
 
 /// Kevin on WhatsApp and Telegram: the same Kevin as web chat (prompt, tools,
 /// history), in a conversation per user that starts afresh after 6 hours.
+#[derive(Deserialize)]
+struct TestReplyRequest {
+    email: String,
+    message: String,
+}
+
+/// For the e2e monitor (checks 9a/10a): runs one message through exactly the
+/// code WhatsApp and Telegram use. Needs the cron secret, and only works for
+/// the kevin.metatron.testing+ test accounts.
+async fn test_reply(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<TestReplyRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let expected = state
+        .cron_secret
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "CRON_SECRET not configured".to_string()))?;
+    let got = headers.get("x-cron-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if got != expected {
+        return Err((StatusCode::UNAUTHORIZED, "invalid cron secret".to_string()));
+    }
+    let email_lc = body.email.trim().to_lowercase();
+    if !(email_lc.starts_with("kevin.metatron.testing+") && email_lc.ends_with("@gmail.com")) {
+        return Err((StatusCode::FORBIDDEN, "test accounts only".to_string()));
+    }
+    let user: UserForTelegram = sqlx::query_as(
+        r#"SELECT id, is_pro, is_basic, subscription_tier, role::text,
+                  custom_ai_provider, custom_ai_api_key, custom_ai_model
+           FROM users WHERE LOWER(email) = $1"#,
+    )
+    .bind(&email_lc)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or((StatusCode::NOT_FOUND, "no such test account".to_string()))?;
+    match kevin_reply_for_linked_user(&state, user, body.message).await {
+        Ok(reply) => Ok(Json(serde_json::json!({ "reply": reply }))),
+        Err(KevinReplyError::Limit(m)) => Err((StatusCode::TOO_MANY_REQUESTS, m)),
+        Err(KevinReplyError::ServiceUnavailable) => Err((StatusCode::SERVICE_UNAVAILABLE, "no AI provider".to_string())),
+        Err(KevinReplyError::BadGateway(m)) => Err((StatusCode::BAD_GATEWAY, m)),
+        Err(KevinReplyError::Internal) => Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string())),
+    }
+}
+
 pub(crate) async fn kevin_reply_for_linked_user(
     state: &Arc<AppState>,
     user: UserForTelegram,

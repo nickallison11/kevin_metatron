@@ -38,7 +38,7 @@ function MessagingSignupInner() {
         setStep("set-password");
       })
       .catch(() => {
-        setError("This link has expired or is invalid. Message Kevin again to get a new one.");
+        setError("This link has expired. Your account is ready: set a password with Forgot password on the login page, or keep chatting with Kevin.");
         setStep("error");
       });
   }, [token]);

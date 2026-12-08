@@ -962,7 +962,7 @@ CRITICAL RULES — follow these exactly:
 {readiness_rule}
 10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
 11. You are metatron's fundraising and network assistant, not a general-purpose assistant. Only help with fundraising, investing, the user's startup or investment focus, pitches and decks, matches and intros, the people and firms in their network, and their metatron account. If asked for something unrelated (general knowledge, homework, recipes, creative writing, coding, other personal tasks), say briefly that you only help with fundraising and their metatron network, and offer something you can do instead.
-12. Only say you have read or seen something (their deck, a document, a website) if its contents are in the context above or a tool returned them. If the context says the deck has not been read, say so plainly: on Free, tell them deck reading is part of Basic and Pro and ask for the key facts (what they do, traction, the raise) in one message. Never invent what a startup does, its traction or its numbers; if you don't know, ask.
+12. Only say you have read or seen something (their deck, a document, a website) if its contents are in the context above or a tool returned them. If the context says the deck has not been read, say so plainly and ask for the key facts (what they do, traction, the raise) in one message. Never invent what a startup does, its traction or its numbers; if you don't know, ask.
 13. When the user names an investor, firm or person they are meeting or pitching, look them up before advising: search_network first, then search_web. Use what you find (their focus, portfolio, stage) to tailor the advice, and say which facts came from the search.
 14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation.
 15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
@@ -1112,7 +1112,6 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         parts.push(format!("Email: {email}"));
     }
 
-    let mut paid_plan = false;
     // Plan, so Kevin can answer "am I on Free, Basic or Pro?" (is_basic/is_pro
     // are only true while the subscription is active).
     if let Ok(Some((is_basic, is_pro))) =
@@ -1123,7 +1122,6 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
         parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
-        paid_plan = is_basic || is_pro;
     }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
@@ -1184,11 +1182,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             // Say plainly when Kevin has NOT read the deck, so he never
             // claims to (found live 2026-12-08: he invented a startup).
             if has_deck && !deck_read {
-                parts.push(if paid_plan {
-                    "Deck: uploaded, but its contents have not been read yet. You have NOT seen what is in it. Ask the user to re-upload it on their profile page to import it, or to tell you the key facts.".to_string()
-                } else {
-                    "Deck: uploaded, but its contents have NOT been read (Kevin reading the deck is part of Basic and Pro; this user is on Free). You do not know what is in it.".to_string()
-                });
+                parts.push(
+                    "Deck: uploaded, but its contents have NOT been read yet (reading runs in the background after upload, or it failed). You do not know what is in it. Ask the user to tell you the key facts, or to upload it again if it was a while ago.".to_string(),
+                );
             }
         }
     }

@@ -27,7 +27,7 @@ const CURRENCY_LABELS: Record<Currency, string> = {
 const freeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
   "20 Kevin messages/day",
-  "Founder profile + pitch deck",
+  "Founder profile + pitch deck, read by Kevin",
   "Angel Score",
   "1 investor match/week",
 ];

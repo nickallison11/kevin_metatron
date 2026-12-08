@@ -297,8 +297,14 @@ pub(crate) async fn store_deck(
             .insert("extraction_error".into(), json!(err));
     }
     if !import {
-        // Uploaded, but not imported: that needs Basic or Pro.
+        // Free: Kevin still reads the deck (for chat and matching), in the
+        // background, but doesn't fill the profile from it; that's Basic/Pro.
         body.as_object_mut().expect("object").insert("read_skipped".into(), json!(DECK_IMPORT_NEEDS_PLAN));
+        let text_state = Arc::clone(state);
+        let text_pdf = pdf.clone();
+        tokio::spawn(async move {
+            read_deck_text_only(&text_state, id, &text_pdf).await;
+        });
     }
 
     let snap_state = Arc::clone(state);
@@ -320,13 +326,89 @@ pub(crate) async fn store_deck(
     Ok(body)
 }
 
-/// Anyone can upload a deck, but Kevin importing it (a Gemini call each time)
-/// is part of Basic and Pro.
+/// Free plan (since 2026-12-08): Kevin reads the deck so he and matching know
+/// what the startup does, but only `deck_text` is saved; profile and pitch
+/// fields are left alone (auto-fill is Basic/Pro).
+pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[u8]) {
+    let Some(api_key) = state.ai_api_key.as_deref().filter(|k| !k.trim().is_empty()) else {
+        return;
+    };
+    match ai::extract_pitch_from_deck_pdf(&state.http_client, api_key, raw, state.gemini_model.as_str()).await {
+        Ok((v, usage)) => {
+            crate::cost::record_llm_usage(
+                &state.db,
+                Some(id),
+                None,
+                None,
+                "deck_read_free",
+                "gemini",
+                state.gemini_model.as_str(),
+                usage.input_tokens,
+                usage.output_tokens,
+            )
+            .await;
+            let Some(text) = ev_str(&v, "full_text") else {
+                tracing::warn!("deck text for {id}: extraction returned no full_text");
+                return;
+            };
+            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, updated_at = now() WHERE user_id = $1")
+                .bind(id)
+                .bind(&text)
+                .execute(&state.db)
+                .await
+            {
+                tracing::error!("deck text for {id}: {e}");
+                return;
+            }
+            snapshot_user_context(Arc::clone(state), id).await;
+        }
+        Err(e) => tracing::warn!("deck text for {id}: {}", e.chars().take(300).collect::<String>()),
+    }
+}
+
+/// At startup, reads decks uploaded before Free founders' decks were read
+/// (2026-12-08), so Kevin and matching know about them. Only founders with a
+/// deck and no deck text; one at a time, so it never competes with live use.
+pub(crate) fn start_deck_text_backfill(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let ids: Vec<Uuid> = match sqlx::query_scalar(
+            "SELECT p.user_id FROM profiles p JOIN users u ON u.id = p.user_id \
+             WHERE u.role::text = 'STARTUP' AND NULLIF(TRIM(p.pitch_deck_url), '') IS NOT NULL \
+               AND NULLIF(TRIM(p.deck_text), '') IS NULL \
+             ORDER BY p.updated_at DESC LIMIT 200",
+        )
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("deck text backfill: {e}");
+                return;
+            }
+        };
+        if ids.is_empty() {
+            return;
+        }
+        tracing::info!("deck text backfill: {} decks to read", ids.len());
+        for id in ids {
+            match fetch_own_deck(&state, id).await {
+                Ok((_, raw)) => read_deck_text_only(&state, id, &raw).await,
+                Err((_, e)) => tracing::info!("deck text backfill: skip {id}: {e}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+        tracing::info!("deck text backfill: done");
+    });
+}
+
+/// Anyone can upload a deck and Kevin reads every deck, but filling the
+/// profile and pitch from it is part of Basic and Pro.
 fn can_import_deck(user: &crate::identity::AuthedUser) -> bool {
     user.is_basic || user.is_pro || user.is_admin
 }
 
-const DECK_IMPORT_NEEDS_PLAN: &str = "Importing your deck with Kevin is part of Basic and Pro.";
+const DECK_IMPORT_NEEDS_PLAN: &str = "Kevin is reading your deck. Filling in your profile from it is part of Basic and Pro.";
 
 /// Has Gemini read a PDF deck and copies what it found into the profile and
 /// pitch. Returns (extracted fields, why it failed, updated pitch).

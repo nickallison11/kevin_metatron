@@ -193,7 +193,9 @@ export default function StartupDashboardPage() {
             <span className="text-sm text-[var(--text-muted)]">
               {pitch
                 ? `${missing.length === 1 ? "It's the one section missing from your pitch" : `${missing.length} sections of your pitch are still empty`}, and investors ask about it in almost every first call.`
-                : "Kevin reads it, fills in your profile and pitch, and starts matching you with investors."}
+                : paid
+                  ? "Kevin reads it, fills in your profile and pitch, and starts matching you with investors."
+                  : "Kevin reads it and starts matching you with investors."}
             </span>
             <div>
               <Link href="/startup/profile" className={btnPrimary}>

@@ -305,7 +305,7 @@ export default function DeckCard({
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-metatron-accent/15 text-[var(--accent-fg)]">
                 <IconSparkles size={18} stroke={1.8} />
               </span>
-              <span className="flex-1 text-[15px] font-medium">Kevin reads your deck</span>
+              <span className="flex-1 text-[15px] font-medium">Fill profile from deck</span>
               <span className={`flex items-center gap-1 whitespace-nowrap text-xs ${paid ? "text-[var(--accent-fg)]" : "text-[var(--text-muted)]"}`}>
                 {!paid && <IconLock size={12} stroke={2} />}
                 {paid ? "Included" : "Basic · Pro"}

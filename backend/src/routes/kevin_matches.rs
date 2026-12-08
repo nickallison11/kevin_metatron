@@ -601,25 +601,33 @@ async fn generate_matches(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GEMINI_API_KEY not set".to_string()))?;
 
     let (user_context, candidates_json, candidate_info, match_type) = if role == "STARTUP" {
-        let profile: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+        let profile: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
             sqlx::query_as(
-                "SELECT company_name, one_liner, stage, sector, country FROM profiles WHERE user_id = $1",
+                "SELECT company_name, one_liner, stage, sector, country, deck_text FROM profiles WHERE user_id = $1",
             )
             .bind(user.id)
             .fetch_optional(&state.db)
             .await
             .map_err(internal)?;
 
-        let (company, one_liner, stage, sector, founder_country) =
-            profile.unwrap_or((None, None, None, None, None));
-        // Gate: require complete profile before generating matches
-        if company.is_none() || one_liner.is_none() || stage.is_none() || sector.is_none() {
+        let (company, one_liner, stage, sector, founder_country, deck_text) =
+            profile.unwrap_or((None, None, None, None, None, None));
+        // Kevin reads every founder's deck (all plans since 2026-12-08), so
+        // the deck can stand in for profile fields the founder hasn't filled.
+        let deck_excerpt: Option<String> = deck_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| t.chars().take(1500).collect());
+        // Gate: a complete profile, or a deck Kevin has read.
+        let profile_complete = company.is_some() && one_liner.is_some() && stage.is_some() && sector.is_some();
+        if !profile_complete && deck_excerpt.is_none() {
             return Ok(Json(vec![]));
         }
-        let company = company.unwrap();
-        let one_liner = one_liner.unwrap();
-        let stage = stage.unwrap();
-        let sector = sector.unwrap();
+        let company = company.unwrap_or_else(|| "(see deck)".into());
+        let one_liner = one_liner.unwrap_or_else(|| "(see deck)".into());
+        let stage = stage.unwrap_or_else(|| "(see deck)".into());
+        let sector = sector.unwrap_or_else(|| "(see deck)".into());
 
         // Enrich context with pitch detail if available
         let pitch: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
@@ -679,6 +687,10 @@ async fn generate_matches(
                 sector,
                 founder_country.as_deref().unwrap_or("not specified")
             )
+        };
+        let ctx = match deck_excerpt {
+            Some(d) => format!("{ctx}. Pitch deck (excerpt): {d}"),
+            None => ctx,
         };
 
         // Registered investors
@@ -840,10 +852,12 @@ async fn generate_matches(
             sector: Option<String>,
             country: Option<String>,
             angel_score: Option<i32>,
+            deck_excerpt: Option<String>,
         }
         let founders: Vec<FounderCandidate> = sqlx::query_as(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
-                      a.score AS angel_score
+                      a.score AS angel_score,
+                      NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id

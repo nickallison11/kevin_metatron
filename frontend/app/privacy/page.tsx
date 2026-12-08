@@ -132,7 +132,7 @@ export default function PrivacyPage() {
               can open it. We record who views your deck and show you the count.
             </li>
             <li>
-              Kevin reads your deck to fill in your profile and pitch (on Basic and Pro). That text stays on your profile
+              Kevin reads your deck so he can help you and match you with investors; on Basic and Pro he also fills in your profile and pitch from it. The text he reads stays on your profile
               until you change it or delete your account.
             </li>
             <li>

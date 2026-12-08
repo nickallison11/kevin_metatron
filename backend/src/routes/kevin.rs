@@ -1139,6 +1139,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         if let Some(p) = row {
             let mut profile_parts = Vec::new();
+            let has_deck = p.pitch_deck_url.is_some();
             // The profile holds the latest names; the deck and older pitches
             // may still use earlier ones.
             if let Some(v) = p.company_name {
@@ -1182,7 +1183,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             }
             // Say plainly when Kevin has NOT read the deck, so he never
             // claims to (found live 2026-12-08: he invented a startup).
-            if p.pitch_deck_url.is_some() && !deck_read {
+            if has_deck && !deck_read {
                 parts.push(if paid_plan {
                     "Deck: uploaded, but its contents have not been read yet. You have NOT seen what is in it. Ask the user to re-upload it on their profile page to import it, or to tell you the key facts.".to_string()
                 } else {

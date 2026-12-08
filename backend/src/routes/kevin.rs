@@ -1109,6 +1109,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         parts.push(format!("Email: {email}"));
     }
 
+    // Plan, so Kevin can answer "am I on Free, Basic or Pro?" (is_basic/is_pro
+    // are only true while the subscription is active).
+    if let Ok(Some((is_basic, is_pro))) =
+        sqlx::query_as::<_, (bool, bool)>("SELECT is_basic, is_pro FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+    {
+        let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
+        parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+    }
+
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
         r#"
         SELECT company_name, legal_name, one_liner, stage, sector, country::text, website, pitch_deck_url,

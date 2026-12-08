@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { passwordMeetsRules } from "@/lib/passwordRules";
 import { PasswordRules } from "@/components/PasswordRules";
+import { PasswordInput } from "@/components/PasswordInput";
 
 type Tab = "account" | "security" | "notifications" | "listing" | "delete";
 
@@ -673,9 +674,8 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                           <input className={input} type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} required autoComplete="email" />
                         </Field>
                         <Field label="Current password">
-                          <input
+                          <PasswordInput
                             className={input}
-                            type="password"
                             value={emailCurrentPassword}
                             onChange={(e) => setEmailCurrentPassword(e.target.value)}
                             required
@@ -704,7 +704,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
             {tab === "security" && (
               <>
                 <section className={card}>
-                  <Row title="Password" sub="12+ characters, with upper and lower case, a number and a symbol.">
+                  <Row title="Password" sub="10+ characters, not a common password.">
                     {!editingPassword && (
                       <button type="button" className={btn} onClick={() => setEditingPassword(true)}>
                         Change
@@ -714,9 +714,8 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                   {editingPassword && (
                     <form onSubmit={onChangePassword} className="flex flex-col gap-3 border-t border-[var(--border)] px-5 py-4">
                       <Field label="Current password">
-                        <input
+                        <PasswordInput
                           className={input}
-                          type="password"
                           value={pwCurrentPassword}
                           onChange={(e) => setPwCurrentPassword(e.target.value)}
                           required
@@ -725,12 +724,11 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                       </Field>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="New password">
-                          <input className={input} type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required autoComplete="new-password" />
+                          <PasswordInput className={input} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required autoComplete="new-password" />
                         </Field>
                         <Field label="Confirm new password">
-                          <input
+                          <PasswordInput
                             className={input}
-                            type="password"
                             value={confirmNewPassword}
                             onChange={(e) => setConfirmNewPassword(e.target.value)}
                             required

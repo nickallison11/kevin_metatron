@@ -228,8 +228,14 @@ async fn onboarding_reply(
                 .await
                 .map_err(|e| e.to_string())?;
 
+                // Fresh token now: the one made when the chat started may have
+                // expired if the user paused sign-up for a day (found live
+                // 2026-12-08: a 2-day-old Telegram chat got an expired link).
                 let token: String = sqlx::query_scalar(
-                    "SELECT token FROM messaging_onboarding WHERE channel = $1 AND channel_id = $2",
+                    "UPDATE messaging_onboarding
+                     SET token = gen_random_uuid()::text, token_expires_at = NOW() + INTERVAL '24 hours'
+                     WHERE channel = $1 AND channel_id = $2
+                     RETURNING token",
                 )
                 .bind(channel)
                 .bind(channel_id)

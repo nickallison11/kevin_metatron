@@ -250,7 +250,7 @@ async fn summarize_conversation(
     let req = GeminiSummaryRequest {
         system_instruction: GeminiSummarySystemInstruction {
             parts: vec![TextPart {
-                text: "You are Kevin memory extraction. Summarize this conversation into 2-3 concise factual bullet points worth remembering about the user, fundraising context, startup details, goals, and preferences. Return plain text bullets only.".to_string(),
+                text: "You are Kevin memory extraction. Summarize this conversation into 2-3 concise factual bullet points worth remembering about the user, fundraising context, startup details, goals, and preferences. Only record facts the USER stated in their own messages. Never record anything the assistant (Kevin) said, suggested, drafted or claimed, such as a pitch it wrote, a description of the startup, or statements about plans or features: those may be wrong. If the user stated nothing worth remembering, return nothing. Return plain text bullets only.".to_string(),
             }],
         },
         contents: vec![GeminiSummaryContent {

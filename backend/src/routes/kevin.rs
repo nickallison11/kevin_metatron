@@ -960,9 +960,12 @@ CRITICAL RULES — follow these exactly:
 7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). If the tool fails or you cannot call it, say so plainly and point the user to their Matches page.
 8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches.
 {readiness_rule}
-10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. When they decide on an intro request waiting for them, call answer_intro_request.
+10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
 11. You are metatron's fundraising and network assistant, not a general-purpose assistant. Only help with fundraising, investing, the user's startup or investment focus, pitches and decks, matches and intros, the people and firms in their network, and their metatron account. If asked for something unrelated (general knowledge, homework, recipes, creative writing, coding, other personal tasks), say briefly that you only help with fundraising and their metatron network, and offer something you can do instead.
-12. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
+12. Only say you have read or seen something (their deck, a document, a website) if its contents are in the context above or a tool returned them. If the context says the deck has not been read, say so plainly: on Free, tell them deck reading is part of Basic and Pro and ask for the key facts (what they do, traction, the raise) in one message. Never invent what a startup does, its traction or its numbers; if you don't know, ask.
+13. When the user names an investor, firm or person they are meeting or pitching, look them up before advising: search_network first, then search_web. Use what you find (their focus, portfolio, stage) to tailor the advice, and say which facts came from the search.
+14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation.
+15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -1109,6 +1112,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         parts.push(format!("Email: {email}"));
     }
 
+    let mut paid_plan = false;
     // Plan, so Kevin can answer "am I on Free, Basic or Pro?" (is_basic/is_pro
     // are only true while the subscription is active).
     if let Ok(Some((is_basic, is_pro))) =
@@ -1119,6 +1123,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
         parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+        paid_plan = is_basic || is_pro;
     }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
@@ -1169,10 +1174,20 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     profile_parts.join("\n")
                 ));
             }
+            let deck_read = p.deck_text.as_ref().is_some_and(|t| !t.trim().is_empty());
             if let Some(ref t) = p.deck_text {
                 if !t.trim().is_empty() {
                     parts.push(format!("\n## Pitch deck contents\n{}", t));
                 }
+            }
+            // Say plainly when Kevin has NOT read the deck, so he never
+            // claims to (found live 2026-12-08: he invented a startup).
+            if p.pitch_deck_url.is_some() && !deck_read {
+                parts.push(if paid_plan {
+                    "Deck: uploaded, but its contents have not been read yet. You have NOT seen what is in it. Ask the user to re-upload it on their profile page to import it, or to tell you the key facts.".to_string()
+                } else {
+                    "Deck: uploaded, but its contents have NOT been read (Kevin reading the deck is part of Basic and Pro; this user is on Free). You do not know what is in it.".to_string()
+                });
             }
         }
     }
@@ -2973,7 +2988,11 @@ fn is_short_confirmation(msg: &str) -> bool {
         .map(|c| if c.is_alphanumeric() || c == '\'' { c.to_ascii_lowercase() } else { ' ' })
         .collect();
     let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if words.is_empty() || words.len() > 6 {
+    // Up to 10 words: "Yes, let's do that what you suggest" is still a yes
+    // to whatever Kevin offered, and must reach the tool-capable model
+    // (found live 2026-12-08: it went to the cheapest tier, which saved
+    // invented pitch text).
+    if words.is_empty() || words.len() > 10 {
         return false;
     }
     let phrases = [
@@ -3059,6 +3078,14 @@ fn classify_query_complexity(message: &str) -> QueryComplexity {
         "strategy", "analyse", "analyze", "advise", "advice",
         "write me", "help me write", "draft", "plan for", "how should i",
         "what should i do", "compare", "evaluate", "outreach",
+        // Writing and meeting prep (found live 2026-12-08: "write a pitch for
+        // me" and "I'm pitching an investor on Thursday" went to Flash-Lite).
+        "write a", "write the", "script", "wording", "rewrite", "pitching",
+        "my pitch", "meeting", "prepare", "prep for", "what do you suggest",
+        "suggest", "talk about", "investor named", "name is",
+        // Frustration: the user is repeating themselves; use the best model.
+        "repeating", "same thing", "not what i", "doesn't work", "doesnt work",
+        "that's not", "thats not", "i asked", "i just asked", "!!",
     ];
     let needs_sonnet = (len > 180 && !needs_opus)
         || complex_triggers.iter().any(|kw| msg.contains(kw));
@@ -3301,7 +3328,7 @@ pub(crate) async fn run_kevin_with_tools(
     // pretend to act) and without its cost being recorded.
     if complexity == QueryComplexity::Simple {
         if let Some(api_key) = &state.ai_api_key {
-            const SIMPLE_MODEL: &str = "gemini-2.5-flash-lite";
+            const SIMPLE_MODEL: &str = "gemini-3.5-flash-lite";
             let seed = crate::kevin_context::to_gemini(&seed_rows);
             let (reply, new_rows, usage) = run_kevin_with_tools_gemini(
                 state, user_id, user_email, role, system, &seed, api_key, SIMPLE_MODEL, force_tool,

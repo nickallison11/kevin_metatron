@@ -32,7 +32,7 @@ production; shared checks run once.
   23a/23b. Inbound email endpoint (kevin@/hello@ via the Cloudflare Worker)
       rejects requests without the secret.
   24. PowerPoint converter (Gotenberg) healthy.
-  25. ElevenLabs voice: key, voice and monthly characters.
+  25. ElevenLabs voice: each key + voice makes a 2-character test clip.
   26. KVM2 disk space + SSL certificates for every metatron.id host.
 
 Not covered here: the proactive high-value-match notification (fires once
@@ -874,6 +874,24 @@ def render_stripe_sync_check(lines, drifts, number, tag, base_url, jwts):
     lines.append("")
 
 
+AI_MODELS = {
+    "gemini":     ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-embedding-001"],
+    "anthropic":  ["claude-haiku-4-5-20251001", "claude-sonnet-4-6", "claude-opus-4-5-20251101"],
+    "openai":     ["gpt-4o-mini"],
+}
+
+
+
+def ai_keys(name):
+    """The key from production's env (sourced by cron) and dev's env file,
+    without duplicates -- each distinct key is checked once."""
+    keys = []
+    for label, value in (("production", os.environ.get(name)), ("dev", read_env_file_value(DEV_ENV_FILE, name))):
+        if value and value not in [k for _, k in keys]:
+            keys.append((label, value))
+    return keys
+
+
 def render_ai_providers_check(lines, drifts, number, tag):
     """Check 20: AI providers. Kevin's chat checks (9a/10a) only see that some
     reply came back, so a fallback can hide a dead provider -- found
@@ -1104,9 +1122,11 @@ def render_inbound_email_check(lines, drifts, number, tag, base_url):
         r = requests.post(f"{base_url}/kevin/inbound-email", json={}, timeout=10)
         if r.status_code == 401:
             lines.append("- up and rejects requests without the secret (401): ✓")
-        elif r.status_code in (400, 422):
-            # Production before the hello@ triage release has no secret check yet.
-            lines.append(f"- up (HTTP {r.status_code}); secret check arrives with the hello@ triage release ✓")
+        elif tag == "PRODUCTION" and r.status_code in (200, 400, 422):
+            # Production before the hello@ triage release has no secret check
+            # yet (it answers 200 and drops bad requests). Known; turns into a
+            # 401 once that release ships, then this branch can go.
+            lines.append(f"- up (HTTP {r.status_code}); no secret check until the hello@ triage release ships to production")
         else:
             lines.append(f"- ⚠ DRIFT — returned {r.status_code}, expected 401")
             drifts.append(f"inbound email ({tag}) {r.status_code}")
@@ -1136,8 +1156,7 @@ def render_gotenberg_check(lines, drifts, number, tag):
 
 def render_elevenlabs_check(lines, drifts, number, tag):
     """Check 25 (added 2026-12-08): Kevin's voice replies. Each distinct
-    ElevenLabs key works, the voice exists, and the monthly characters
-    aren't nearly used up."""
+    ElevenLabs key + voice can make a short clip."""
     lines.append(f"## Check {number} — Voice replies (ElevenLabs) [{tag}]")
     pairs = {}
     for label, env in (("production", None), ("dev", DEV_ENV_FILE), ("telegram dev bot", "/root/.env.telegram-dev")):
@@ -1150,25 +1169,22 @@ def render_elevenlabs_check(lines, drifts, number, tag):
         drifts.append("ElevenLabs key missing")
     for (key, voice), labels in pairs.items():
         who = ", ".join(labels)
+        if not voice:
+            lines.append(f"- ⚠ DRIFT — {who}: ELEVENLABS_VOICE_ID not set")
+            drifts.append(f"ElevenLabs voice id missing ({who})")
+            continue
         try:
-            r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
-            if r.status_code != 200:
-                lines.append(f"- ⚠ DRIFT — key for {who}: HTTP {r.status_code}")
-                drifts.append(f"ElevenLabs key ({who}) {r.status_code}")
-                continue
-            d = r.json()
-            used, limit = d.get("character_count", 0), d.get("character_limit", 0) or 1
-            pct = round(100 * used / limit)
-            v = requests.get(f"https://api.elevenlabs.io/v1/voices/{voice}", headers={"xi-api-key": key}, timeout=15) if voice else None
-            voice_ok = v is not None and v.status_code == 200
-            mark = "✓" if pct < 90 and voice_ok else ""
-            lines.append(f"- {who}: key works, voice {'found' if voice_ok else 'MISSING'}, {used:,}/{limit:,} characters this month ({pct}%) {mark}")
-            if not voice_ok:
-                lines[-1] = "- ⚠ DRIFT — " + lines[-1][2:]
-                drifts.append(f"ElevenLabs voice missing ({who})")
-            elif pct >= 90:
-                lines[-1] = "- ⚠ DRIFT — " + lines[-1][2:]
-                drifts.append(f"ElevenLabs characters {pct}% used ({who})")
+            # The key is restricted to text-to-speech (no account/voice read
+            # permission), so prove it the only way it can be used: a 2-character clip.
+            r = requests.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+                              params={"output_format": "mp3_22050_32"},
+                              headers={"xi-api-key": key, "Content-Type": "application/json"},
+                              json={"text": "OK", "model_id": "eleven_turbo_v2_5"}, timeout=30)
+            if r.status_code == 200 and len(r.content) > 500:
+                lines.append(f"- {who}: key + voice work, test clip {len(r.content):,} bytes ✓")
+            else:
+                lines.append(f"- ⚠ DRIFT — {who}: text-to-speech returned {r.status_code}: {r.text[:150]}")
+                drifts.append(f"ElevenLabs ({who}) {r.status_code}")
         except Exception as e:
             lines.append(f"- ⚠ DRIFT — {who}: {e}")
             drifts.append(f"ElevenLabs ({who}) unreachable")

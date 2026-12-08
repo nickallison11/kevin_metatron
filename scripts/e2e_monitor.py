@@ -760,6 +760,40 @@ def render_investor_profile_check(lines, drifts, number, tag, base_url, jwts):
     lines.append("")
 
 
+KEVIN_RESET_TABLES = ("kevin_memories", "kevin_text_memories", "kevin_chat_turns", "kevin_chat_context")
+
+
+def reset_dev_kevin_history(lines, email):
+    """
+    Clears the dev founderpro test account's Kevin memory and chat history
+    before checks 9a/10a, so every run tests a fresh conversation. Without
+    it, the same daily questions piled up and Kevin began answering "we've
+    discussed this a few times" (seen 2026-12-08). Dev database only, and
+    only rows of this one test account.
+    """
+    lines.append("## Kevin test history reset [DEV]")
+    _reset_dev_kevin_history(lines, email)
+    lines.append("")
+
+
+def _reset_dev_kevin_history(lines, email):
+    db_url = read_env_file_value(DEV_ENV_FILE, "BACKEND_DATABASE_URL")
+    if not db_url:
+        lines.append("- note: couldn't reset Kevin history (no dev BACKEND_DATABASE_URL)")
+        return
+    uid = "(SELECT id FROM users WHERE email = '" + email.replace("'", "''") + "')"
+    sql = "; ".join(f"DELETE FROM {t} WHERE user_id = {uid}" for t in KEVIN_RESET_TABLES)
+    try:
+        r = subprocess.run(["psql", db_url, "-v", "ON_ERROR_STOP=1", "-qAtc", sql],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode == 0:
+            lines.append("- Kevin history reset for a fresh conversation: ✓")
+        else:
+            lines.append(f"- note: Kevin history reset failed: {r.stderr.strip()[:200]}")
+    except Exception as e:
+        lines.append(f"- note: Kevin history reset failed: {e}")
+
+
 def render_kevin_chat_check(lines, drifts, number, tag, base_url, jwts, title, message, timeout=60):
     """Checks 9a/9b and 10a/10b."""
     lines.append(f"## Check {number} — {title} [{tag}]")
@@ -1495,6 +1529,7 @@ def main():
         "through to a signed term sheet? And finally, what are the most common "
         "reasons seed-stage fintech deals tend to fall through during diligence?"
     )
+    reset_dev_kevin_history(lines, DEV_ACCOUNTS["founderpro"][0])
     render_kevin_chat_check(lines, drifts, "9a", "DEV", DEV_BACKEND_URL, jwts_dev,
                              "Kevin chat, Moderate tier (Haiku)", moderate_msg)
     render_na_check(lines, "9b", "PRODUCTION", "Kevin chat, Moderate tier (Haiku)")

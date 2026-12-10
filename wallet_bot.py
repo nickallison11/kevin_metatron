@@ -337,10 +337,17 @@ def confirm_link(telegram_id, code):
         )
         ok = r.status_code == 200
         log.info("confirm_link: telegram_id=%s status=%s ok=%s", telegram_id, r.status_code, ok)
-        return ok
+        # Newer backends send Kevin's welcome, built from the account.
+        welcome = None
+        if ok:
+            try:
+                welcome = (r.json() or {}).get("welcome")
+            except ValueError:
+                pass
+        return ok, welcome
     except Exception as e:
         log.error("confirm_link error: telegram_id=%s %s", telegram_id, redact(e))
-        return False
+        return False, None
 
 
 def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=False):
@@ -437,10 +444,12 @@ def main():
                     parts = text.split(None, 1)
                     if len(parts) == 2:
                         code = parts[1].strip()
-                        if confirm_link(telegram_id, code):
+                        linked, welcome = confirm_link(telegram_id, code)
+                        if linked:
                             send_text(
                                 chat_id,
-                                "✅ Your Telegram is now linked to your metatron account!\n\n"
+                                welcome
+                                or "✅ Your Telegram is now linked to your metatron account!\n\n"
                                 "You can now chat with Kevin here. What would you like to work on?",
                             )
                             # No phone prompt here: the contact card falls back to the

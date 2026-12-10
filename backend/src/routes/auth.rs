@@ -2034,6 +2034,8 @@ pub struct TelegramConfirmRequest {
 #[derive(Serialize)]
 pub struct TelegramConfirmResponse {
     pub ok: bool,
+    /// Kevin's welcome for the bot to send, built from the account.
+    pub welcome: Option<String>,
 }
 
 fn is_pg_unique_violation(e: &sqlx::Error) -> bool {
@@ -2196,7 +2198,14 @@ async fn telegram_confirm(
         )
     })?;
 
-    Ok(Json(TelegramConfirmResponse { ok: true }))
+    let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or_default();
+    let welcome = crate::routes::onboarding::messaging_welcome(&state, user_id, &role).await;
+
+    Ok(Json(TelegramConfirmResponse { ok: true, welcome: Some(welcome) }))
 }
 
 async fn unlink_telegram(

@@ -12,6 +12,9 @@ const CURRENCY_LABELS: Record<Currency, string> = { ZAR: "ZAR (R)", USD: "USD ($
 
 type PlanLevel = "free" | "basic" | "pro";
 
+/** Survives the reload after checkout, so the welcome card shows once. */
+const WELCOME_KEY = "metatron_welcome_plan";
+
 const UpgradeContext = createContext<{ openUpgrade: () => void }>({ openUpgrade: () => {} });
 
 /** Opens the upgrade popup from anywhere inside `UpgradeProvider`. */
@@ -50,12 +53,20 @@ async function fetchPlan(token: string): Promise<PlanLevel> {
 
 /**
  * Upgrade popup for the whole app. Any button calls `useUpgrade().openUpgrade()`;
- * checkout goes to Stripe and comes back to the page the user was on with
- * `?upgraded=1`, where this waits for the plan to switch on and reloads.
+ * checkout goes to Stripe and comes back with `?upgraded=<plan>`, where this
+ * waits for that plan to switch on, reloads, and shows what it unlocks.
  */
 export default function UpgradeProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [activating, setActivating] = useState<"waiting" | "slow" | null>(null);
+  const [welcome, setWelcome] = useState<"basic" | "pro" | null>(null);
+
+  // After the reload: show the plan that just switched on.
+  useEffect(() => {
+    const saved = sessionStorage.getItem(WELCOME_KEY);
+    sessionStorage.removeItem(WELCOME_KEY);
+    if (saved === "basic" || saved === "pro") setWelcome(saved);
+  }, []);
 
   const openUpgrade = useCallback(() => setOpen(true), []);
 
@@ -80,8 +91,10 @@ export default function UpgradeProvider({ children }: { children: ReactNode }) {
   // Back from Stripe: wait for the webhook to switch the plan on, then reload.
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get("upgraded") !== "1") return;
+    const target = url.searchParams.get("upgraded");
+    if (!target) return;
     url.searchParams.delete("upgraded");
+    url.searchParams.delete("success");
     const clean = url.pathname + (url.search ? url.search : "") + url.hash;
     const token = getAccessToken();
     if (!token) return;
@@ -91,7 +104,10 @@ export default function UpgradeProvider({ children }: { children: ReactNode }) {
     const tick = async () => {
       if (stopped) return;
       tries += 1;
-      if ((await fetchPlan(token)) !== "free") {
+      const plan = await fetchPlan(token);
+      // "1" is from checkouts started before the plan was in the link.
+      if (plan !== "free" && (target === "1" || plan === target)) {
+        sessionStorage.setItem(WELCOME_KEY, plan);
         window.location.replace(clean);
         return;
       }
@@ -112,6 +128,7 @@ export default function UpgradeProvider({ children }: { children: ReactNode }) {
     <UpgradeContext.Provider value={{ openUpgrade }}>
       {children}
       {open && <UpgradeModal onClose={() => setOpen(false)} />}
+      {welcome && <WelcomeCard plan={welcome} onClose={() => setWelcome(null)} />}
       {activating && (
         <div role="status" className="fixed inset-x-4 bottom-4 z-[80] mx-auto flex max-w-sm items-center gap-3 rounded-2xl border border-[var(--overlay-12)] bg-[var(--bg-card)] px-4 py-3 text-sm shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
           {activating === "waiting" ? (
@@ -128,6 +145,51 @@ export default function UpgradeProvider({ children }: { children: ReactNode }) {
         </div>
       )}
     </UpgradeContext.Provider>
+  );
+}
+
+/** "You're on Basic": what the plan that just switched on unlocks. */
+function WelcomeCard({ plan, onClose }: { plan: "basic" | "pro"; onClose: () => void }) {
+  const token = getAccessToken();
+  const copy = PLAN_COPY[token ? roleFromToken(token) : "STARTUP"];
+  const features = (plan === "pro" ? copy.proFeatures : copy.basicFeatures).filter((f) => !f.startsWith("Everything in"));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center sm:p-6" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`You're on ${plan === "pro" ? "Pro" : "Basic"}`}
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-md flex-col gap-5 rounded-[20px] border border-metatron-accent/45 bg-[var(--bg-card)] p-6 pb-[max(24px,env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-metatron-accent/15 text-[var(--accent-fg)]">
+            <IconCheck size={22} />
+          </span>
+          <h2 className="text-xl font-semibold">You&apos;re on {plan === "pro" ? "Pro" : "Basic"}</h2>
+        </div>
+        <ul className="flex flex-wrap gap-2">
+          {features.map((f) => (
+            <li key={f} className="rounded-full border border-[var(--overlay-12)] bg-[var(--overlay-4)] px-3 py-1.5 text-[13px] font-medium">
+              {f}
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          autoFocus
+          onClick={onClose}
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-metatron-accent px-4 text-[15px] font-semibold text-white hover:bg-metatron-accent-hover"
+        >
+          Done
+        </button>
+      </div>
+    </div>
   );
 }
 

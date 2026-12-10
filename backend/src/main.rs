@@ -4,6 +4,7 @@ mod app;
 mod auth;
 mod ai;
 mod alerts;
+mod channel;
 mod cleanup;
 mod compliance;
 mod cost;

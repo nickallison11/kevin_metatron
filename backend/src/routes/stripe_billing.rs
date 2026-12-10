@@ -185,13 +185,12 @@ async fn create_checkout(
         role_path(&user.role)
     );
     // Checkout started from the upgrade popup goes back to the page it was
-    // opened on (`?upgraded=1` there waits for the plan to switch on).
+    // opened on; the rest go back to the subscription page.
     let back = safe_return_path(body.return_to.as_deref(), role_path(&user.role))
         .map(|p| format!("{}{p}", crate::email::frontend_url()));
-    let success_url = match &back {
-        Some(b) => format!("{b}?upgraded=1"),
-        None => format!("{settings_url}?success=1"),
-    };
+    // `?upgraded=<plan>`: the app waits for that plan to switch on, then
+    // shows what it unlocks.
+    let success_url = format!("{}?upgraded={plan}", back.as_deref().unwrap_or(&settings_url));
     let cancel_url = back.unwrap_or_else(|| settings_url.clone());
     let session = stripe_call(
         &state,
@@ -279,7 +278,7 @@ async fn create_portal(
             ("flow_data[subscription_update_confirm][items][0][id]", item_id),
             ("flow_data[subscription_update_confirm][items][0][price]", price_id),
             ("flow_data[after_completion][type]", "redirect".to_string()),
-            ("flow_data[after_completion][redirect][return_url]", format!("{return_url}?success=1")),
+            ("flow_data[after_completion][redirect][return_url]", format!("{return_url}?upgraded={plan}")),
         ]);
     }
 
@@ -451,6 +450,10 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             &crate::email::plan_started_email_html(name, &plan_includes(state, &role, plan), &renews),
         )
         .await;
+        let upgrade = !was_paid || (old_plan.as_deref() == Some("basic") && plan == "pro");
+        let text = plan_started_chat(name, &plan_includes(state, &role, plan), &role, upgrade);
+        let template = crate::channel::Template { name: "plan_started", params: vec![name.to_string()] };
+        crate::channel::kevin_says(state, user_id, &text, Some(template)).await;
     } else if status == "inactive" && was_paid {
         let name = plan_name(old_plan.as_deref().unwrap_or(plan));
         let base = match role.as_str() {
@@ -469,6 +472,11 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             ),
         )
         .await;
+        let text = format!(
+            "Your {name} plan has ended, so you're on Free now. You can pick a plan again any time: {}{base}/settings/subscription",
+            crate::email::frontend_url()
+        );
+        crate::channel::kevin_says(state, user_id, &text, None).await;
     }
     Ok(())
 }
@@ -479,6 +487,17 @@ fn plan_name(plan: &str) -> &'static str {
         "basic" => "Basic",
         _ => "Free",
     }
+}
+
+/// Kevin's message on WhatsApp/Telegram when a plan starts or changes.
+fn plan_started_chat(name: &str, includes: &[String], role: &str, upgrade: bool) -> String {
+    let list = includes.iter().map(|i| format!("• {i}")).collect::<Vec<_>>().join("\n");
+    let ask = match (upgrade, role) {
+        (true, "STARTUP") => "\n\nWant me to look for your best investor matches now?",
+        (true, "INVESTOR") => "\n\nWant me to show you your best founder matches now?",
+        _ => "",
+    };
+    format!("You're on {name} now. Here's what you get:\n\n{list}{ask}")
 }
 
 /// What a plan gives this role, from the limits the code enforces.

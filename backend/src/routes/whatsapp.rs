@@ -555,7 +555,7 @@ async fn mark_read_and_typing(state: &AppState, message_id: &str) -> Result<(), 
     Ok(())
 }
 
-async fn send_whatsapp_text(state: &AppState, to: &str, body: &str) -> Result<(), String> {
+pub(crate) async fn send_whatsapp_text(state: &AppState, to: &str, body: &str) -> Result<(), String> {
     let token = state
         .whatsapp_access_token
         .as_deref()
@@ -589,6 +589,42 @@ async fn send_whatsapp_text(state: &AppState, to: &str, body: &str) -> Result<()
             "whatsapp send: {}",
             t.chars().take(300).collect::<String>()
         ));
+    }
+    Ok(())
+}
+
+/// A business-initiated message outside WhatsApp's 24-hour window must be an
+/// approved template. `params` fill the body's {{1}}, {{2}}, ...
+pub(crate) async fn send_whatsapp_template(
+    state: &AppState,
+    to: &str,
+    name: &str,
+    params: &[String],
+) -> Result<(), String> {
+    let token = state.whatsapp_access_token.as_deref().ok_or("WHATSAPP_ACCESS_TOKEN not set")?;
+    let phone_id = state.whatsapp_phone_number_id.as_deref().ok_or("WHATSAPP_PHONE_NUMBER_ID not set")?;
+    let parameters: Vec<Value> = params.iter().map(|p| json!({ "type": "text", "text": p })).collect();
+    let payload = json!({
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "template",
+        "template": {
+            "name": name,
+            "language": { "code": "en" },
+            "components": [{ "type": "body", "parameters": parameters }]
+        }
+    });
+    let r = state
+        .http_client
+        .post(format!("https://graph.facebook.com/v18.0/{phone_id}/messages"))
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        let t = r.text().await.unwrap_or_default();
+        return Err(format!("whatsapp template {name}: {}", t.chars().take(300).collect::<String>()));
     }
     Ok(())
 }

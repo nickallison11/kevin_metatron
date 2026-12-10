@@ -12,6 +12,7 @@ mod countries;
 mod crypto;
 mod email;
 mod identity;
+mod inbound;
 mod ipfs_snapshot;
 mod kevin_context;
 mod logo;

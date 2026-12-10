@@ -184,6 +184,75 @@ def send_deck(telegram_id, chat_id, document):
         send_text(chat_id, "Sorry, I couldn't save your deck right now. Please try again.")
 
 
+CANT_READ = "I can read text, voice notes, photos, videos, PDFs and links. I can't open that kind of message yet."
+
+
+def send_media(telegram_id, chat_id, media, name, mime, caption, document=None):
+    """A photo, video or file: the backend saves a founder's deck, reads
+    anything else Kevin can read and answers it. Falls back to the old deck
+    upload when the backend doesn't have /kevin/telegram/media yet (prod)."""
+    if (media.get("file_size") or 0) > TG_MAX_DOWNLOAD:
+        send_text(chat_id, "That's over Telegram's 20 MB limit for bots. Send a shorter clip, a screenshot or a link instead.")
+        return
+    typing(chat_id)
+    data = download_file(media["file_id"])
+    if not data:
+        send_text(chat_id, "I couldn't download that. Please try again.")
+        return
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/media",
+            data={"telegram_id": str(telegram_id), "caption": caption or ""},
+            files={"file": (name, data, mime or "application/octet-stream")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        log.info("send_media: telegram_id=%s status=%s bytes=%s mime=%s", telegram_id, r.status_code, len(data), mime)
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code == 200:
+            reply = body.get("reply", "")
+            if body.get("voice"):
+                audio = tts(reply)
+                if audio:
+                    send_voice(chat_id, audio)
+                    return
+            send_text(chat_id, reply)
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")
+        elif r.status_code in (404, 405):
+            # Older backend without the media endpoint.
+            if document is not None:
+                send_deck(telegram_id, chat_id, document)
+            elif caption:
+                handle_message(telegram_id, chat_id, text=caption)
+            else:
+                send_text(chat_id, CANT_READ)
+        elif r.status_code == 429:
+            send_text(chat_id, body.get("message", "Daily limit reached."))
+        else:
+            send_text(chat_id, "Sorry, I couldn't read that right now. Please try again.")
+    except Exception as e:
+        log.error("send_media error: telegram_id=%s %s", telegram_id, redact(e))
+        send_text(chat_id, "Sorry, I couldn't read that right now. Please try again.")
+
+
+def contact_text(contact):
+    name = " ".join(x for x in (contact.get("first_name"), contact.get("last_name")) if x) or "Unknown"
+    phone = contact.get("phone_number")
+    return f"[The user shared a contact card: {name}, {phone}]" if phone else f"[The user shared a contact card: {name}]"
+
+
+def location_text(location, venue=None):
+    lat, lng = location.get("latitude", 0), location.get("longitude", 0)
+    place = ""
+    if venue:
+        place = ", ".join(x for x in (venue.get("title"), venue.get("address")) if x) + " "
+    return f"[The user shared a location: {place}({lat:.5f}, {lng:.5f}) https://maps.google.com/?q={lat},{lng}]"
+
+
 def transcribe(audio_bytes):
     try:
         r = requests.post(
@@ -396,7 +465,8 @@ def main():
                     # Only accept the sender's own number (what the request_contact
                     # button sends), never a forwarded contact card.
                     if contact.get("user_id") != telegram_id:
-                        send_text(chat_id, "Please use the *Share my phone number* button to share your own number.")
+                        # Someone else's contact card: Kevin gets it like any message.
+                        handle_message(telegram_id, chat_id, text=contact_text(contact))
                     elif save_shared_phone(telegram_id, contact.get("phone_number", "")):
                         send_markup(
                             chat_id,
@@ -420,19 +490,41 @@ def main():
                         {"remove_keyboard": True},
                     )
                     continue
+                caption = msg.get("caption", "")
+                # A GIF also carries a "document", so check videos first.
+                video = msg.get("animation") or msg.get("video") or msg.get("video_note")
+                if video:
+                    send_media(telegram_id, chat_id, video, video.get("file_name") or "video.mp4", video.get("mime_type") or "video/mp4", caption)
+                    continue
                 document = msg.get("document")
                 if document:
-                    send_deck(telegram_id, chat_id, document)
+                    send_media(telegram_id, chat_id, document, document.get("file_name") or "file", document.get("mime_type"), caption, document=document)
                     continue
-                if voice:
-                    audio_bytes = download_file(voice["file_id"])
+                photo = msg.get("photo")
+                if photo:
+                    send_media(telegram_id, chat_id, photo[-1], "photo.jpg", "image/jpeg", caption)
+                    continue
+                audio = voice or msg.get("audio")
+                if audio:
+                    audio_bytes = download_file(audio["file_id"])
                     if audio_bytes:
                         handle_message(
                             telegram_id, chat_id, voice_bytes=audio_bytes, is_voice=True
                         )
+                    else:
+                        send_text(chat_id, "Sorry, I couldn't download that voice note. Please try again.")
+                    continue
+                location = msg.get("location")
+                if location:
+                    handle_message(telegram_id, chat_id, text=location_text(location, msg.get("venue")))
+                    continue
+                if msg.get("sticker"):
                     continue
                 if text:
                     handle_message(telegram_id, chat_id, text=text)
+                elif not any(k in msg for k in ("new_chat_members", "left_chat_member", "pinned_message")):
+                    # Polls, dice, games and anything else.
+                    send_text(chat_id, CANT_READ)
             except Exception as e:
                 # A single malformed/unexpected update shouldn't take the
                 # whole poll loop down -- log it and keep going.

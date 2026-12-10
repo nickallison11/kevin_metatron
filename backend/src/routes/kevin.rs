@@ -34,6 +34,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/inbound-email", post(inbound_email))
         .route("/telegram", post(telegram_kevin))
         .route("/telegram/deck", post(crate::routes::deck_intake::telegram_deck))
+        .route("/telegram/media", post(telegram_media))
         .route("/telegram/phone", post(telegram_share_phone))
         .route("/usage", get(usage))
         .route("/test-reply", post(test_reply))
@@ -551,6 +552,10 @@ pub(crate) async fn kevin_reply_for_linked_user(
         }
     }
 
+    // Links people share (a profile, an article, a company site): Kevin reads
+    // the page rather than guessing from the address.
+    let message = crate::inbound::expand_links(state, user.id, &message).await;
+
     let Some((session_id, new_conversation)) = messaging_session(state, user.id).await else {
         tracing::error!("kevin linked user: messaging session failed");
         return Err(KevinReplyError::Internal);
@@ -747,12 +752,108 @@ async fn telegram_kevin(
         return Json(ChatResponse { reply }).into_response();
     };
 
+    telegram_answer(&state, user, message, is_voice).await.into_response()
+}
+
+/// POST /kevin/telegram/media (bot secret): multipart `telegram_id`,
+/// `caption`, `file` (with its MIME type). Photos, videos and files sent to
+/// the bot: a founder's deck file is saved as their deck, anything Kevin can
+/// read is read and answered, anything else gets a short reply.
+async fn telegram_media(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    mut multipart: axum::extract::Multipart,
+) -> axum::response::Response {
+    use crate::inbound;
+    if !telegram_bot_secret_header_ok(&headers, &state.platform_bot_secret) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let (mut tg_id, mut caption, mut file) = (None::<String>, String::new(), None::<(Vec<u8>, String, String)>);
+    while let Ok(Some(field)) = multipart.next_field().await {
+        match field.name() {
+            Some("telegram_id") => tg_id = field.text().await.ok(),
+            Some("caption") => caption = field.text().await.unwrap_or_default(),
+            Some("file") => {
+                let name = field.file_name().unwrap_or("").to_string();
+                let mime = field.content_type().unwrap_or("").to_string();
+                if let Ok(b) = field.bytes().await {
+                    file = Some((b.to_vec(), name, mime));
+                }
+            }
+            _ => {}
+        }
+    }
+    let (Some(tg_id), Some((bytes, name, mime))) = (tg_id, file) else {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "telegram_id and file required" }))).into_response();
+    };
+    let user: Option<UserForTelegram> = sqlx::query_as(
+        r#"SELECT id, is_pro, is_basic, subscription_tier, role::text,
+                  custom_ai_provider, custom_ai_api_key, custom_ai_model
+           FROM users WHERE telegram_id = $1"#,
+    )
+    .bind(tg_id.trim())
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(user) = user else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "not_registered" }))).into_response();
+    };
+    let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false }).into_response();
+
+    let lower = name.to_lowercase();
+    let is_deck_file = [".pdf", ".ppt", ".pptx"].iter().any(|e| lower.ends_with(e));
+    let cap = caption.to_lowercase();
+    let about_deck = cap.trim().is_empty() || ["deck", "pitch", "slides", "presentation"].iter().any(|k| cap.contains(k));
+    if user.role.eq_ignore_ascii_case("STARTUP") && is_deck_file && (about_deck || !lower.ends_with(".pdf")) {
+        return text_reply(crate::routes::deck_intake::intake_file(&state, user.id, bytes, &name).await);
+    }
+
+    let pdf_by_name = lower.ends_with(".pdf").then_some(inbound::Kind::Pdf);
+    let Some(kind) = inbound::kind_for_mime(&mime).or(pdf_by_name) else {
+        let what = name.rsplit_once('.').map(|(_, e)| format!(".{e} files")).unwrap_or_else(|| "that kind of file".into());
+        return text_reply(format!("I can't open {what} yet. Send it as a PDF or a screenshot and I'll read it."));
+    };
+    let mime = if mime.is_empty() || mime == "application/octet-stream" {
+        match kind {
+            inbound::Kind::Photo => "image/jpeg".to_string(),
+            inbound::Kind::Video => "video/mp4".to_string(),
+            inbound::Kind::Pdf => "application/pdf".to_string(),
+        }
+    } else {
+        mime
+    };
+    match inbound::read_media(&state, Some(user.id), &bytes, &mime, kind).await {
+        Ok(contents) => {
+            let message = inbound::media_message(kind, &contents, &caption);
+            telegram_answer(&state, user, message, false).await
+        }
+        Err(e) => {
+            tracing::warn!("telegram media: {e}");
+            match inbound::unread_media_message(kind, &caption) {
+                Some(message) => telegram_answer(&state, user, message, false).await,
+                None if e == "too large" => {
+                    text_reply("That's too large for me to read. Send a shorter clip or a screenshot.".into())
+                }
+                None => text_reply("Sorry, I couldn't read that. Please try sending it again.".into()),
+            }
+        }
+    }
+}
+
+/// Kevin's answer to a linked Telegram user, as the bot expects it.
+async fn telegram_answer(
+    state: &Arc<AppState>,
+    user: UserForTelegram,
+    message: String,
+    is_voice: bool,
+) -> axum::response::Response {
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
     let user_text = message.clone();
-    match kevin_reply_for_linked_user(&state, user, message).await {
+    match kevin_reply_for_linked_user(state, user, message).await {
         Ok(reply) => {
             let voice = is_voice
-                && crate::voice::should_reply_with_voice(&state, user_id, &role, &tier, &user_text, &reply).await;
+                && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
             Json(TelegramChatResponse { reply, voice }).into_response()
         }
         Err(KevinReplyError::Limit(msg)) => (

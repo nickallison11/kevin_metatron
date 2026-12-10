@@ -49,9 +49,13 @@ async fn webhook_post(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> StatusCode {
-    if let Err(e) = process_whatsapp_webhook(&state, body).await {
-        tracing::error!("whatsapp webhook: {e}");
-    }
+    // Answer Meta at once: reading a video or a deck can take longer than
+    // Meta waits, and a late answer makes it resend the message.
+    tokio::spawn(async move {
+        if let Err(e) = process_whatsapp_webhook(&state, body).await {
+            tracing::error!("whatsapp webhook: {e}");
+        }
+    });
     StatusCode::OK
 }
 
@@ -94,59 +98,78 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
 
                 let msg_id = msg.get("id").and_then(|x| x.as_str()).map(|s| s.to_string());
 
-                let msg_type = msg.get("type").and_then(|t| t.as_str());
+                let msg_type = msg.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                tracing::info!("whatsapp inbound: type={msg_type}");
 
-                let is_voice = msg_type == Some("audio");
-                let text_opt: Option<String> = if msg_type == Some("text") {
-                    msg.get("text")
-                        .and_then(|t| t.get("body"))
-                        .and_then(|b| b.as_str())
-                        .map(|s| s.to_string())
-                } else if msg_type == Some("document") {
-                    if let Some(mid) = &msg_id {
-                        if let Err(e) = mark_read_and_typing(state, mid).await {
-                            tracing::warn!("whatsapp mark_read_and_typing: {e}");
-                        }
-                    }
-                    let doc = msg.get("document");
-                    let media_id = doc.and_then(|d| d.get("id")).and_then(|v| v.as_str());
-                    let name = doc
-                        .and_then(|d| d.get("filename"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("deck")
-                        .to_string();
-                    if let Some(mid) = media_id {
-                        let reply = whatsapp_deck(state, &from_id, mid, &name).await;
-                        let _ = send_whatsapp_text(state, &from_id, &reply).await;
-                    }
-                    continue;
-                } else if msg_type == Some("audio") {
-                    let media_id = msg
-                        .get("audio")
-                        .and_then(|a| a.get("id"))
-                        .and_then(|id| id.as_str());
-                    match media_id {
-                        Some(mid) => {
-                            let bytes = download_whatsapp_media(state, mid).await?;
-                            Some(transcribe_whisper(state, &bytes).await?)
-                        }
-                        None => None,
-                    }
-                } else {
-                    continue;
-                };
-
-                let Some(text) = text_opt else {
-                    continue;
-                };
-                if text.trim().is_empty() {
+                // Emoji reactions get no reply; a sticker is just marked read.
+                if msg_type == "reaction" || msg_type == "system" {
                     continue;
                 }
-
                 if let Some(mid) = &msg_id {
                     if let Err(e) = mark_read_and_typing(state, mid).await {
                         tracing::warn!("whatsapp mark_read_and_typing: {e}");
                     }
+                }
+                if msg_type == "sticker" {
+                    continue;
+                }
+
+                let is_voice = msg_type == "audio";
+                let text: String = match msg_type {
+                    "text" => msg["text"]["body"].as_str().unwrap_or("").to_string(),
+                    "audio" => {
+                        let Some(mid) = msg["audio"]["id"].as_str() else { continue };
+                        let heard = match download_whatsapp_media(state, mid).await {
+                            Ok(bytes) => transcribe_whisper(state, &bytes).await,
+                            Err(e) => Err(e),
+                        };
+                        match heard {
+                            Ok(t) if !t.trim().is_empty() => t,
+                            other => {
+                                if let Err(e) = other {
+                                    tracing::warn!("whatsapp voice note: {e}");
+                                }
+                                let _ = send_whatsapp_text(state, &from_id, "Sorry, I couldn't hear that voice note. Please try again, or type it.").await;
+                                continue;
+                            }
+                        }
+                    }
+                    "image" | "video" | "document" => {
+                        match whatsapp_media(state, &from_id, msg_type, &msg[msg_type]).await {
+                            Some(t) => t,
+                            None => continue,
+                        }
+                    }
+                    "location" => {
+                        let l = &msg["location"];
+                        crate::inbound::location_message(
+                            l["name"].as_str().unwrap_or(""),
+                            l["address"].as_str().unwrap_or(""),
+                            l["latitude"].as_f64().unwrap_or(0.0),
+                            l["longitude"].as_f64().unwrap_or(0.0),
+                        )
+                    }
+                    "contacts" => msg["contacts"]
+                        .as_array()
+                        .map(|cs| cs.iter().map(whatsapp_contact).collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default(),
+                    // A tapped reply button or list item.
+                    "interactive" => {
+                        let i = &msg["interactive"];
+                        i["button_reply"]["title"]
+                            .as_str()
+                            .or_else(|| i["list_reply"]["title"].as_str())
+                            .unwrap_or("")
+                            .to_string()
+                    }
+                    "button" => msg["button"]["text"].as_str().unwrap_or("").to_string(),
+                    _ => {
+                        let _ = send_whatsapp_text(state, &from_id, crate::inbound::CANT_READ).await;
+                        continue;
+                    }
+                };
+                if text.trim().is_empty() {
+                    continue;
                 }
 
                 let _ = handle_whatsapp_message(state, &from_id, text, is_voice).await;
@@ -156,20 +179,107 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
     Ok(())
 }
 
-/// A document sent on WhatsApp by a linked founder becomes their deck.
-async fn whatsapp_deck(state: &Arc<AppState>, from_wa_id: &str, media_id: &str, name: &str) -> String {
+/// The account this WhatsApp number is linked to: (id, role).
+async fn linked_user(state: &AppState, from_wa_id: &str) -> Option<(Uuid, String)> {
     let norm = normalize_digits(from_wa_id);
-    let uid: Option<uuid::Uuid> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = $1",
+    sqlx::query_as(
+        "SELECT id, role::text FROM users WHERE regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = $1",
     )
     .bind(&norm)
     .fetch_optional(&state.db)
     .await
     .ok()
-    .flatten();
-    let Some(uid) = uid else {
-        return "Sign up at kevin.metatron.id first, then send me your deck here.".into();
+    .flatten()
+}
+
+const DECK_EXTS: [&str; 3] = [".pdf", ".ppt", ".pptx"];
+
+/// A photo, video or file sent on WhatsApp. A founder's deck file is saved
+/// as their deck (and answered here); anything Kevin can read becomes text
+/// for him to answer. Returns None when the reply has already been sent.
+async fn whatsapp_media(state: &Arc<AppState>, from_wa_id: &str, msg_type: &str, media: &Value) -> Option<String> {
+    let caption = media["caption"].as_str().unwrap_or("").to_string();
+    let mime = media["mime_type"].as_str().unwrap_or("").to_string();
+    let name = media["filename"].as_str().unwrap_or("").to_string();
+    let media_id = media["id"].as_str()?;
+
+    let Some((uid, role)) = linked_user(state, from_wa_id).await else {
+        // Not signed up yet: only the words matter to the sign-up chat.
+        if !caption.trim().is_empty() {
+            return Some(caption);
+        }
+        let _ = send_whatsapp_text(state, from_wa_id, "Send me a text message to get started.").await;
+        return None;
     };
+
+    if msg_type == "document" {
+        let lower = name.to_lowercase();
+        let is_deck_file = DECK_EXTS.iter().any(|e| lower.ends_with(e));
+        // A founder's PDF is their deck unless the message says it's
+        // something else (a term sheet, say).
+        let cap = caption.to_lowercase();
+        let about_deck = cap.trim().is_empty() || ["deck", "pitch", "slides", "presentation"].iter().any(|k| cap.contains(k));
+        if role.eq_ignore_ascii_case("STARTUP") && is_deck_file && (about_deck || !lower.ends_with(".pdf")) {
+            let reply = whatsapp_deck(state, uid, media_id, &name).await;
+            let _ = send_whatsapp_text(state, from_wa_id, &reply).await;
+            return None;
+        }
+    }
+
+    let kind = crate::inbound::kind_for_mime(&mime).or(match msg_type {
+        "image" => Some(crate::inbound::Kind::Photo),
+        "video" => Some(crate::inbound::Kind::Video),
+        _ => None,
+    });
+    let Some(kind) = kind else {
+        let what = name.rsplit_once('.').map(|(_, e)| format!(".{e} files")).unwrap_or_else(|| "that kind of file".into());
+        let msg = format!("I can't open {what} yet. Send it as a PDF or a screenshot and I'll read it.");
+        let _ = send_whatsapp_text(state, from_wa_id, &msg).await;
+        return None;
+    };
+
+    let read = match download_whatsapp_media(state, media_id).await {
+        Ok(bytes) if bytes.len() > crate::inbound::MAX_MEDIA_BYTES => Err("too large".to_string()),
+        Ok(bytes) => crate::inbound::read_media(state, Some(uid), &bytes, &mime, kind).await,
+        Err(e) => Err(e),
+    };
+    match read {
+        Ok(contents) => Some(crate::inbound::media_message(kind, &contents, &caption)),
+        Err(e) => {
+            tracing::warn!("whatsapp {msg_type}: {e}");
+            if let Some(t) = crate::inbound::unread_media_message(kind, &caption) {
+                return Some(t);
+            }
+            let reply = if e == "too large" {
+                "That's too large for me to read. Send a shorter clip or a screenshot."
+            } else {
+                "Sorry, I couldn't read that. Please try sending it again."
+            };
+            let _ = send_whatsapp_text(state, from_wa_id, reply).await;
+            None
+        }
+    }
+}
+
+/// A shared WhatsApp contact card as text for Kevin.
+fn whatsapp_contact(c: &Value) -> String {
+    let name = c["name"]["formatted_name"].as_str().unwrap_or("Unknown").to_string();
+    let mut details: Vec<String> = Vec::new();
+    for (list, key) in [("phones", "phone"), ("emails", "email"), ("urls", "url")] {
+        if let Some(items) = c[list].as_array() {
+            details.extend(items.iter().filter_map(|i| i[key].as_str().map(str::to_string)));
+        }
+    }
+    if let Some(org) = c["org"]["company"].as_str() {
+        let title = c["org"]["title"].as_str().unwrap_or("");
+        details.push(if title.is_empty() { org.to_string() } else { format!("{title} at {org}") });
+    }
+    crate::inbound::contact_message(&name, &details)
+}
+
+/// A deck file sent on WhatsApp by a linked founder.
+async fn whatsapp_deck(state: &Arc<AppState>, uid: Uuid, media_id: &str, name: &str) -> String {
+    let name = if name.is_empty() { "deck" } else { name };
     match download_whatsapp_media(state, media_id).await {
         Ok(bytes) => crate::routes::deck_intake::intake_file(state, uid, bytes, name).await,
         Err(e) => {

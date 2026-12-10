@@ -79,6 +79,8 @@ pub struct InvestorDetail {
     pub fit_score: Option<i32>,
     /// The viewer already asked this investor for an intro.
     pub intro_requested: bool,
+    /// Profile completeness; breakdown only for Basic/Pro viewers (and the investor).
+    pub investor_score: Option<crate::investor_score::InvestorScore>,
 }
 
 /// A founder may review an investor once they've actually connected: an
@@ -170,7 +172,12 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
     .await
     .unwrap_or(false);
 
-    Ok(InvestorDetail { profile, summary, reviews, can_review, fit_score, intro_requested })
+    let paid = viewer == investor_id || crate::investor_score::viewer_is_paid(&state.db, viewer).await;
+    let investor_score = crate::investor_score::for_user(&state.db, investor_id)
+        .await
+        .map(|s| s.for_viewer(paid));
+
+    Ok(InvestorDetail { profile, summary, reviews, can_review, fit_score, intro_requested, investor_score })
 }
 
 /// GET /investor-profile/public/:investor_id

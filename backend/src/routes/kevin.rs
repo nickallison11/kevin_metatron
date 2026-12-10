@@ -1559,6 +1559,21 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
 
+    // Their own Investor Score, so Kevin can say how to raise it.
+    if role == "INVESTOR" {
+        if let Some(sc) = crate::investor_score::for_user(&state.db, user_id).await {
+            let missing = sc.missing_text();
+            parts.push(if missing.is_empty() {
+                format!("Investor Score: {}/100 (profile complete). It measures how complete their investor profile is; founders see it.", sc.score)
+            } else {
+                format!(
+                    "Investor Score: {}/100. It measures how complete their investor profile is; founders see it. To raise it, add on their profile page: {missing}.",
+                    sc.score
+                )
+            });
+        }
+    }
+
     // Current matches — inlined so Kevin can discuss them directly on
     // Telegram/WhatsApp, which have no tool-calling loop to fetch this
     // live (unlike the web chat widget's lookup_match tool).
@@ -1584,6 +1599,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     }
                     if let Some(v) = m.country {
                         s.push_str(&format!("\n  Country: {v}"));
+                    }
+                    if let Some(v) = &m.investor_score {
+                        s.push_str(&format!("\n  Investor Score (profile completeness): {}/100", v.score));
                     }
                     if let Some(v) = m.reasoning {
                         s.push_str(&format!("\n  Why it's a fit: {v}"));

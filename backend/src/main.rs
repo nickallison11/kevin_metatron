@@ -5,6 +5,7 @@ mod auth;
 mod ai;
 mod alerts;
 mod channel;
+mod investor_score;
 mod cleanup;
 mod compliance;
 mod cost;

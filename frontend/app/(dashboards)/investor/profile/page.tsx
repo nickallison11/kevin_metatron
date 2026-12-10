@@ -11,6 +11,7 @@ import { SECTOR_OPTIONS } from "@/lib/sectorOptions";
 import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LogoCard } from "@/components/profile/LogoCard";
+import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type InvestorProfile = {
   firm_name?: string | null;
@@ -24,6 +25,8 @@ type InvestorProfile = {
   is_accredited?: boolean;
   pass_message_template?: string | null;
   website?: string | null;
+  linkedin_url?: string | null;
+  investor_score?: InvestorScore | null;
 };
 
 const card = "flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]";
@@ -73,6 +76,16 @@ export default function InvestorProfilePage() {
     if (res?.ok) {
       const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null };
       setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null });
+    }
+  }, [token]);
+
+  // The score also counts the logo, which is saved outside this form.
+  const loadScore = useCallback(async () => {
+    if (!token) return;
+    const res = await fetch(`${API_BASE}/investor-profile`, { headers: authJsonHeaders(token) }).catch(() => null);
+    if (res?.ok) {
+      const d = (await res.json()) as InvestorProfile;
+      setSaved((s) => ({ ...s, investor_score: d.investor_score ?? null }));
     }
   }, [token]);
 
@@ -133,16 +146,25 @@ export default function InvestorProfilePage() {
           is_accredited: p.is_accredited ?? false,
           pass_message_template: p.pass_message_template ?? null,
           website: p.website?.trim() || null,
+          linkedin_url: p.linkedin_url?.trim() || null,
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const text = await res.text();
+        setMsg({ ok: false, text: res.status === 400 && text ? text : "Could not save your profile. Try again." });
+        return;
+      }
       const data = (await res.json()) as InvestorProfile;
       const next = { ...data, sectors: data.sectors ?? [], stages: data.stages ?? [], is_accredited: Boolean(data.is_accredited) };
       setP(next);
       setSaved(next);
       setMsg({ ok: true, text: "Saved." });
       // Kevin looks for the firm's logo on the website in the background.
-      if (next.website && !logo.url) window.setTimeout(() => void loadLogo(), 6000);
+      if (next.website && !logo.url)
+        window.setTimeout(() => {
+          void loadLogo();
+          void loadScore();
+        }, 6000);
     } catch {
       setMsg({ ok: false, text: "Could not save your profile. Try again." });
     } finally {
@@ -160,15 +182,7 @@ export default function InvestorProfilePage() {
   }
 
   const name = saved.firm_name?.trim() || "Your firm";
-  const items: [string, boolean][] = [
-    ["Logo", Boolean(logo.url)],
-    ["Firm and website", Boolean(saved.firm_name?.trim() && saved.website?.trim())],
-    ["Thesis", Boolean((saved.investment_thesis || saved.bio)?.trim())],
-    ["Stages and sectors", Boolean(saved.stages?.length && saved.sectors?.length)],
-    ["Cheque size", saved.ticket_size_min != null || saved.ticket_size_max != null],
-    ["Country", Boolean(saved.country)],
-  ];
-  const done = items.filter((i) => i[1]).length;
+  const score = saved.investor_score;
 
   return (
     <main className="min-w-0 flex-1">
@@ -179,37 +193,28 @@ export default function InvestorProfilePage() {
           <p className="text-sm text-[var(--text-muted)]">This is what founders see on Browse Investors and in their matches.</p>
         </header>
 
-        <section className={card}>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-3">
-              <h2 className="text-lg font-semibold">Your profile</h2>
-              <span className="text-sm text-[var(--text-muted)]">
-                {done} of {items.length} complete
-              </span>
+        {score && (
+          <section className={card}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-3">
+                <h2 className="text-lg font-semibold">Investor Score</h2>
+                <span className="text-2xl font-semibold">
+                  {score.score}
+                  <span className="text-sm font-normal text-[var(--text-muted)]">/100</span>
+                </span>
+              </div>
+              <span className="text-[13px] text-[var(--text-muted)]">Founders see this</span>
             </div>
-            <span className="text-[13px] text-[var(--text-muted)]">Complete profiles get better matches</span>
-          </div>
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }} role="img" aria-label={`${done} of ${items.length} complete`}>
-            {items.map(([label, ok]) => (
-              <i key={label} className={`h-1.5 rounded ${ok ? "bg-metatron-accent" : "bg-[var(--overlay-8)]"}`} />
-            ))}
-          </div>
-          {done < items.length ? (
-            <span className="text-sm text-[var(--text-muted)]">
-              Missing:{" "}
-              <strong className="text-[var(--warn)]">
-                {items
-                  .filter((i) => !i[1])
-                  .map((i) => i[0])
-                  .join(", ")}
-              </strong>
-            </span>
-          ) : (
-            <span className="text-sm text-[var(--text-muted)]">Your profile is complete.</span>
-          )}
-        </section>
+            <InvestorScoreBreakdown score={score} own />
+            {score.score >= 100 && <span className="text-sm text-[var(--text-muted)]">Your profile is complete.</span>}
+          </section>
+        )}
 
-        <LogoCard token={token} name={name} logoUrl={logo.url} logoSource={logo.source} website={saved.website} onChanged={() => void loadLogo()} />
+        <LogoCard token={token} name={name} logoUrl={logo.url} logoSource={logo.source} website={saved.website} onChanged={() => {
+            void loadLogo();
+            void loadScore();
+          }}
+        />
 
         <form onSubmit={onSubmit} className="flex flex-col gap-5">
           <section className={card}>
@@ -220,6 +225,9 @@ export default function InvestorProfilePage() {
               </Field>
               <Field label="Website" hint="We look for your logo here.">
                 <input className={input} type="url" inputMode="url" placeholder="https://yourfirm.com" value={p.website ?? ""} onChange={(e) => setP((x) => ({ ...x, website: e.target.value }))} />
+              </Field>
+              <Field label="Your LinkedIn">
+                <input className={input} type="url" inputMode="url" placeholder="https://linkedin.com/in/you" value={p.linkedin_url ?? ""} onChange={(e) => setP((x) => ({ ...x, linkedin_url: e.target.value }))} />
               </Field>
               <Field label="Country">
                 <select className={input} value={p.country ?? ""} onChange={(e) => setP((x) => ({ ...x, country: e.target.value || null }))}>
@@ -236,7 +244,7 @@ export default function InvestorProfilePage() {
 
           <section className={card}>
             <span className={eyebrow}>Thesis</span>
-            <Field label="Investment thesis" hint="Founders see this first. What do you back, and why?">
+            <Field label="Investment thesis" hint="Founders see this first. What do you back, and why? A full paragraph scores best.">
               <textarea className={`${input} min-h-[110px] resize-y`} value={p.investment_thesis ?? ""} onChange={(e) => setP((x) => ({ ...x, investment_thesis: e.target.value }))} />
             </Field>
             <Field label="About you">

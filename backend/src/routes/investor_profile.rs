@@ -42,6 +42,12 @@ pub struct InvestorProfileDto {
     pub pass_message_template: Option<String>,
     #[serde(default)]
     pub website: Option<String>,
+    /// The investor's own LinkedIn (users.linkedin_url).
+    #[serde(default)]
+    pub linkedin_url: Option<String>,
+    /// Read-only: their Investor Score with the full breakdown.
+    #[serde(default, skip_deserializing)]
+    pub investor_score: Option<crate::investor_score::InvestorScore>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -55,6 +61,9 @@ pub struct InvestorPublicDto {
     pub ticket_size_max: Option<i64>,
     pub country: Option<String>,
     pub logo_url: Option<String>,
+    /// Profile completeness; breakdown only for Basic/Pro viewers.
+    #[sqlx(skip)]
+    pub investor_score: Option<crate::investor_score::InvestorScore>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -71,6 +80,7 @@ struct InvestorRow {
     is_accredited: bool,
     pass_message_template: Option<String>,
     website: Option<String>,
+    linkedin_url: Option<String>,
 }
 
 async fn fetch_dto(
@@ -79,9 +89,12 @@ async fn fetch_dto(
 ) -> Result<InvestorProfileDto, (axum::http::StatusCode, String)> {
     let row = sqlx::query_as::<_, InvestorRow>(
         r#"
-        SELECT firm_name, bio, investment_thesis, sectors, stages,
-               ticket_size_min, ticket_size_max, country, investor_tier, is_accredited, pass_message_template, website
-        FROM investor_profiles WHERE user_id = $1
+        SELECT ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
+               ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.investor_tier,
+               COALESCE(ip.is_accredited, false) AS is_accredited, ip.pass_message_template, ip.website,
+               u.linkedin_url
+        FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id
+        WHERE u.id = $1 AND ip.user_id IS NOT NULL
         "#,
     )
     .bind(user_id)
@@ -89,7 +102,18 @@ async fn fetch_dto(
     .await
     .map_err(internal)?;
 
-    Ok(row.map(into_dto).unwrap_or_default())
+    let mut dto = row.map(into_dto).unwrap_or_default();
+    if dto.linkedin_url.is_none() {
+        dto.linkedin_url = sqlx::query_scalar("SELECT linkedin_url FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    }
+    dto.investor_score = crate::investor_score::for_user(&state.db, user_id).await;
+    Ok(dto)
 }
 
 async fn get_own(
@@ -116,6 +140,8 @@ fn into_dto(r: InvestorRow) -> InvestorProfileDto {
         is_accredited: r.is_accredited,
         pass_message_template: r.pass_message_template,
         website: r.website,
+        linkedin_url: r.linkedin_url,
+        investor_score: None,
     }
 }
 
@@ -178,6 +204,21 @@ async fn put_own(
     .await
     .map_err(internal)?;
 
+    // LinkedIn lives on the user (founders use the same column).
+    let linkedin = match body.linkedin_url.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => None,
+        Some(v) => Some(crate::routes::founder_extras::normalize_link(v, &["linkedin.com"]).ok_or((
+            axum::http::StatusCode::BAD_REQUEST,
+            "That doesn't look like a LinkedIn link.".to_string(),
+        ))?),
+    };
+    sqlx::query("UPDATE users SET linkedin_url = $2 WHERE id = $1")
+        .bind(id)
+        .bind(linkedin)
+        .execute(&state.db)
+        .await
+        .map_err(internal)?;
+
     // Look for the firm's logo on its website (skipped if they uploaded one).
     if body.website.as_deref().is_some_and(|w| !w.trim().is_empty()) {
         tokio::spawn(crate::routes::uploads::refresh_logo_from_website(state.clone(), id));
@@ -190,7 +231,7 @@ async fn list_all(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Vec<InvestorPublicDto>>, (axum::http::StatusCode, String)> {
-    let _u = require_user(&state, bearer.token()).await?;
+    let viewer = require_user(&state, bearer.token()).await?;
     let sql = r#"
         SELECT
             u.id AS user_id,
@@ -208,10 +249,17 @@ async fn list_all(
         ORDER BY ip.updated_at DESC NULLS LAST, ip.created_at DESC
         "#;
 
-    let rows = sqlx::query_as::<_, InvestorPublicDto>(sql)
+    let mut rows = sqlx::query_as::<_, InvestorPublicDto>(sql)
         .fetch_all(&state.db)
         .await
         .map_err(internal)?;
+
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.user_id).collect();
+    let mut scores = crate::investor_score::for_users(&state.db, &ids).await;
+    let paid = crate::investor_score::viewer_is_paid(&state.db, viewer.id).await;
+    for r in &mut rows {
+        r.investor_score = scores.remove(&r.user_id).map(|s| s.for_viewer(paid || r.user_id == viewer.id));
+    }
 
     Ok(Json(rows))
 }

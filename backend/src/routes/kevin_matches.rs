@@ -54,6 +54,10 @@ pub struct KevinMatch {
     /// False when the founder hid their deck (it can be requested).
     #[sqlx(default)]
     pub deck_public: Option<bool>,
+    /// When the match is an investor: their profile completeness (breakdown
+    /// only when the viewer is on Basic/Pro).
+    #[sqlx(skip)]
+    pub investor_score: Option<crate::investor_score::InvestorScore>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -151,6 +155,17 @@ pub(crate) async fn fetch_kevin_matches_for_user(
             .await
     }
     .map_err(internal)?;
+    let mut rows = rows;
+    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.matched_user_id).collect();
+    let mut scores = crate::investor_score::for_users(&state.db, &ids).await;
+    if !scores.is_empty() {
+        let paid = crate::investor_score::viewer_is_paid(&state.db, user_id).await;
+        for r in &mut rows {
+            if let Some(id) = r.matched_user_id {
+                r.investor_score = scores.remove(&id).map(|s| s.for_viewer(paid));
+            }
+        }
+    }
     Ok(rows)
 }
 

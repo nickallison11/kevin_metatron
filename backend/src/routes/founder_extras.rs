@@ -167,7 +167,7 @@ struct PatchBody {
 }
 
 /// A link as https://…, on the expected site. None = invalid.
-fn normalize_link(raw: &str, hosts: &[&str]) -> Option<String> {
+pub(crate) fn normalize_link(raw: &str, hosts: &[&str]) -> Option<String> {
     let v = raw.trim();
     let url = if v.starts_with("http://") || v.starts_with("https://") {
         v.to_string()

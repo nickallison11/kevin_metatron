@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { InvestorScoreBreakdown, InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type Profile = {
   user_id: string;
@@ -38,7 +39,15 @@ type Review = {
   reviewer_label: string;
   is_mine: boolean;
 };
-type Detail = { profile: Profile; summary: Summary; reviews: Review[]; can_review: boolean; fit_score: number | null; intro_requested: boolean };
+type Detail = {
+  profile: Profile;
+  summary: Summary;
+  reviews: Review[];
+  can_review: boolean;
+  fit_score: number | null;
+  intro_requested: boolean;
+  investor_score?: InvestorScore | null;
+};
 
 const TAGS = [
   ["responded_fast", "Responded fast", "pct_responded_fast"],
@@ -205,6 +214,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                     {data.fit_score != null && (
                       <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
                     )}
+                    <InvestorScoreChip score={data.investor_score} />
                     {isFounder && (
                       <button
                         type="button"
@@ -219,6 +229,19 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                 </div>
               );
             })()}
+
+            {data.investor_score?.parts && (
+              <section className={`${card} flex flex-col gap-3 p-5`}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investor Score</span>
+                  <span className="text-lg font-semibold">
+                    {data.investor_score.score}
+                    <span className="text-sm font-normal text-[var(--text-muted)]">/100</span>
+                  </span>
+                </div>
+                <InvestorScoreBreakdown score={data.investor_score} />
+              </section>
+            )}
 
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
               <section className={`${card} flex flex-col gap-4 p-5`}>

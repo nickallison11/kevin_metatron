@@ -7,6 +7,7 @@ import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
 import { LogoTile } from "@/components/LogoTile";
+import { InvestorScoreBreakdown, InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type KevinMatch = {
   id: string;
@@ -24,6 +25,7 @@ type KevinMatch = {
   angel_score: number | null;
   intro_requested_at: string | null;
   logo_url?: string | null;
+  investor_score?: InvestorScore | null;
 };
 
 /** Rows from GET /kevin-matches/received-intros (an investor asked to connect with this founder). */
@@ -230,6 +232,7 @@ function StartupMatchesPageInner() {
               <span className="text-base font-semibold">{firm}</span>
             )}
             <Fit score={m.score} />
+            <InvestorScoreChip score={m.investor_score} />
             <span className="text-[13px] text-[var(--text-muted)]">
               {rating?.avg_stars != null ? (
                 <>
@@ -248,6 +251,12 @@ function StartupMatchesPageInner() {
             <div className="mt-1 rounded-[10px] bg-metatron-accent/[0.07] p-3">
               <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent-fg)]">Why Kevin matched you</span>
               <p className="mt-1 text-sm leading-relaxed">{m.reasoning}</p>
+            </div>
+          )}
+          {expanded && m.investor_score?.parts && (
+            <div className="mt-1 flex flex-col gap-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investor Score {m.investor_score.score}/100</span>
+              <InvestorScoreBreakdown score={m.investor_score} />
             </div>
           )}
         </div>

@@ -98,6 +98,7 @@ pub(crate) async fn intake_link(state: &Arc<AppState>, user_id: Uuid, role: &str
     }
     let fetched = match crate::net::safe_get(&download, deck_store::MAX_DECK_BYTES, false).await {
         Ok(f) => f,
+        Err(_) if deck_store::is_google_link(&link) => return Some(deck_store::google_link_help(&link).into()),
         Err(e) => {
             return Some(format!(
                 "I couldn't download that deck ({e}). Make sure the link is shared so anyone with it can view, or send the file here."
@@ -106,6 +107,10 @@ pub(crate) async fn intake_link(state: &Arc<AppState>, user_id: Uuid, role: &str
     };
     let b = &fetched.bytes;
     if !(b.starts_with(b"%PDF") || deck_store::is_pptx(b) || b.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])) {
+        // Restricted Google files come back as a sign-in page, not a file.
+        if deck_store::is_google_link(&link) {
+            return Some(deck_store::google_link_help(&link).into());
+        }
         return Some(
             "I couldn't open a deck from that link. Make sure it's shared so anyone with the link can view, or send the PDF here."
                 .into(),

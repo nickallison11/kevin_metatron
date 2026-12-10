@@ -217,7 +217,12 @@ pub fn direct_download_url(link: &str) -> Option<String> {
     };
     match host.as_str() {
         "docs.google.com" => {
-            if segs.first() == Some(&"presentation") {
+            if segs.first() == Some(&"presentation") && segs.get(1) == Some(&"d") && segs.get(2) == Some(&"e") {
+                // "Publish to web" link: /presentation/d/e/2PACX…/pub. Google
+                // often refuses a PDF for these; intake_link explains if so.
+                let id = id_after("e")?;
+                Some(format!("https://docs.google.com/presentation/d/e/{id}/pub?output=pdf"))
+            } else if segs.first() == Some(&"presentation") {
                 let id = id_after("d")?;
                 Some(format!("https://docs.google.com/presentation/d/{id}/export/pdf"))
             } else if segs.first() == Some(&"document") {
@@ -263,6 +268,28 @@ pub fn direct_download_url(link: &str) -> Option<String> {
     }
 }
 
+/// Is this a Google Slides "Publish to web" link?
+pub fn is_google_published(link: &str) -> bool {
+    link.contains("docs.google.com/presentation/d/e/")
+}
+
+/// Is this a Google Docs/Slides/Drive link?
+pub fn is_google_link(link: &str) -> bool {
+    reqwest::Url::parse(link.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|h| h == "docs.google.com" || h == "drive.google.com")
+}
+
+/// What to tell a founder when a Google link didn't give us a deck.
+pub fn google_link_help(link: &str) -> &'static str {
+    if is_google_published(link) {
+        "That's a \"Publish to web\" link, which Google won't let me download. In Google Slides, click Share, set General access to \"Anyone with the link\" (Viewer) and send me that link. Or download it as a PDF (File → Download → PDF) and send the file here."
+    } else {
+        "I couldn't open that Google link. It's probably limited to your organisation or to named people. In Google Slides or Drive, click Share, set General access to \"Anyone with the link\" (Viewer) and send it again. If your company doesn't allow that, download it as a PDF (File → Download → PDF) and send the file here."
+    }
+}
+
 /// The first deck link in a message, if any.
 pub fn find_deck_link(text: &str) -> Option<(String, String)> {
     text.split_whitespace()
@@ -304,6 +331,14 @@ mod tests {
             Some("https://www.dropbox.com/scl/fi/abc/deck.pdf?rlkey=k1&dl=1")
         );
         assert!(direct_download_url("https://1drv.ms/b/s!Abc").unwrap().starts_with("https://api.onedrive.com/v1.0/shares/u!"));
+        assert_eq!(
+            direct_download_url("https://docs.google.com/presentation/d/e/2PACX-1vAb_c/pub?start=false").as_deref(),
+            Some("https://docs.google.com/presentation/d/e/2PACX-1vAb_c/pub?output=pdf")
+        );
+        assert!(is_google_published("https://docs.google.com/presentation/d/e/2PACX-1vAb_c/pub"));
+        assert!(!is_google_published("https://docs.google.com/presentation/d/1AbC/edit"));
+        assert!(is_google_link("https://drive.google.com/file/d/XyZ/view"));
+        assert!(!is_google_link("https://www.dropbox.com/s/x/deck.pdf"));
         assert!(direct_download_url("https://evil.example.com/deck.pdf").is_none());
         assert!(direct_download_url("http://docs.google.com/presentation/d/1/edit").is_none());
         assert!(find_deck_link("here's my deck: https://docs.google.com/presentation/d/1AbC/edit, thanks").is_some());

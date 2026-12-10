@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import DeckRequests from "@/components/startup/DeckRequests";
 import DeckCard, { type DeckStatus } from "@/components/startup/DeckCard";
 import AngelBoostCard, { type FounderExtras } from "@/components/startup/AngelBoostCard";
+import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
@@ -628,6 +629,29 @@ export default function StartupProfilePage() {
               Sectors <span className="font-normal text-[var(--text-muted)]">(comma separated)</span>
               <input className={input} placeholder="FinTech, Payments" value={company.sectors} onChange={(e) => setCompany({ ...company, sectors: e.target.value })} />
             </label>
+            {token && (
+              <WebsiteFill
+                token={token}
+                endpoint="/profile/website-fill"
+                website={company.website}
+                labels={{ company_name: "Company name", one_liner: "One-liner", sector: "Sectors", stage: "Stage", country: "Country" }}
+                current={{
+                  company_name: company.company_name,
+                  one_liner: company.one_liner,
+                  sector: company.sectors,
+                  stage: company.stage,
+                  country: company.country,
+                }}
+                format={(k, v) =>
+                  k === "country"
+                    ? (COUNTRIES.find((c) => c.code === v)?.name ?? String(v))
+                    : k === "stage"
+                      ? (STAGES.find((s) => s.v === v)?.label ?? String(v))
+                      : String(v)
+                }
+                onUse={(k, v) => setCompany((c) => ({ ...c, [k === "sector" ? "sectors" : k]: String(v) }))}
+              />
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setEditing(null)} className={`${btn} min-h-11 px-5`}>
                 Cancel

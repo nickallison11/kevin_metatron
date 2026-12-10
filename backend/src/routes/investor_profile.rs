@@ -23,6 +23,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/public/:investor_id", get(super::investor_ratings::get_investor_public))
         .route("/public/:investor_id/review", post(super::investor_ratings::post_investor_review))
         .route("/review-summaries", get(super::investor_ratings::review_summaries))
+        .route("/website-fill", post(super::website_fill::investor_fill))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]

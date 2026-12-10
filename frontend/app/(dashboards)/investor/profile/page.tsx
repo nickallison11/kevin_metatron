@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LogoCard } from "@/components/profile/LogoCard";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
+import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
 
 type InvestorProfile = {
   firm_name?: string | null;
@@ -240,6 +241,43 @@ export default function InvestorProfilePage() {
                 </select>
               </Field>
             </div>
+            <WebsiteFill
+              token={token}
+              endpoint="/investor-profile/website-fill"
+              website={p.website ?? ""}
+              labels={{
+                firm_name: "Firm name",
+                investment_thesis: "Investment thesis",
+                bio: "About you",
+                sectors: "Sectors",
+                stages: "Stages",
+                ticket_size_min: "Cheque size from",
+                ticket_size_max: "Cheque size up to",
+                country: "Country",
+              }}
+              current={{
+                firm_name: p.firm_name,
+                investment_thesis: p.investment_thesis,
+                bio: p.bio,
+                sectors: p.sectors,
+                stages: p.stages,
+                ticket_size_min: p.ticket_size_min,
+                ticket_size_max: p.ticket_size_max,
+                country: p.country,
+              }}
+              format={(k, v: FoundValue) =>
+                k === "country"
+                  ? (COUNTRIES.find((c) => c.code === v)?.name ?? String(v))
+                  : k === "stages" && Array.isArray(v)
+                    ? v.map((x) => STAGES.find((s) => s.v === x)?.label ?? x).join(", ")
+                    : Array.isArray(v)
+                      ? v.join(", ")
+                      : typeof v === "number"
+                        ? `$${v.toLocaleString("en-US")}`
+                        : String(v)
+              }
+              onUse={(k, v) => setP((x) => ({ ...x, [k]: v }))}
+            />
           </section>
 
           <section className={card}>

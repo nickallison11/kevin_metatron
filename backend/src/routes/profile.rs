@@ -21,6 +21,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/", get(get_profile).put(put_profile))
         .route("/founders/all", get(list_founders))
         .route("/public-listing", put(put_public_listing))
+        .route("/website-fill", axum::routing::post(super::website_fill::founder_fill))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

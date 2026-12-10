@@ -338,6 +338,7 @@ async fn webhook(State(state): State<Arc<AppState>>, headers: HeaderMap, body: B
         | "customer.subscription.updated"
         | "customer.subscription.deleted" => sync_subscription(&state, object).await,
         "invoice.paid" => record_invoice(&state, object).await,
+        "invoice.payment_failed" => payment_failed(&state, object).await,
         _ => Ok(()),
     };
     match result {
@@ -403,13 +404,16 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
         "incomplete" => return Ok(()),
         _ => "inactive",
     };
-    let cancel_at_period_end = sub["cancel_at_period_end"].as_bool().unwrap_or(false);
+    // Newer API versions cancel with `cancel_at` instead of the flag.
+    let cancel_at_period_end = sub["cancel_at_period_end"].as_bool().unwrap_or(false) || sub["cancel_at"].as_i64().is_some();
+    let ends_at = sub["cancel_at"].as_i64().unwrap_or(period_end);
 
     // The row lock makes Stripe's near-simultaneous created/updated events
     // queue up, so only one of them sees the plan change and emails.
-    let before: Option<(Option<String>, Option<String>, String, String)> = sqlx::query_as(
+    let before: Option<(Option<String>, Option<String>, String, String, bool)> = sqlx::query_as(
         "WITH old AS (
-             SELECT subscription_plan, subscription_status FROM users WHERE id = $8 FOR UPDATE
+             SELECT subscription_plan, subscription_status, COALESCE(cancel_at_period_end, false) AS cancelling
+               FROM users WHERE id = $8 FOR UPDATE
          )
          UPDATE users
          SET subscription_plan = $1, subscription_tier = $2, subscription_status = $3,
@@ -418,7 +422,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
              stripe_subscription_id = $6, stripe_customer_id = COALESCE(stripe_customer_id, $7)
          FROM old
          WHERE id = $8
-         RETURNING old.subscription_plan, old.subscription_status, COALESCE(users.email, ''), users.role::text",
+         RETURNING old.subscription_plan, old.subscription_status, COALESCE(users.email, ''), users.role::text, old.cancelling",
     )
     .bind(plan)
     .bind(billing)
@@ -433,7 +437,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
     .map_err(|e| e.to_string())?;
     tracing::info!("stripe: user {user_id} -> {plan} {billing} {status}");
 
-    let Some((old_plan, old_status, email_to, role)) = before else {
+    let Some((old_plan, old_status, email_to, role, was_cancelling)) = before else {
         return Ok(());
     };
     let was_paid = old_status.as_deref() == Some("active")
@@ -477,7 +481,62 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             crate::email::frontend_url()
         );
         crate::channel::kevin_says(state, user_id, &text, None).await;
+    } else if status == "active" && was_paid && cancel_at_period_end != was_cancelling {
+        let name = plan_name(plan);
+        let date = chrono::DateTime::from_timestamp(ends_at, 0)
+            .map(|d| d.format("%-d %B %Y").to_string())
+            .unwrap_or_default();
+        let settings = format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role));
+        if cancel_at_period_end {
+            send_billing_email(
+                state,
+                &email_to,
+                &format!("You've cancelled metatron {name}"),
+                &crate::email::plan_cancelled_email_html(name, &date, &settings),
+            )
+            .await;
+            let text = format!(
+                "You've cancelled {name}. You keep it until {date}, then you're on Free. Changed your mind? You can keep it here: {settings}"
+            );
+            crate::channel::kevin_says(state, user_id, &text, None).await;
+        } else {
+            let text = format!("Good to have you staying. {name} carries on and renews on {date}.");
+            crate::channel::kevin_says(state, user_id, &text, None).await;
+        }
     }
+    Ok(())
+}
+
+/// A renewal the card couldn't pay. Stripe retries and emails the customer
+/// (when that's on in its settings); Kevin nudges once on the user's channel.
+async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String> {
+    if invoice["billing_reason"].as_str() != Some("subscription_cycle") || invoice["attempt_count"].as_i64() != Some(1) {
+        return Ok(());
+    }
+    let customer = invoice["customer"].as_str().unwrap_or("");
+    let user_meta = invoice["subscription_details"]["metadata"]["user_id"]
+        .as_str()
+        .or_else(|| invoice["parent"]["subscription_details"]["metadata"]["user_id"].as_str());
+    let Some(user_id) = user_for(state, user_meta, customer).await? else {
+        return Ok(());
+    };
+    let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    let key = invoice["lines"]["data"][0]["price"]["lookup_key"]
+        .as_str()
+        .or_else(|| invoice["lines"]["data"][0]["pricing"]["price_details"]["price"].as_str())
+        .unwrap_or("");
+    let name = plan_name(plan_from_lookup_key(key).map(|(p, _)| p).unwrap_or("basic"));
+    let link = invoice["hosted_invoice_url"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role)));
+    tracing::info!("stripe: renewal payment failed for user {user_id}");
+    let text = format!("Your card was declined when renewing {name}. Pay with another card here to keep it: {link}");
+    crate::channel::kevin_says(state, user_id, &text, None).await;
     Ok(())
 }
 

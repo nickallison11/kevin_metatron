@@ -669,6 +669,21 @@ pub fn plan_started_email_html(plan_name: &str, includes: &[String], renews: &st
     )
 }
 
+/// Sent from billing@ when someone cancels; the plan runs to the period end.
+pub fn plan_cancelled_email_html(plan_name: &str, until: &str, keep_url: &str) -> String {
+    shell_html(
+        &format!("You've cancelled {plan_name}"),
+        &format!(
+            r#"
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">You keep metatron {plan_name} until {until}. After that you're on Free, and your profile, deck and matches stay.</p>
+<p style="margin:0 0 0 0;">
+  <a href="{keep_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Keep {plan_name}</a>
+</p>
+"#
+        ),
+    )
+}
+
 /// Sent from billing@ when a paid plan ends and the account is back on Free.
 pub fn plan_ended_email_html(plan_name: &str, free_includes: &[String], resubscribe_url: &str) -> String {
     let list = bullet_list_html(free_includes);

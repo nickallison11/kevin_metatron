@@ -3617,7 +3617,7 @@ fn strip_markdown(text: &str) -> String {
     result
 }
 
-fn format_check_size(n: i64) -> String {
+pub(crate) fn format_check_size(n: i64) -> String {
     if n >= 1_000_000 {
         format!("{}M", n / 1_000_000)
     } else if n >= 1_000 {

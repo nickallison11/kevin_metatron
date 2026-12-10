@@ -435,7 +435,7 @@ async fn link_by_code(state: &AppState, norm: &str, text: &str) -> Result<Option
     tx.commit().await.map_err(|e| e.to_string())?;
 
     tracing::info!("whatsapp: linked number to user {user_id} by code");
-    Ok(Some(onboarding::messaging_welcome(&role)))
+    Ok(Some(onboarding::messaging_welcome(state, user_id, &role).await))
 }
 
 async fn handle_whatsapp_message(
@@ -484,7 +484,7 @@ async fn handle_whatsapp_message(
     .await
     .map_err(|e| e.to_string())?;
     if let Some(role) = first_role {
-        return send_whatsapp_text(state, from_wa_id, &onboarding::messaging_welcome(&role)).await;
+        return send_whatsapp_text(state, from_wa_id, &onboarding::messaging_welcome(state, user.id, &role).await).await;
     }
 
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());

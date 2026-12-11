@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -113,6 +115,18 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                 if msg_type == "sticker" {
                     continue;
                 }
+                if msg_type == "unsupported" {
+                    tracing::info!("whatsapp unsupported: {}", msg["errors"]);
+                }
+                // A WhatsApp album arrives as one "unsupported" placeholder
+                // plus one message per photo, and the caption rides on just
+                // one of them. Hold media for a moment and answer it as one.
+                if matches!(msg_type, "image" | "video" | "document" | "unsupported")
+                    || (msg_type == "text" && burst_pending(&from_id))
+                {
+                    add_to_burst(state, &from_id, msg.clone());
+                    continue;
+                }
 
                 let is_voice = msg_type == "audio";
                 let text: String = match msg_type {
@@ -134,12 +148,6 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                                 let _ = send_whatsapp_text(state, &from_id, "Sorry, I couldn't hear that voice note. Please try again, or type it.").await;
                                 continue;
                             }
-                        }
-                    }
-                    "image" | "video" | "document" => {
-                        match whatsapp_media(state, &from_id, msg_type, &msg[msg_type]).await {
-                            Some(t) => t,
-                            None => continue,
                         }
                     }
                     "location" => {
@@ -181,6 +189,96 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
     Ok(())
 }
 
+/// How long to wait for the rest of an album before answering.
+const BURST_WAIT: Duration = Duration::from_secs(3);
+
+/// Media messages per sender waiting to be answered together, with a
+/// counter so only the last message's timer sends the reply.
+fn bursts() -> &'static Mutex<HashMap<String, (u64, Vec<Value>)>> {
+    static BURSTS: OnceLock<Mutex<HashMap<String, (u64, Vec<Value>)>>> = OnceLock::new();
+    BURSTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn burst_pending(from_id: &str) -> bool {
+    bursts().lock().map(|b| b.contains_key(from_id)).unwrap_or(false)
+}
+
+fn add_to_burst(state: &Arc<AppState>, from_id: &str, msg: Value) {
+    let generation = {
+        let Ok(mut b) = bursts().lock() else { return };
+        let e = b.entry(from_id.to_string()).or_insert((0, Vec::new()));
+        e.0 += 1;
+        e.1.push(msg);
+        e.0
+    };
+    let state = state.clone();
+    let from_id = from_id.to_string();
+    tokio::spawn(async move {
+        tokio::time::sleep(BURST_WAIT).await;
+        let msgs = {
+            let Ok(mut b) = bursts().lock() else { return };
+            match b.get(&from_id) {
+                Some((g, _)) if *g == generation => b.remove(&from_id).map(|(_, m)| m).unwrap_or_default(),
+                _ => return,
+            }
+        };
+        answer_burst(&state, &from_id, msgs).await;
+    });
+}
+
+/// Answers held media (and any text sent with it) as one message.
+async fn answer_burst(state: &Arc<AppState>, from_id: &str, msgs: Vec<Value>) {
+    let mut bodies: Vec<String> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut labels: Vec<&'static str> = Vec::new();
+    let mut unsupported = 0;
+    let mut handled = false;
+    for msg in &msgs {
+        let t = msg["type"].as_str().unwrap_or("");
+        match t {
+            "unsupported" => unsupported += 1,
+            "text" => words.push(msg["text"]["body"].as_str().unwrap_or("").to_string()),
+            _ => match whatsapp_media(state, from_id, t, &msg[t]).await {
+                Some(part) => {
+                    if !part.body.is_empty() {
+                        bodies.push(part.body);
+                    }
+                    if let Some(l) = part.label {
+                        labels.push(l);
+                    }
+                    words.push(part.caption);
+                }
+                None => handled = true,
+            },
+        }
+    }
+    words.retain(|w| !w.trim().is_empty());
+    let said = words.join("\n");
+    if bodies.is_empty() {
+        if !said.is_empty() {
+            let _ = handle_whatsapp_message(state, from_id, said, false).await;
+        } else if unsupported > 0 && !handled {
+            let _ = send_whatsapp_text(state, from_id, crate::inbound::CANT_READ).await;
+        }
+        return;
+    }
+    let what = match labels.as_slice() {
+        [one] => one.to_string(),
+        all if all.iter().all(|l| *l == all[0]) => format!("{} {}s", all.len(), all[0]),
+        all => format!("{} items", all.len()),
+    };
+    let text = format!("{}\n\n{}", bodies.join("\n\n"), crate::inbound::media_said(&what, &said));
+    let _ = handle_whatsapp_message(state, from_id, text, false).await;
+}
+
+/// One media message as material for Kevin: what it contains (empty when
+/// the user isn't signed up yet) and the caption sent with it.
+struct MediaPart {
+    body: String,
+    caption: String,
+    label: Option<&'static str>,
+}
+
 /// The account this WhatsApp number is linked to: (id, role).
 async fn linked_user(state: &AppState, from_wa_id: &str) -> Option<(Uuid, String)> {
     let norm = normalize_digits(from_wa_id);
@@ -199,7 +297,7 @@ const DECK_EXTS: [&str; 3] = [".pdf", ".ppt", ".pptx"];
 /// A photo, video or file sent on WhatsApp. A founder's deck file is saved
 /// as their deck (and answered here); anything Kevin can read becomes text
 /// for him to answer. Returns None when the reply has already been sent.
-async fn whatsapp_media(state: &Arc<AppState>, from_wa_id: &str, msg_type: &str, media: &Value) -> Option<String> {
+async fn whatsapp_media(state: &Arc<AppState>, from_wa_id: &str, msg_type: &str, media: &Value) -> Option<MediaPart> {
     let caption = media["caption"].as_str().unwrap_or("").to_string();
     let mime = media["mime_type"].as_str().unwrap_or("").to_string();
     let name = media["filename"].as_str().unwrap_or("").to_string();
@@ -208,7 +306,7 @@ async fn whatsapp_media(state: &Arc<AppState>, from_wa_id: &str, msg_type: &str,
     let Some((uid, role)) = linked_user(state, from_wa_id).await else {
         // Not signed up yet: only the words matter to the sign-up chat.
         if !caption.trim().is_empty() {
-            return Some(caption);
+            return Some(MediaPart { body: String::new(), caption, label: None });
         }
         let _ = send_whatsapp_text(state, from_wa_id, "Send me a text message to get started.").await;
         return None;
@@ -246,11 +344,11 @@ async fn whatsapp_media(state: &Arc<AppState>, from_wa_id: &str, msg_type: &str,
         Err(e) => Err(e),
     };
     match read {
-        Ok(contents) => Some(crate::inbound::media_message(kind, &contents, &caption)),
+        Ok(contents) => Some(MediaPart { body: crate::inbound::media_block(kind, &contents), caption, label: Some(kind.label()) }),
         Err(e) => {
             tracing::warn!("whatsapp {msg_type}: {e}");
-            if let Some(t) = crate::inbound::unread_media_message(kind, &caption) {
-                return Some(t);
+            if !caption.trim().is_empty() {
+                return Some(MediaPart { body: crate::inbound::unread_media_note(kind), caption, label: Some(kind.label()) });
             }
             let reply = if e == "too large" {
                 "That's too large for me to read. Send a shorter clip or a screenshot."

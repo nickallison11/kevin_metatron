@@ -679,8 +679,9 @@ pub(crate) async fn kevin_reply_for_linked_user(
     let assistant_msg = reply.clone();
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id)
-               VALUES ($1, 'user', $2, $3), ($1, 'assistant', $4, $3)"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
+               VALUES ($1, 'user', $2, $3, NOW()),
+                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -1072,8 +1073,9 @@ async fn chat(
     let session_id = body.session_id;
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id)
-               VALUES ($1, 'user', $2, $3), ($1, 'assistant', $4, $3)"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
+               VALUES ($1, 'user', $2, $3, NOW()),
+                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -1126,6 +1128,9 @@ CRITICAL RULES — follow these exactly:
 13. When the user names an investor, firm or person they are meeting or pitching, look them up before advising: search_network first, then search_web. Use what you find (their focus, portfolio, stage) to tailor the advice, and say which facts came from the search.
 14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation. Never hand back a generic template, slide outline or general tips in place of what they asked for: if you need facts about their startup that aren't in the context (what it does, traction, the raise), ask for them in one short message, and mention they can send their pitch deck here (PDF or PowerPoint) for you to read.
 15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
+16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
+17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
+18. If the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -3281,6 +3286,9 @@ fn classify_query_complexity(message: &str) -> QueryComplexity {
         // Frustration: the user is repeating themselves; use the best model.
         "repeating", "same thing", "not what i", "doesn't work", "doesnt work",
         "that's not", "thats not", "i asked", "i just asked", "!!",
+        // Found live 2026-12-11: "I just told you 3 times" stayed on Haiku.
+        "told you", "times now", "3 times", "three times", "again?",
+        "wrong again", "still wrong", "you keep",
     ];
     let needs_sonnet = (len > 180 && !needs_opus)
         || complex_triggers.iter().any(|kw| msg.contains(kw));

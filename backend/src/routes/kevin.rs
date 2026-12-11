@@ -806,7 +806,7 @@ async fn telegram_media(
     if !telegram_bot_secret_header_ok(&headers, &state.platform_bot_secret) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let (mut tg_id, mut caption, mut file) = (None::<String>, String::new(), None::<(Vec<u8>, String, String)>);
+    let (mut tg_id, mut caption, mut files) = (None::<String>, String::new(), Vec::<(Vec<u8>, String, String)>::new());
     while let Ok(Some(field)) = multipart.next_field().await {
         match field.name() {
             Some("telegram_id") => tg_id = field.text().await.ok(),
@@ -815,13 +815,13 @@ async fn telegram_media(
                 let name = field.file_name().unwrap_or("").to_string();
                 let mime = field.content_type().unwrap_or("").to_string();
                 if let Ok(b) = field.bytes().await {
-                    file = Some((b.to_vec(), name, mime));
+                    files.push((b.to_vec(), name, mime));
                 }
             }
             _ => {}
         }
     }
-    let (Some(tg_id), Some((bytes, name, mime))) = (tg_id, file) else {
+    let Some(tg_id) = tg_id.filter(|_| !files.is_empty()) else {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "telegram_id and file required" }))).into_response();
     };
     let user: Option<UserForTelegram> = sqlx::query_as(
@@ -838,6 +838,34 @@ async fn telegram_media(
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "not_registered" }))).into_response();
     };
     let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false, voice_note: None }).into_response();
+
+    // A Telegram album: several files, one caption, one answer.
+    if files.len() > 1 {
+        let (mut bodies, mut labels) = (Vec::new(), Vec::new());
+        for (bytes, name, mime) in &files {
+            let pdf_by_name = name.to_lowercase().ends_with(".pdf").then_some(inbound::Kind::Pdf);
+            let Some(kind) = inbound::kind_for_mime(mime).or(pdf_by_name) else { continue };
+            let mime = media_mime(kind, mime);
+            labels.push(kind.label());
+            bodies.push(match inbound::read_media(&state, Some(user.id), bytes, &mime, kind).await {
+                Ok(contents) => inbound::media_block(kind, &contents),
+                Err(e) => {
+                    tracing::warn!("telegram album item: {e}");
+                    inbound::unread_media_note(kind)
+                }
+            });
+        }
+        if bodies.is_empty() {
+            if caption.trim().is_empty() {
+                return text_reply("I can't open those files yet. Send them as PDFs or screenshots and I'll read them.".into());
+            }
+            return telegram_answer(&state, user, caption, false).await;
+        }
+        return telegram_answer(&state, user, inbound::album_message(&bodies, &labels, &caption), false).await;
+    }
+    let Some((bytes, name, mime)) = files.pop() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
 
     // Voice notes: transcribed here with the user's context (2026-12-11).
     if mime.to_ascii_lowercase().starts_with("audio/") {
@@ -863,15 +891,7 @@ async fn telegram_media(
         let what = name.rsplit_once('.').map(|(_, e)| format!(".{e} files")).unwrap_or_else(|| "that kind of file".into());
         return text_reply(format!("I can't open {what} yet. Send it as a PDF or a screenshot and I'll read it."));
     };
-    let mime = if mime.is_empty() || mime == "application/octet-stream" {
-        match kind {
-            inbound::Kind::Photo => "image/jpeg".to_string(),
-            inbound::Kind::Video => "video/mp4".to_string(),
-            inbound::Kind::Pdf => "application/pdf".to_string(),
-        }
-    } else {
-        mime
-    };
+    let mime = media_mime(kind, &mime);
     match inbound::read_media(&state, Some(user.id), &bytes, &mime, kind).await {
         Ok(contents) => {
             let message = inbound::media_message(kind, &contents, &caption);
@@ -888,6 +908,19 @@ async fn telegram_media(
             }
         }
     }
+}
+
+/// The MIME type to read media as, when Telegram sent none or a generic one.
+fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
+    if !mime.is_empty() && mime != "application/octet-stream" {
+        return mime.to_string();
+    }
+    match kind {
+        crate::inbound::Kind::Photo => "image/jpeg",
+        crate::inbound::Kind::Video => "video/mp4",
+        crate::inbound::Kind::Pdf => "application/pdf",
+    }
+    .to_string()
 }
 
 /// Kevin's answer to a linked Telegram user, as the bot expects it.

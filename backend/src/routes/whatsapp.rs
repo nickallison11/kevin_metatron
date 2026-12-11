@@ -99,6 +99,13 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                 let Some(from_id) = from else { continue };
 
                 let msg_id = msg.get("id").and_then(|x| x.as_str()).map(|s| s.to_string());
+                // Meta can deliver the same message twice: answer it once.
+                if let Some(mid) = &msg_id {
+                    if !first_delivery(mid) {
+                        tracing::info!("whatsapp inbound: duplicate delivery skipped");
+                        continue;
+                    }
+                }
 
                 let msg_type = msg.get("type").and_then(|t| t.as_str()).unwrap_or("");
                 tracing::info!("whatsapp inbound: type={msg_type}");
@@ -130,7 +137,7 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
 
                 let is_voice = msg_type == "audio";
                 let text: String = match msg_type {
-                    "text" => msg["text"]["body"].as_str().unwrap_or("").to_string(),
+                    "text" => text_body(msg),
                     "audio" => {
                         let Some(mid) = msg["audio"]["id"].as_str() else { continue };
                         let mime = msg["audio"]["mime_type"].as_str().unwrap_or("audio/ogg");
@@ -182,11 +189,105 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                     continue;
                 }
 
-                let _ = handle_whatsapp_message(state, &from_id, text, is_voice).await;
+                dispatch(state, &from_id, text, is_voice).await;
             }
         }
     }
     Ok(())
+}
+
+/// A text message's words, marked when the user forwarded them from
+/// another chat (WhatsApp flags forwards in `context`).
+fn text_body(msg: &Value) -> String {
+    let body = msg["text"]["body"].as_str().unwrap_or("").to_string();
+    let ctx = &msg["context"];
+    let forwarded = ctx["forwarded"].as_bool().unwrap_or(false) || ctx["frequently_forwarded"].as_bool().unwrap_or(false);
+    if forwarded && !body.trim().is_empty() {
+        crate::inbound::forwarded_message(&body)
+    } else {
+        body
+    }
+}
+
+/// True the first time a WhatsApp message id is seen (recent ids only).
+fn first_delivery(msg_id: &str) -> bool {
+    static SEEN: OnceLock<Mutex<std::collections::VecDeque<String>>> = OnceLock::new();
+    let Ok(mut seen) = SEEN.get_or_init(|| Mutex::new(std::collections::VecDeque::new())).lock() else {
+        return true;
+    };
+    if seen.iter().any(|m| m == msg_id) {
+        return false;
+    }
+    if seen.len() >= 2000 {
+        seen.pop_front();
+    }
+    seen.push_back(msg_id.to_string());
+    true
+}
+
+/// Who Kevin is answering right now, with what they sent meanwhile.
+fn in_progress() -> &'static Mutex<HashMap<String, Vec<(String, bool)>>> {
+    static BUSY: OnceLock<Mutex<HashMap<String, Vec<(String, bool)>>>> = OnceLock::new();
+    BUSY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Answers one sender's messages one at a time, in order. Messages that
+/// arrive while Kevin is still answering are answered together next, in one
+/// reply, instead of one reply each racing over the same history.
+async fn dispatch(state: &Arc<AppState>, from_id: &str, text: String, is_voice: bool) {
+    {
+        let Ok(mut busy) = in_progress().lock() else { return };
+        if let Some(queue) = busy.get_mut(from_id) {
+            queue.push((text, is_voice));
+            return;
+        }
+        busy.insert(from_id.to_string(), Vec::new());
+    }
+    // If answering fails hard (a panic), free the sender anyway.
+    struct Release(String, bool);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if self.1 {
+                if let Ok(mut busy) = in_progress().lock() {
+                    busy.remove(&self.0);
+                }
+            }
+        }
+    }
+    let mut release = Release(from_id.to_string(), true);
+    let (mut text, mut is_voice) = (text, is_voice);
+    loop {
+        if let Err(e) = handle_whatsapp_message(state, from_id, text, is_voice).await {
+            tracing::warn!("whatsapp reply: {e}");
+        }
+        let queued = {
+            let Ok(mut busy) = in_progress().lock() else { return };
+            let queued = busy.get_mut(from_id).map(std::mem::take).unwrap_or_default();
+            if queued.is_empty() {
+                busy.remove(from_id);
+                release.1 = false;
+                return;
+            }
+            queued
+        };
+        // Sign-up steps (codes, emails) are answered one by one; a linked
+        // user's messages are read together.
+        if queued.len() > 1 && linked_user(state, from_id).await.is_some() {
+            is_voice = queued.iter().any(|(_, v)| *v);
+            text = queued.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join("\n\n");
+        } else {
+            let mut rest = queued.into_iter();
+            let (t, v) = rest.next().unwrap_or_default();
+            (text, is_voice) = (t, v);
+            if let Ok(mut busy) = in_progress().lock() {
+                if let Some(q) = busy.get_mut(from_id) {
+                    let newer = std::mem::take(q);
+                    q.extend(rest);
+                    q.extend(newer);
+                }
+            }
+        }
+    }
 }
 
 /// How long to wait for the rest of an album before answering.
@@ -237,7 +338,7 @@ async fn answer_burst(state: &Arc<AppState>, from_id: &str, msgs: Vec<Value>) {
         let t = msg["type"].as_str().unwrap_or("");
         match t {
             "unsupported" => unsupported += 1,
-            "text" => words.push(msg["text"]["body"].as_str().unwrap_or("").to_string()),
+            "text" => words.push(text_body(msg)),
             _ => match whatsapp_media(state, from_id, t, &msg[t]).await {
                 Some(part) => {
                     if !part.body.is_empty() {
@@ -256,19 +357,14 @@ async fn answer_burst(state: &Arc<AppState>, from_id: &str, msgs: Vec<Value>) {
     let said = words.join("\n");
     if bodies.is_empty() {
         if !said.is_empty() {
-            let _ = handle_whatsapp_message(state, from_id, said, false).await;
+            dispatch(state, from_id, said, false).await;
         } else if unsupported > 0 && !handled {
             let _ = send_whatsapp_text(state, from_id, crate::inbound::CANT_READ).await;
         }
         return;
     }
-    let what = match labels.as_slice() {
-        [one] => one.to_string(),
-        all if all.iter().all(|l| *l == all[0]) => format!("{} {}s", all.len(), all[0]),
-        all => format!("{} items", all.len()),
-    };
-    let text = format!("{}\n\n{}", bodies.join("\n\n"), crate::inbound::media_said(&what, &said));
-    let _ = handle_whatsapp_message(state, from_id, text, false).await;
+    let text = crate::inbound::album_message(&bodies, &labels, &said);
+    dispatch(state, from_id, text, false).await;
 }
 
 /// One media message as material for Kevin: what it contains (empty when

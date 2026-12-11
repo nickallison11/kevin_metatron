@@ -84,6 +84,56 @@ Reply with exactly one word: TEXT or VOICE.";
     }
 }
 
+/// When the user sent a voice note but the reply goes as text (long, numbers,
+/// links), Kevin also sends a short voice note with the gist, so the
+/// conversation doesn't feel like it switched channels (2026-12-11).
+/// None when voice isn't set up or the summary fails.
+pub async fn spoken_summary(
+    state: &AppState,
+    user_id: uuid::Uuid,
+    role: &str,
+    tier: &str,
+    reply: &str,
+) -> Option<String> {
+    tts_config()?;
+    let key = state.ai_api_key.as_deref()?;
+    let system = "You are Kevin, a fundraising assistant, about to send the user a written reply. \
+Write what you say in a short voice note sent with it: one or two plain spoken sentences, at most 30 words, \
+giving the gist and saying the details are in your message. Speak to the user as 'you'. \
+No figures beyond one key number, no lists, no links, no greeting, no markdown. Output only the words to speak.";
+    match crate::ai::complete_chat(
+        &state.http_client,
+        "gemini",
+        key,
+        &state.gemini_model,
+        system,
+        vec![("user".into(), format!("Written reply:\n{reply}"))],
+    )
+    .await
+    {
+        Ok((text, usage)) => {
+            crate::cost::record_llm_usage(
+                &state.db,
+                Some(user_id),
+                Some(role),
+                Some(tier),
+                "kevin_voice_summary",
+                "gemini",
+                &state.gemini_model,
+                usage.input_tokens,
+                usage.output_tokens,
+            )
+            .await;
+            let t = text.trim().trim_matches('"').trim().to_string();
+            (!t.is_empty() && t.chars().count() <= 300).then_some(t)
+        }
+        Err(e) => {
+            tracing::warn!("voice summary failed: {e}");
+            None
+        }
+    }
+}
+
 fn tts_config() -> Option<(String, String)> {
     let key = std::env::var("ELEVENLABS_API_KEY").ok().filter(|s| !s.trim().is_empty())?;
     let voice = std::env::var("ELEVENLABS_VOICE_ID").ok().filter(|s| !s.trim().is_empty())?;

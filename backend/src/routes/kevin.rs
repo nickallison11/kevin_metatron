@@ -329,6 +329,10 @@ struct TelegramChatResponse {
     pub reply: String,
     /// True when the bot should send the reply as a voice note.
     pub voice: bool,
+    /// For a voice note answered in text: a short spoken gist the bot sends
+    /// as a voice note before the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -800,7 +804,7 @@ async fn telegram_media(
     let Some(user) = user else {
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "not_registered" }))).into_response();
     };
-    let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false }).into_response();
+    let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false, voice_note: None }).into_response();
 
     // Voice notes: transcribed here with the user's context (2026-12-11).
     if mime.to_ascii_lowercase().starts_with("audio/") {
@@ -866,7 +870,12 @@ async fn telegram_answer(
         Ok(reply) => {
             let voice = is_voice
                 && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
-            Json(TelegramChatResponse { reply, voice }).into_response()
+            let voice_note = if is_voice && !voice {
+                crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await
+            } else {
+                None
+            };
+            Json(TelegramChatResponse { reply, voice, voice_note }).into_response()
         }
         Err(KevinReplyError::Limit(msg)) => (
             StatusCode::TOO_MANY_REQUESTS,
@@ -1142,6 +1151,7 @@ CRITICAL RULES — follow these exactly:
 16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
 17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
 18. If the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked.
+19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -3232,11 +3242,39 @@ fn is_greeting(msg: &str) -> bool {
     .contains(&joined.as_str())
 }
 
+/// Money and runway questions that need real arithmetic. Found live
+/// 2026-12-11: Haiku answered "what would $500k buy me in months" with
+/// "138 months of founder salary" and mixed dollars and euros.
+fn needs_reasoning(msg: &str) -> bool {
+    const TRIGGERS: [&str; 30] = [
+        "runway", "burn rate", "burn ", "how many months", "months of", "valuation",
+        "dilution", "dilute", "cap table", "pre-money", "post-money", "premoney", "postmoney",
+        "use of funds", "budget", "how much should i raise", "how much to raise", "how much do i need",
+        "buy me", "calculate", "work out", "per month", "a month", "equity", "ownership",
+        "valuation cap", "unit economics", "break even", "breakeven", "financial model",
+    ];
+    if TRIGGERS.iter().any(|t| msg.contains(t)) {
+        return true;
+    }
+    // An amount in a question: "$500k", "500k", "1.5m", "2 million", "€300".
+    let has_amount = msg.contains('$') || msg.contains('€') || msg.contains('£')
+        || msg.contains("million") || msg.contains("thousand")
+        || msg.split(|c: char| !c.is_ascii_alphanumeric() && c != '.').any(|w| {
+            let w = w.trim_end_matches('.');
+            (w.ends_with('k') || w.ends_with('m'))
+                && w.len() > 1
+                && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.')
+                && w.chars().next().is_some_and(|c| c.is_ascii_digit())
+        });
+    has_amount && (msg.contains('?') || msg.contains("how ") || msg.contains("what "))
+}
+
 #[derive(Debug, PartialEq)]
 enum QueryComplexity {
     Simple,      // Gemini Flash-Lite + tools
     Moderate,    // Haiku + tools          (Pro and Basic)
     Complex,     // Sonnet + tools         (Pro) / Haiku (Basic)
+    Reasoning,   // Sonnet + tools (Pro, Basic) / Gemini 3.8 Flash (Free): sums, runway, valuation
     DeepComplex, // Opus + tools           (Pro) / Haiku (Basic)
 }
 
@@ -3306,6 +3344,8 @@ fn classify_query_complexity(message: &str) -> QueryComplexity {
 
     if needs_opus {
         QueryComplexity::DeepComplex
+    } else if needs_reasoning(&msg) {
+        QueryComplexity::Reasoning
     } else if needs_sonnet || (needs_tools && len > 120) {
         QueryComplexity::Complex
     } else if needs_tools || len > 100 || is_short_confirmation(&msg) {
@@ -3566,6 +3606,7 @@ pub(crate) async fn run_kevin_with_tools(
             let model = match complexity {
                 QueryComplexity::DeepComplex => "claude-opus-4-5-20251101",
                 QueryComplexity::Complex     => "claude-sonnet-4-6",
+                QueryComplexity::Reasoning   => "claude-sonnet-4-6",
                 _                            => "claude-haiku-4-5-20251001",
             };
 
@@ -3589,17 +3630,22 @@ pub(crate) async fn run_kevin_with_tools(
         }
     }
 
-    // ── Basic tier routing: Haiku with tools ─────────────────────────────────
+    // ── Basic tier routing: Haiku with tools; Sonnet for money/runway sums ───
     if is_basic {
         if let Some(anthropic_key) = &state.anthropic_api_key {
+            let model = if complexity == QueryComplexity::Reasoning {
+                "claude-sonnet-4-6"
+            } else {
+                "claude-haiku-4-5-20251001"
+            };
             let seed = crate::kevin_context::to_anthropic(&seed_rows);
             match run_kevin_anthropic_tool_loop(
-                state, anthropic_key, "claude-haiku-4-5-20251001",
+                state, anthropic_key, model,
                 user_id, user_email, role, system, seed, force_tool,
             ).await {
                 Ok((reply, new_rows, usage)) if !reply.is_empty() => {
                     persist(state, session_id, user_id, &new_user_row, new_rows).await;
-                    log_usage(state, user_id, role, usage_tier, "anthropic", "claude-haiku-4-5-20251001", usage).await;
+                    log_usage(state, user_id, role, usage_tier, "anthropic", model, usage).await;
                     return reply;
                 }
                 Ok(_) => tracing::warn!("haiku empty, falling back to gemini"),
@@ -3609,6 +3655,12 @@ pub(crate) async fn run_kevin_with_tools(
     }
 
     if let Some(api_key) = &state.ai_api_key {
+        // Free: sums and runway questions get the stronger Flash model.
+        let model = if complexity == QueryComplexity::Reasoning && !is_basic && !is_pro {
+            REASONING_GEMINI_MODEL
+        } else {
+            state.gemini_model.as_str()
+        };
         let seed = crate::kevin_context::to_gemini(&seed_rows);
         let (reply, new_rows, usage) = run_kevin_with_tools_gemini(
             state,
@@ -3618,17 +3670,20 @@ pub(crate) async fn run_kevin_with_tools(
             system,
             &seed,
             api_key,
-            state.gemini_model.as_str(),
+            model,
             force_tool,
         )
         .await;
         persist(state, session_id, user_id, &new_user_row, new_rows).await;
-        log_usage(state, user_id, role, usage_tier, "gemini", state.gemini_model.as_str(), usage).await;
+        log_usage(state, user_id, role, usage_tier, "gemini", model, usage).await;
         return reply;
     }
 
     "Kevin is not configured on this server.".to_string()
 }
+
+/// Free accounts' model for money/runway questions (see `needs_reasoning`).
+const REASONING_GEMINI_MODEL: &str = "gemini-3.8-flash";
 
 fn strip_markdown(text: &str) -> String {
     let mut result = String::new();
@@ -3661,6 +3716,30 @@ pub(crate) fn format_check_size(n: i64) -> String {
         format!("{}K", n / 1_000)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::{classify_query_complexity, QueryComplexity};
+
+    #[test]
+    fn money_questions_get_reasoning() {
+        for m in [
+            "Hello Kevin, what did Boardy suggest for my pre-seed and what would 500k buy me in months, 500k US dollars?",
+            "how much runway do I get from $300k",
+            "What valuation should I set?",
+            "if I raise 1.5m how much dilution is that",
+        ] {
+            assert_eq!(classify_query_complexity(m), QueryComplexity::Reasoning, "{m}");
+        }
+    }
+
+    #[test]
+    fn other_messages_unchanged() {
+        assert_eq!(classify_query_complexity("hi"), QueryComplexity::Simple);
+        assert_ne!(classify_query_complexity("find me investors in fintech"), QueryComplexity::Reasoning);
+        assert_ne!(classify_query_complexity("I have 3 intros this week"), QueryComplexity::Reasoning);
     }
 }
 

@@ -504,6 +504,17 @@ async fn handle_whatsapp_message(
                     Ok(()) => return Ok(()),
                     Err(e) => tracing::warn!("whatsapp voice reply failed, sending text: {e}"),
                 }
+            } else if is_voice {
+                // The reply goes as text: a short voice note with the gist first.
+                if let Some(gist) = crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await {
+                    let sent = match crate::voice::tts_ogg(state, &gist).await {
+                        Ok(audio) => crate::voice::send_whatsapp_voice(state, from_wa_id, audio).await,
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = sent {
+                        tracing::warn!("whatsapp voice gist failed: {e}");
+                    }
+                }
             }
             send_whatsapp_text(state, from_wa_id, &reply).await
         }

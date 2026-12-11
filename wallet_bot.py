@@ -377,6 +377,11 @@ def send_voice_note(telegram_id, chat_id, voice_bytes):
                 if audio:
                     send_voice(chat_id, audio)
                     return True
+            # Answered in text: a short spoken gist first, then the details.
+            if body.get("voice_note"):
+                audio = tts(body["voice_note"])
+                if audio:
+                    send_voice(chat_id, audio)
             send_text(chat_id, reply)
         elif body.get("error") == "not_registered":
             send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")

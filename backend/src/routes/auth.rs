@@ -496,16 +496,86 @@ async fn send_signup_code(state: &AppState, email_addr: &str, code: &str) {
 }
 
 const PASSWORD_RULES_MSG: &str =
-    "Your password needs 12 or more characters, with an uppercase letter, a lowercase letter, a number and a symbol.";
+    "Your password needs 10 or more characters and can't be a common password.";
 
 /// Rules for every new password (sign-up, reset, change); the frontend's
-/// checklist (lib/passwordRules.ts) shows the same ones.
+/// checklist (lib/passwordRules.ts) shows the same ones. Since 2026-12-08:
+/// length plus a common-password block, no character-type rules (NIST SP
+/// 800-63B advises against composition rules; they push people to
+/// predictable patterns like "Password1!").
 fn password_meets_rules(p: &str) -> bool {
-    p.chars().count() >= 12
-        && p.chars().any(|c| c.is_ascii_uppercase())
-        && p.chars().any(|c| c.is_ascii_lowercase())
-        && p.chars().any(|c| c.is_ascii_digit())
-        && p.chars().any(|c| !c.is_ascii_alphanumeric() && !c.is_whitespace())
+    p.chars().count() >= 10 && !is_common_password(p)
+}
+
+/// Well-known passwords of 10+ characters (shorter ones fail the length
+/// rule anyway) and the patterns behind most of the rest. Keep in step with
+/// COMMON_PASSWORDS in frontend/lib/passwordRules.ts.
+const COMMON_PASSWORDS: &[&str] = &[
+    "1234567890", "0123456789", "0987654321", "9876543210", "12345678910", "123456789a",
+    "a123456789", "1234567890a", "qwertyuiop", "qwertyuiop1", "qwerty1234", "qwerty12345",
+    "qwerty123456", "1q2w3e4r5t", "1q2w3e4r5t6y", "1qaz2wsx3edc", "q1w2e3r4t5", "zaq12wsxcde3",
+    "asdfghjkl1", "asdfghjkl;", "zxcvbnm123", "password12", "password123", "password1234",
+    "password12345", "password!1", "password1!", "passw0rd123", "p@ssw0rd123", "p@ssword123",
+    "passwordpassword", "iloveyou12", "iloveyou123", "iloveyou1234", "abcdefghij", "abcdefghijk",
+    "abc1234567", "abcd123456", "abcde12345", "abcdef1234", "letmein123", "welcome123",
+    "welcome1234", "changeme123", "trustno1234", "football123", "baseball123", "superman123",
+    "starwars123", "sunshine123", "princess123", "dragon1234", "monkey1234", "michael123",
+    "computer123", "internet123", "administrator", "admin12345", "admin123456", "useruser12",
+    "metatron123", "metatron1234", "kevinkevin", "kevin12345", "qwertyqwerty", "1111111111",
+];
+
+fn is_common_password(p: &str) -> bool {
+    let lower = p.to_lowercase();
+    let squashed: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    if COMMON_PASSWORDS.contains(&squashed.as_str()) {
+        return true;
+    }
+    let chars: Vec<char> = squashed.chars().collect();
+    // One character repeated ("aaaaaaaaaa") or a short block repeated ("abcabcabcabc").
+    for block in 1..=3 {
+        if chars.len() >= block * 3 && chars.chunks(block).all(|c| c == &chars[..c.len()]) {
+            return true;
+        }
+    }
+    // A straight run up or down the keyboard digits or alphabet ("123456789012", "abcdefghijkl").
+    let run_up = chars.windows(2).all(|w| (w[1] as i32 - w[0] as i32) == 1 || (w[0] == '9' && w[1] == '0'));
+    let run_down = chars.windows(2).all(|w| (w[0] as i32 - w[1] as i32) == 1);
+    if run_up || run_down {
+        return true;
+    }
+    // "password" or "qwerty" with only digits or symbols added.
+    for base in ["password", "passw0rd", "p@ssw0rd", "qwerty", "letmein", "welcome", "iloveyou"] {
+        if let Some(rest) = squashed.strip_prefix(base) {
+            if rest.chars().all(|c| !c.is_alphabetic()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod password_rule_tests {
+    use super::password_meets_rules;
+
+    #[test]
+    fn accepts_long_simple_passphrases() {
+        assert!(password_meets_rules("kevin likes coffee"));
+        assert!(password_meets_rules("blue horse battery"));
+        assert!(password_meets_rules("Tr0ub4dor&3x"));
+    }
+
+    #[test]
+    fn rejects_short_and_common() {
+        assert!(!password_meets_rules("short1!A"));
+        assert!(!password_meets_rules("password123"));
+        assert!(!password_meets_rules("Password2024!"));
+        assert!(!password_meets_rules("1234567890"));
+        assert!(!password_meets_rules("aaaaaaaaaaaa"));
+        assert!(!password_meets_rules("abcabcabcabc"));
+        assert!(!password_meets_rules("qwertyuiop"));
+        assert!(!password_meets_rules("abcdefghijkl"));
+    }
 }
 
 fn new_signup_code() -> String {
@@ -1443,8 +1513,8 @@ async fn messaging_signup(
     State(state): State<Arc<AppState>>,
     Query(q): Query<MessagingSignupQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        r#"SELECT user_id, role::text FROM messaging_onboarding
+    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+        r#"SELECT user_id, role::text, channel FROM messaging_onboarding
            WHERE token = $1 AND token_expires_at > NOW() AND state = 'complete'"#,
     )
     .bind(&q.token)
@@ -1455,7 +1525,7 @@ async fn messaging_signup(
         (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
     })?;
 
-    let (user_id, role) =
+    let (user_id, role, channel) =
         row.ok_or((StatusCode::NOT_FOUND, "invalid or expired link".to_string()))?;
 
     let (jwt, refresh_token) = auth::issue_token_pair(&state, user_id, &role)
@@ -1472,7 +1542,8 @@ async fn messaging_signup(
         .execute(&state.db)
         .await;
 
-    Ok(Json(serde_json::json!({ "token": jwt, "refresh_token": refresh_token, "role": role })))
+    // channel: the page sends the user back to that chat when they're done.
+    Ok(Json(serde_json::json!({ "token": jwt, "refresh_token": refresh_token, "role": role, "channel": channel })))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -1963,6 +2034,8 @@ pub struct TelegramConfirmRequest {
 #[derive(Serialize)]
 pub struct TelegramConfirmResponse {
     pub ok: bool,
+    /// Kevin's welcome for the bot to send, built from the account.
+    pub welcome: Option<String>,
 }
 
 fn is_pg_unique_violation(e: &sqlx::Error) -> bool {
@@ -2125,7 +2198,14 @@ async fn telegram_confirm(
         )
     })?;
 
-    Ok(Json(TelegramConfirmResponse { ok: true }))
+    let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or_default();
+    let welcome = crate::routes::onboarding::messaging_welcome(&state, user_id, &role).await;
+
+    Ok(Json(TelegramConfirmResponse { ok: true, welcome: Some(welcome) }))
 }
 
 async fn unlink_telegram(
@@ -2406,6 +2486,9 @@ async fn delete_account(
         }
     }
 
+    // Private deck files live on disk, not in the database: collect them
+    // before the profile row cascades away, delete them after.
+    let deck_files = crate::deck_store::user_tokens(&state, authed.id).await;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(authed.id)
         .execute(&state.db)
@@ -2419,6 +2502,7 @@ async fn delete_account(
                 }),
             )
         })?;
+    crate::deck_store::remove_all(&state, &deck_files).await;
 
     if file_delete_failures > 0 {
         return Err((

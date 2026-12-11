@@ -49,6 +49,15 @@ pub async fn free_budget_exceeded(db: &PgPool) -> bool {
 fn pricing_per_million(provider: &str, model: &str) -> Option<(f64, f64)> {
     match (provider, model) {
         ("gemini", "gemini-3.5-flash-lite") => Some((0.30, 2.50)),
+        // $0.75/$3.75 until 2026-12-31; booked at the 2027 price so the Free cap errs safe.
+        ("gemini", "gemini-3.8-flash") => Some((1.50, 7.50)),
+        // Per million characters: Flash/Turbo voices are $0.04 per 1,000
+        // characters on every ElevenLabs plan (pricing page, 2026-12-11).
+        // Override with ELEVENLABS_USD_PER_1K_CHARS.
+        ("elevenlabs", _) => Some((
+            std::env::var("ELEVENLABS_USD_PER_1K_CHARS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.04) * 1000.0,
+            0.0,
+        )),
         ("gemini", "gemini-2.5-flash") => Some((0.30, 2.50)),
         ("gemini", "gemini-2.5-flash-lite") => Some((0.10, 0.40)),
         ("gemini", "text-embedding-004") | ("gemini", "gemini-embedding-001") => {

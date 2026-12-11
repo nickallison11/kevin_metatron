@@ -64,6 +64,24 @@ export default function SubscriptionPricingContent(props: SubscriptionPricingCon
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [aiUsage, setAiUsage] = useState<{ percent: number; renews?: string } | null>(null);
+
+  // Basic/Pro: share of this month's Kevin AI allowance used.
+  useEffect(() => {
+    if (!token || !isPaid) return;
+    let cancelled = false;
+    fetch(`${API_BASE}/kevin/usage`, { headers: authJsonHeaders(token) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => {
+        if (!cancelled && u && typeof u.ai_usage_percent === "number") {
+          setAiUsage({ percent: u.ai_usage_percent, renews: u.ai_usage_renews });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, isPaid]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !token) return;
@@ -152,6 +170,19 @@ export default function SubscriptionPricingContent(props: SubscriptionPricingCon
             </div>
             {extraPaidInfo && <div className="mt-2">{extraPaidInfo}</div>}
             {subMeta && <p className="mt-2 text-sm text-[var(--text-muted)]">Active until: {formatDate(subMeta.periodEnd)}</p>}
+            {aiUsage && (
+              <div className="mt-4 flex max-w-sm flex-col gap-1.5">
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-[var(--text)]">Kevin usage this month</span>
+                  <span className="text-[var(--text-muted)]">
+                    {aiUsage.percent}%{aiUsage.renews ? ` · renews ${aiUsage.renews}` : ""}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--overlay-8)]">
+                  <div className="h-1.5 rounded-full bg-metatron-accent" style={{ width: `${Math.max(aiUsage.percent, 2)}%` }} />
+                </div>
+              </div>
+            )}
             {subMeta?.cancelAtPeriodEnd && (
               <p className="mt-2 text-sm text-[var(--text-muted)]">Cancellation scheduled — access ends {formatDate(subMeta.periodEnd)}</p>
             )}

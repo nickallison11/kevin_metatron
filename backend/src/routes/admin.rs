@@ -373,6 +373,7 @@ async fn delete_user(
         ));
     }
 
+    let deck_files = crate::deck_store::user_tokens(&state, id).await;
     let r = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(id)
         .execute(&state.db)
@@ -396,6 +397,7 @@ async fn delete_user(
     if r.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "user not found".to_string()));
     }
+    crate::deck_store::remove_all(&state, &deck_files).await;
 
     Ok(StatusCode::NO_CONTENT)
 }

@@ -55,16 +55,21 @@ async fn onboarding_reply(
             .await
             .map_err(|e| e.to_string())?;
 
+            let channel_label = if channel == "whatsapp" { "WhatsApp" } else { "Telegram" };
             Ok(format!(
-                "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors.\n\nBy signing up you agree to our Terms and Privacy Policy, including that we use what you share to improve matching for everyone: {}/terms\n\nWhat's your email address?",
-                crate::email::frontend_url()
+                "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors.\n\nThis {channel_label} isn't connected to a metatron account yet. Already have one? Log in at {site} and connect {channel_label} in Profile Settings. Each account uses either WhatsApp or Telegram.\n\nNew here? By signing up you agree to our Terms and Privacy Policy, including that we use what you share to improve matching for everyone: {site}/terms\n\nWhat's your email address?",
+                site = crate::email::frontend_url()
             ))
         }
 
         Some((current_state, email, _role)) => match current_state.as_str() {
             "awaiting_email" => {
                 if !text_lower.contains('@') || !text_lower.contains('.') {
-                    return Ok("That doesn't look like a valid email address. Please try again.".to_string());
+                    let channel_label = if channel == "whatsapp" { "WhatsApp" } else { "Telegram" };
+                    return Ok(format!(
+                        "This {channel_label} isn't connected to a metatron account, so I can't see your details yet.\n\nAlready have an account? Log in at {site} and connect {channel_label} in Profile Settings. Each account uses either WhatsApp or Telegram.\n\nNew to metatron? Send me your email address to sign up.",
+                        site = crate::email::frontend_url()
+                    ));
                 }
 
                 let exists: bool = sqlx::query_scalar(
@@ -82,8 +87,8 @@ async fn onboarding_reply(
                         "Telegram"
                     };
                     return Ok(format!(
-                        "An account with {} already exists. Log in at kevin.metatron.id and link your {} in Profile Settings.",
-                        text_lower, channel_label
+                        "An account with {} already exists. Log in at {} and connect {} in Profile Settings. Each account uses either WhatsApp or Telegram.",
+                        text_lower, crate::email::frontend_url(), channel_label
                     ));
                 }
 
@@ -223,8 +228,14 @@ async fn onboarding_reply(
                 .await
                 .map_err(|e| e.to_string())?;
 
+                // Fresh token now: the one made when the chat started may have
+                // expired if the user paused sign-up for a day (found live
+                // 2026-12-08: a 2-day-old Telegram chat got an expired link).
                 let token: String = sqlx::query_scalar(
-                    "SELECT token FROM messaging_onboarding WHERE channel = $1 AND channel_id = $2",
+                    "UPDATE messaging_onboarding
+                     SET token = gen_random_uuid()::text, token_expires_at = NOW() + INTERVAL '24 hours'
+                     WHERE channel = $1 AND channel_id = $2
+                     RETURNING token",
                 )
                 .bind(channel)
                 .bind(channel_id)
@@ -255,22 +266,199 @@ async fn onboarding_reply(
     }
 }
 
-/// Kevin's reply to a user's first message after signing up on the web: says
-/// they're connected and points them back to the dashboard, where the main
-/// work happens.
-pub(crate) fn messaging_welcome(role: &str) -> String {
+/// Kevin's first message once a WhatsApp number is connected (by link code,
+/// or the first message after a web sign-up). Built from the account itself,
+/// so it shows Kevin already knows who they are: name, firm or startup, plan,
+/// thesis or pitch, and their top matches. Only facts from the database, no AI.
+pub(crate) async fn messaging_welcome(state: &AppState, user_id: Uuid, role: &str) -> String {
     let base = crate::email::frontend_url();
+
+    let (first_name, is_basic, is_pro): (Option<String>, bool, bool) =
+        sqlx::query_as("SELECT first_name, is_basic, is_pro FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or((None, false, false));
+    let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
+    let hi = match first_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("Hi {n}, Kevin here, your AI dealmaker at metatron."),
+        None => "Hi, Kevin here, your AI dealmaker at metatron.".to_string(),
+    };
+
+    // Top matches, as the dashboard lists them.
+    let matches = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None)
+        .await
+        .unwrap_or_default();
+    let top: Vec<String> = matches
+        .iter()
+        .filter(|m| m.intro_requested_at.is_none())
+        .filter_map(|m| m.company_name.clone().or_else(|| m.firm_name.clone()))
+        .filter(|n| !n.trim().is_empty())
+        .take(3)
+        .collect();
+    let matches_line = |who: &str| -> Option<String> {
+        if matches.is_empty() {
+            return None;
+        }
+        let mut s = format!(
+            "I have {} {who} for you.",
+            matches.len()
+        );
+        if !top.is_empty() {
+            s.push_str(&format!(" Top picks: {}.", top.join(", ")));
+        }
+        Some(s)
+    };
+
+    let mut lines: Vec<String> = Vec::new();
     match role {
-        "INVESTOR" => format!(
-            "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors. You're connected.\n\nNext step is on your dashboard: set your investment thesis so I know which founders to bring you. I'll message you here when I find a fit.\n\n{base}/investor"
-        ),
-        "STARTUP" => format!(
-            "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors. You're connected.\n\nNext step is on your dashboard: add your pitch so I can score it and find investors who fit. I'll message you here when I find them.\n\n{base}/startup"
-        ),
-        _ => format!(
-            "Hi, I'm Kevin from metatron, your AI dealmaker for founders and investors. You're connected, and I'll message you here with updates.\n\n{base}"
-        ),
+        "INVESTOR" => {
+            #[derive(sqlx::FromRow)]
+            struct Inv {
+                firm_name: Option<String>,
+                investment_thesis: Option<String>,
+                sectors: Option<Vec<String>>,
+                stages: Option<Vec<String>>,
+                ticket_size_min: Option<i64>,
+                ticket_size_max: Option<i64>,
+            }
+            let inv: Option<Inv> = sqlx::query_as(
+                "SELECT firm_name, investment_thesis, sectors, stages, ticket_size_min, ticket_size_max
+                 FROM investor_profiles WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+
+            let firm = inv.as_ref().and_then(|i| i.firm_name.clone()).filter(|f| !f.trim().is_empty());
+            lines.push(match firm {
+                Some(f) => format!("{hi} You're connected as {f}, on {plan}."),
+                None => format!("{hi} You're connected, on {plan}."),
+            });
+
+            let mut focus: Vec<String> = Vec::new();
+            if let Some(i) = &inv {
+                if let Some(s) = i.sectors.as_ref().filter(|s| !s.is_empty()) {
+                    let mut list = s.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+                    if s.len() > 4 {
+                        list.push_str(&format!(" +{} more", s.len() - 4));
+                    }
+                    focus.push(list);
+                }
+                if let Some(s) = i.stages.as_ref().filter(|s| !s.is_empty()) {
+                    focus.push(s.join(", "));
+                }
+                match (i.ticket_size_min, i.ticket_size_max) {
+                    (Some(a), Some(b)) if a > 0 && b > 0 => focus.push(format!(
+                        "${}–${} cheques",
+                        crate::routes::kevin::format_check_size(a),
+                        crate::routes::kevin::format_check_size(b)
+                    )),
+                    _ => {}
+                }
+            }
+            let has_thesis = inv
+                .as_ref()
+                .and_then(|i| i.investment_thesis.as_deref())
+                .is_some_and(|t| !t.trim().is_empty());
+
+            if !focus.is_empty() {
+                lines.push(format!("I'm matching you on {}.", focus.join(" · ")));
+            }
+            if let Some(m) = matches_line("founders") {
+                lines.push(m);
+            }
+            if has_thesis || !focus.is_empty() {
+                lines.push("Ask me about any of them, or send me a deck, photo or link to look at.".to_string());
+            } else {
+                lines.push(format!(
+                    "Your investment thesis is still empty, so my matches are a rough guess. Add it on your dashboard and I'll sharpen them:\n{base}/investor"
+                ));
+            }
+        }
+        "STARTUP" => {
+            #[derive(sqlx::FromRow)]
+            struct Fdr {
+                company_name: Option<String>,
+                stage: Option<String>,
+                sector: Option<String>,
+                pitch_deck_url: Option<String>,
+                deck_read: bool,
+            }
+            let p: Option<Fdr> = sqlx::query_as(
+                "SELECT company_name, stage, sector, pitch_deck_url,
+                        COALESCE(btrim(deck_text), '') <> '' AS deck_read
+                 FROM profiles WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+            let score: Option<i32> =
+                sqlx::query_scalar("SELECT score FROM angel_scores WHERE founder_user_id = $1")
+                    .bind(user_id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+
+            let company = p.as_ref().and_then(|p| p.company_name.clone()).filter(|c| !c.trim().is_empty());
+            lines.push(match &company {
+                Some(c) => format!("{hi} You're connected as {c}, on {plan}."),
+                None => format!("{hi} You're connected, on {plan}."),
+            });
+
+            let mut facts: Vec<String> = Vec::new();
+            if let Some(p) = &p {
+                let about: Vec<String> = [p.stage.clone(), p.sector.clone()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .collect();
+                if !about.is_empty() {
+                    facts.push(format!("I have you down as {}.", about.join(" · ")));
+                }
+            }
+            if let Some(s) = score {
+                facts.push(format!("Your Angel Score is {s}/100."));
+            }
+            if !facts.is_empty() {
+                lines.push(facts.join(" "));
+            }
+            let has_deck = p.as_ref().is_some_and(|p| p.pitch_deck_url.is_some());
+            let deck_read = p.as_ref().is_some_and(|p| p.deck_read);
+            if deck_read {
+                lines.push("I've read your deck.".to_string());
+            } else if has_deck {
+                lines.push("Your deck is uploaded, but I haven't read it yet.".to_string());
+            } else {
+                lines.push("No deck yet: send me the PDF here and I'll read it.".to_string());
+            }
+            if let Some(m) = matches_line("investors") {
+                lines.push(m);
+                lines.push("Ask me about any of them, or tell me who you're pitching next.".to_string());
+            } else if company.is_none() {
+                lines.push(format!(
+                    "Add your pitch on your dashboard so I can score it and find investors who fit:\n{base}/startup"
+                ));
+            } else {
+                lines.push("I'll message you here when I find investors who fit.".to_string());
+            }
+        }
+        _ => {
+            lines.push(format!("{hi} You're connected, on {plan}."));
+            if let Some(m) = matches_line("matches") {
+                lines.push(m);
+            }
+            lines.push("Ask me anything, or send me a deck, photo or link to look at.".to_string());
+        }
     }
+    lines.join("\n\n")
 }
 
 const MAX_CODE_ATTEMPTS: i32 = 5;

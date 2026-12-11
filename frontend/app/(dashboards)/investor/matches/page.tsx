@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { API_BASE, authJsonHeaders } from "@/lib/api";
+import { API_BASE, apiFetch, authJsonHeaders } from "@/lib/api";
+import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
 import { LogoTile } from "@/components/LogoTile";
@@ -25,6 +26,7 @@ type KevinMatch = {
   intro_requested_at: string | null;
   deck_url: string | null;
   logo_url?: string | null;
+  deck_public?: boolean | null;
 };
 
 type ReceivedIntro = {
@@ -165,7 +167,20 @@ function InvestorMatchesPageInner() {
   function viewDeck(r: ReceivedIntro) {
     if (!token || !r.deck_url) return;
     // Open first so the browser doesn't block the tab, then log the view for the founder.
-    window.open(r.deck_url, "_blank", "noopener");
+    // A privately stored deck opens through a signed link (the founder shared
+    // it by asking for this intro).
+    if (/\/deck\/[0-9a-f]{32}(?:\?|$)/.test(r.deck_url)) {
+      const tab = window.open("", "_blank");
+      void apiFetch(`/deck-requests/open/${r.for_user_id}`)
+        .then(async (res) => {
+          if (!res.ok) return tab?.close();
+          const { url } = (await res.json()) as { url: string };
+          if (tab) tab.location.href = url;
+        })
+        .catch(() => tab?.close());
+    } else {
+      window.open(r.deck_url, "_blank", "noopener");
+    }
     void fetch(`${API_BASE}/kevin-matches/${r.id}/view-deck`, { method: "POST", headers: authJsonHeaders(token) }).catch(() => {});
     setIntros((prev) => prev.map((x) => (x.id === r.id ? { ...x, deck_viewed_at: new Date().toISOString() } : x)));
   }
@@ -248,10 +263,10 @@ function InvestorMatchesPageInner() {
               {expanded ? "Hide why" : "Why this match"}
             </button>
           )}
-          {m.deck_url && (
-            <a href={m.deck_url} target="_blank" rel="noopener noreferrer" className={btn}>
+          {m.deck_url && m.matched_user_id && (
+            <TrackedDeckLink startupUserId={m.matched_user_id} href={m.deck_url} deckPublic={m.deck_public ?? undefined} className={btn}>
               View deck
-            </a>
+            </TrackedDeckLink>
           )}
           {m.matched_user_id && !connected && (
             <button type="button" className={btn} disabled={isFollowing || busy === m.id + "follow"} onClick={() => void follow(m)}>
@@ -429,9 +444,9 @@ function InvestorMatchesPageInner() {
                         Unfollow
                       </button>
                       {f.pitch_deck_url && (
-                        <a href={f.pitch_deck_url} target="_blank" rel="noopener noreferrer" className={btn}>
+                        <TrackedDeckLink startupUserId={f.user_id} href={f.pitch_deck_url} className={btn}>
                           View deck
-                        </a>
+                        </TrackedDeckLink>
                       )}
                       {connected ? (
                         <button type="button" className={btnPrimary} onClick={() => message(f.user_id, company)}>

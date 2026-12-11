@@ -5,8 +5,10 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import { IconCheck, IconCircle, IconSparkles, IconUpload } from "@tabler/icons-react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import DeckRequests from "@/components/startup/DeckRequests";
 import DeckCard, { type DeckStatus } from "@/components/startup/DeckCard";
 import AngelBoostCard, { type FounderExtras } from "@/components/startup/AngelBoostCard";
+import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
@@ -22,6 +24,7 @@ type ApiProfile = {
   country?: string | null;
   website?: string | null;
   pitch_deck_url?: string | null;
+  deck_public?: boolean;
   ipfs_visibility?: string | null;
   deck_expires_at?: string | null;
   deck_upload_count?: number;
@@ -226,6 +229,20 @@ export default function StartupProfilePage() {
       setReadFailed(true);
     } finally {
       setImporting(false);
+    }
+  }
+
+  async function setDeckShown(shown: boolean) {
+    if (!token) return;
+    setProfile((p) => (p ? { ...p, deck_public: shown } : p));
+    const res = await fetch(`${API_BASE}/uploads/pitch-deck/visibility`, {
+      method: "PUT",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ public: shown }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setProfile((p) => (p ? { ...p, deck_public: !shown } : p));
+      setNotice({ kind: "error", text: "Couldn't change who sees your deck. Try again." });
     }
   }
 
@@ -509,7 +526,11 @@ export default function StartupProfilePage() {
           onUpload={(f) => void uploadDeck(f)}
           onImport={() => void importDeck()}
           onRemove={() => void removeDeck()}
+          shown={profile?.deck_public !== false}
+          onToggleShown={(v) => void setDeckShown(v)}
         />
+
+        {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
 
@@ -608,6 +629,29 @@ export default function StartupProfilePage() {
               Sectors <span className="font-normal text-[var(--text-muted)]">(comma separated)</span>
               <input className={input} placeholder="FinTech, Payments" value={company.sectors} onChange={(e) => setCompany({ ...company, sectors: e.target.value })} />
             </label>
+            {token && (
+              <WebsiteFill
+                token={token}
+                endpoint="/profile/website-fill"
+                website={company.website}
+                labels={{ company_name: "Company name", one_liner: "One-liner", sector: "Sectors", stage: "Stage", country: "Country" }}
+                current={{
+                  company_name: company.company_name,
+                  one_liner: company.one_liner,
+                  sector: company.sectors,
+                  stage: company.stage,
+                  country: company.country,
+                }}
+                format={(k, v) =>
+                  k === "country"
+                    ? (COUNTRIES.find((c) => c.code === v)?.name ?? String(v))
+                    : k === "stage"
+                      ? (STAGES.find((s) => s.v === v)?.label ?? String(v))
+                      : String(v)
+                }
+                onUse={(k, v) => setCompany((c) => ({ ...c, [k === "sector" ? "sectors" : k]: String(v) }))}
+              />
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setEditing(null)} className={`${btn} min-h-11 px-5`}>
                 Cancel

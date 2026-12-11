@@ -40,6 +40,8 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .nest("/subscriptions", routes::subscriptions::router())
         .nest("/commerce", routes::commerce::router())
         .nest("/uploads", routes::uploads::router())
+        .nest("/deck-requests", routes::deck_requests::router())
+        .nest("/hello-triage", routes::hello_triage::router())
         .route("/files/:name", get(routes::uploads::serve_file))
         .nest("/angel-score", routes::angel_score::router())
         .nest("/readiness", routes::readiness::router())

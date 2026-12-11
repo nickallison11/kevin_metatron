@@ -7,6 +7,7 @@ import { passwordMeetsRules } from "@/lib/passwordRules";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
+import { PasswordInput } from "@/components/PasswordInput";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -82,11 +83,10 @@ function ResetPasswordForm() {
                 <span className="font-sans text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                   New password
                 </span>
-                <input
+                <PasswordInput
                   className="input-metatron w-full"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  type="password"
                   autoComplete="new-password"
                   required
                   disabled={loading}
@@ -97,11 +97,10 @@ function ResetPasswordForm() {
                 <span className="font-sans text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                   Confirm password
                 </span>
-                <input
+                <PasswordInput
                   className="input-metatron w-full"
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
-                  type="password"
                   autoComplete="new-password"
                   required
                   disabled={loading}

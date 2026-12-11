@@ -31,6 +31,8 @@ export default function DeckCard({
   onUpload,
   onImport,
   onRemove,
+  shown,
+  onToggleShown,
 }: {
   url: string | null;
   status: DeckStatus;
@@ -42,6 +44,9 @@ export default function DeckCard({
   onUpload: (file: File) => void;
   onImport: () => void;
   onRemove: () => void;
+  /** Deck shown to investors in the directory; hidden decks can be requested. */
+  shown?: boolean;
+  onToggleShown?: (shown: boolean) => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -73,7 +78,7 @@ export default function DeckCard({
     <input
       ref={input}
       type="file"
-      accept="application/pdf,.pdf"
+      accept="application/pdf,.pdf,.pptx,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint"
       className="hidden"
       onChange={(e) => {
         const f = e.target.files?.[0];
@@ -112,7 +117,7 @@ export default function DeckCard({
           </span>
           <span className="flex flex-col gap-0.5">
             <span className="text-base font-semibold">Upload pitch deck</span>
-            <span className="text-[13px] text-[var(--text-muted)]">PDF</span>
+            <span className="text-[13px] text-[var(--text-muted)]">PDF or PowerPoint</span>
           </span>
         </button>
         {fileInput}
@@ -163,6 +168,24 @@ export default function DeckCard({
                 </div>
               ))}
             </dl>
+          )}
+
+          {onToggleShown && (
+            <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shown !== false}
+                onClick={() => onToggleShown(shown === false)}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${shown !== false ? "bg-metatron-accent" : "bg-[var(--overlay-12)]"}`}
+              >
+                <span
+                  aria-hidden
+                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${shown !== false ? "left-[22px]" : "left-0.5"}`}
+                />
+              </button>
+              <span className="font-medium">{shown !== false ? "Shown to investors" : "Hidden · on request"}</span>
+            </label>
           )}
 
         <div className="flex w-full items-center gap-2 md:mt-auto">
@@ -282,7 +305,7 @@ export default function DeckCard({
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-metatron-accent/15 text-[var(--accent-fg)]">
                 <IconSparkles size={18} stroke={1.8} />
               </span>
-              <span className="flex-1 text-[15px] font-medium">Kevin reads your deck</span>
+              <span className="flex-1 text-[15px] font-medium">Fill profile from deck</span>
               <span className={`flex items-center gap-1 whitespace-nowrap text-xs ${paid ? "text-[var(--accent-fg)]" : "text-[var(--text-muted)]"}`}>
                 {!paid && <IconLock size={12} stroke={2} />}
                 {paid ? "Included" : "Basic · Pro"}

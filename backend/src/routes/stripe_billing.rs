@@ -185,13 +185,12 @@ async fn create_checkout(
         role_path(&user.role)
     );
     // Checkout started from the upgrade popup goes back to the page it was
-    // opened on (`?upgraded=1` there waits for the plan to switch on).
+    // opened on; the rest go back to the subscription page.
     let back = safe_return_path(body.return_to.as_deref(), role_path(&user.role))
         .map(|p| format!("{}{p}", crate::email::frontend_url()));
-    let success_url = match &back {
-        Some(b) => format!("{b}?upgraded=1"),
-        None => format!("{settings_url}?success=1"),
-    };
+    // `?upgraded=<plan>`: the app waits for that plan to switch on, then
+    // shows what it unlocks.
+    let success_url = format!("{}?upgraded={plan}", back.as_deref().unwrap_or(&settings_url));
     let cancel_url = back.unwrap_or_else(|| settings_url.clone());
     let session = stripe_call(
         &state,
@@ -279,7 +278,7 @@ async fn create_portal(
             ("flow_data[subscription_update_confirm][items][0][id]", item_id),
             ("flow_data[subscription_update_confirm][items][0][price]", price_id),
             ("flow_data[after_completion][type]", "redirect".to_string()),
-            ("flow_data[after_completion][redirect][return_url]", format!("{return_url}?success=1")),
+            ("flow_data[after_completion][redirect][return_url]", format!("{return_url}?upgraded={plan}")),
         ]);
     }
 
@@ -339,6 +338,7 @@ async fn webhook(State(state): State<Arc<AppState>>, headers: HeaderMap, body: B
         | "customer.subscription.updated"
         | "customer.subscription.deleted" => sync_subscription(&state, object).await,
         "invoice.paid" => record_invoice(&state, object).await,
+        "invoice.payment_failed" => payment_failed(&state, object).await,
         _ => Ok(()),
     };
     match result {
@@ -404,13 +404,16 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
         "incomplete" => return Ok(()),
         _ => "inactive",
     };
-    let cancel_at_period_end = sub["cancel_at_period_end"].as_bool().unwrap_or(false);
+    // Newer API versions cancel with `cancel_at` instead of the flag.
+    let cancel_at_period_end = sub["cancel_at_period_end"].as_bool().unwrap_or(false) || sub["cancel_at"].as_i64().is_some();
+    let ends_at = sub["cancel_at"].as_i64().unwrap_or(period_end);
 
     // The row lock makes Stripe's near-simultaneous created/updated events
     // queue up, so only one of them sees the plan change and emails.
-    let before: Option<(Option<String>, Option<String>, String, String)> = sqlx::query_as(
+    let before: Option<(Option<String>, Option<String>, String, String, bool)> = sqlx::query_as(
         "WITH old AS (
-             SELECT subscription_plan, subscription_status FROM users WHERE id = $8 FOR UPDATE
+             SELECT subscription_plan, subscription_status, COALESCE(cancel_at_period_end, false) AS cancelling
+               FROM users WHERE id = $8 FOR UPDATE
          )
          UPDATE users
          SET subscription_plan = $1, subscription_tier = $2, subscription_status = $3,
@@ -419,7 +422,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
              stripe_subscription_id = $6, stripe_customer_id = COALESCE(stripe_customer_id, $7)
          FROM old
          WHERE id = $8
-         RETURNING old.subscription_plan, old.subscription_status, COALESCE(users.email, ''), users.role::text",
+         RETURNING old.subscription_plan, old.subscription_status, COALESCE(users.email, ''), users.role::text, old.cancelling",
     )
     .bind(plan)
     .bind(billing)
@@ -434,7 +437,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
     .map_err(|e| e.to_string())?;
     tracing::info!("stripe: user {user_id} -> {plan} {billing} {status}");
 
-    let Some((old_plan, old_status, email_to, role)) = before else {
+    let Some((old_plan, old_status, email_to, role, was_cancelling)) = before else {
         return Ok(());
     };
     let was_paid = old_status.as_deref() == Some("active")
@@ -451,6 +454,10 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             &crate::email::plan_started_email_html(name, &plan_includes(state, &role, plan), &renews),
         )
         .await;
+        let upgrade = !was_paid || (old_plan.as_deref() == Some("basic") && plan == "pro");
+        let text = plan_started_chat(name, &plan_includes(state, &role, plan), &role, upgrade);
+        let template = crate::channel::Template { name: "plan_started", params: vec![name.to_string()] };
+        crate::channel::kevin_says(state, user_id, &text, Some(template)).await;
     } else if status == "inactive" && was_paid {
         let name = plan_name(old_plan.as_deref().unwrap_or(plan));
         let base = match role.as_str() {
@@ -469,7 +476,67 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             ),
         )
         .await;
+        let text = format!(
+            "Your {name} plan has ended, so you're on Free now. You can pick a plan again any time: {}{base}/settings/subscription",
+            crate::email::frontend_url()
+        );
+        crate::channel::kevin_says(state, user_id, &text, None).await;
+    } else if status == "active" && was_paid && cancel_at_period_end != was_cancelling {
+        let name = plan_name(plan);
+        let date = chrono::DateTime::from_timestamp(ends_at, 0)
+            .map(|d| d.format("%-d %B %Y").to_string())
+            .unwrap_or_default();
+        let settings = format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role));
+        if cancel_at_period_end {
+            send_billing_email(
+                state,
+                &email_to,
+                &format!("You've cancelled metatron {name}"),
+                &crate::email::plan_cancelled_email_html(name, &date, &settings),
+            )
+            .await;
+            let text = format!(
+                "You've cancelled {name}. You keep it until {date}, then you're on Free. Changed your mind? You can keep it here: {settings}"
+            );
+            crate::channel::kevin_says(state, user_id, &text, None).await;
+        } else {
+            let text = format!("Good to have you staying. {name} carries on and renews on {date}.");
+            crate::channel::kevin_says(state, user_id, &text, None).await;
+        }
     }
+    Ok(())
+}
+
+/// A renewal the card couldn't pay. Stripe retries and emails the customer
+/// (when that's on in its settings); Kevin nudges once on the user's channel.
+async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String> {
+    if invoice["billing_reason"].as_str() != Some("subscription_cycle") || invoice["attempt_count"].as_i64() != Some(1) {
+        return Ok(());
+    }
+    let customer = invoice["customer"].as_str().unwrap_or("");
+    let user_meta = invoice["subscription_details"]["metadata"]["user_id"]
+        .as_str()
+        .or_else(|| invoice["parent"]["subscription_details"]["metadata"]["user_id"].as_str());
+    let Some(user_id) = user_for(state, user_meta, customer).await? else {
+        return Ok(());
+    };
+    let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    let key = invoice["lines"]["data"][0]["price"]["lookup_key"]
+        .as_str()
+        .or_else(|| invoice["lines"]["data"][0]["pricing"]["price_details"]["price"].as_str())
+        .unwrap_or("");
+    let name = plan_name(plan_from_lookup_key(key).map(|(p, _)| p).unwrap_or("basic"));
+    let link = invoice["hosted_invoice_url"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role)));
+    tracing::info!("stripe: renewal payment failed for user {user_id}");
+    let text = format!("Your card was declined when renewing {name}. Pay with another card here to keep it: {link}");
+    crate::channel::kevin_says(state, user_id, &text, None).await;
     Ok(())
 }
 
@@ -479,6 +546,17 @@ fn plan_name(plan: &str) -> &'static str {
         "basic" => "Basic",
         _ => "Free",
     }
+}
+
+/// Kevin's message on WhatsApp/Telegram when a plan starts or changes.
+fn plan_started_chat(name: &str, includes: &[String], role: &str, upgrade: bool) -> String {
+    let list = includes.iter().map(|i| format!("• {i}")).collect::<Vec<_>>().join("\n");
+    let ask = match (upgrade, role) {
+        (true, "STARTUP") => "\n\nWant me to look for your best investor matches now?",
+        (true, "INVESTOR") => "\n\nWant me to show you your best founder matches now?",
+        _ => "",
+    };
+    format!("You're on {name} now. Here's what you get:\n\n{list}{ask}")
 }
 
 /// What a plan gives this role, from the limits the code enforces.
@@ -493,9 +571,9 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
         }
     };
     let messages = match plan {
-        "pro" => "Unlimited Kevin messages".to_string(),
-        "basic" => "200 Kevin messages a day".to_string(),
-        _ => "20 Kevin messages a day".to_string(),
+        "pro" => "Kevin on our most capable AI models, no daily message limit".to_string(),
+        "basic" => "Kevin on stronger AI models, no daily message limit".to_string(),
+        _ => "Kevin on fast AI models, daily limit".to_string(),
     };
     let paid = plan != "free";
     // Network search limits from mcp.rs search_network.
@@ -562,6 +640,47 @@ async fn send_billing_email(state: &AppState, to: &str, subject: &str, html: &st
     .await;
 }
 
+/// What a paid invoice netted, for the AI budget (`ai_budget`): the amount
+/// Stripe settled minus its fee and minus tax, in USD. Returns
+/// (net_usd, fee, tax) with fee and tax in the invoice's own currency.
+/// None if Stripe can't be asked; the budget then estimates from the amount.
+async fn invoice_net(state: &AppState, invoice: &Value) -> Option<(f64, f64, f64)> {
+    let id = invoice["id"].as_str()?;
+    let cents = |v: &Value| v.as_i64().unwrap_or(0) as f64 / 100.0;
+    let tax: f64 = invoice["total_taxes"]
+        .as_array()
+        .map(|t| t.iter().map(|x| cents(&x["amount"])).sum())
+        .unwrap_or_else(|| cents(&invoice["tax"]));
+
+    // The charge's balance transaction holds Stripe's fee and what settled.
+    let full = stripe_call(state, reqwest::Method::GET, &format!("invoices/{id}"), &[("expand[]", "payments".to_string())])
+        .await
+        .ok()?;
+    let bt = if let Some(pi) = full["payments"]["data"][0]["payment"]["payment_intent"].as_str() {
+        stripe_call(
+            state,
+            reqwest::Method::GET,
+            &format!("payment_intents/{pi}"),
+            &[("expand[]", "latest_charge.balance_transaction".to_string())],
+        )
+        .await
+        .ok()?["latest_charge"]["balance_transaction"]
+            .clone()
+    } else {
+        let charge = full["charge"].as_str()?;
+        stripe_call(state, reqwest::Method::GET, &format!("charges/{charge}"), &[("expand[]", "balance_transaction".to_string())])
+            .await
+            .ok()?["balance_transaction"]
+            .clone()
+    };
+    let settled_currency = bt["currency"].as_str()?;
+    let rate = bt["exchange_rate"].as_f64().unwrap_or(1.0);
+    let net_settled = cents(&bt["net"]) - tax * rate;
+    let fee = cents(&bt["fee"]) / rate;
+    let net_usd = crate::ai_budget::to_usd(net_settled, settled_currency)?;
+    Some((net_usd.max(0.0), fee, tax))
+}
+
 async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String> {
     let invoice_id = invoice["id"].as_str().ok_or("invoice without id")?;
     let customer = invoice["customer"].as_str().unwrap_or("");
@@ -584,9 +703,13 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     let start = line["period"]["start"].as_i64().unwrap_or(0) as f64;
     let end = line["period"]["end"].as_i64().unwrap_or(0) as f64;
 
+    let net = invoice_net(state, invoice).await;
+    if net.is_none() {
+        tracing::warn!("stripe: invoice {invoice_id}: couldn't get the net amount; AI budget will estimate it");
+    }
     sqlx::query(
-        "INSERT INTO subscription_invoices (user_id, amount, currency, payment_method, tier, period_start, period_end, reference)
-         SELECT $1, $2::numeric, $3, 'stripe', $4, to_timestamp($5), to_timestamp($6), $7
+        "INSERT INTO subscription_invoices (user_id, amount, currency, payment_method, tier, period_start, period_end, reference, net_usd, stripe_fee, tax)
+         SELECT $1, $2::numeric, $3, 'stripe', $4, to_timestamp($5), to_timestamp($6), $7, $8::numeric, $9::numeric, $10::numeric
          WHERE NOT EXISTS (SELECT 1 FROM subscription_invoices WHERE reference = $7)",
     )
     .bind(user_id)
@@ -596,6 +719,9 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     .bind(start)
     .bind(end)
     .bind(invoice_id)
+    .bind(net.map(|n| n.0))
+    .bind(net.map(|n| n.1))
+    .bind(net.map(|n| n.2))
     .execute(&state.db)
     .await
     .map_err(|e| e.to_string())?;

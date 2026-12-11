@@ -33,15 +33,24 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/chat", post(chat))
         .route("/inbound-email", post(inbound_email))
         .route("/telegram", post(telegram_kevin))
+        .route("/telegram/deck", post(crate::routes::deck_intake::telegram_deck))
+        .route("/telegram/media", post(telegram_media))
         .route("/telegram/phone", post(telegram_share_phone))
         .route("/usage", get(usage))
+        .route("/test-reply", post(test_reply))
 }
 
 #[derive(Serialize)]
 struct UsageResponse {
     messages_today: i32,
-    /// None = unlimited (Pro).
+    /// None = no daily limit (Basic/Pro with AI budget left).
     daily_limit: Option<i32>,
+    /// Basic/Pro: share of this month's AI budget used, 0–100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_usage_percent: Option<u8>,
+    /// Basic/Pro: when the AI budget renews, e.g. "12 January".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_usage_renews: Option<String>,
 }
 
 /// Kevin messages used today across all channels, for the account menu.
@@ -58,10 +67,13 @@ async fn usage(
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()))?
     .unwrap_or(0);
-    let limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let budget = crate::ai_budget::current(&state, user.id, user.is_basic, user.is_pro).await;
     Ok(Json(UsageResponse {
         messages_today,
         daily_limit: (limit < i32::MAX).then_some(limit),
+        ai_usage_percent: budget.as_ref().map(|b| b.percent()),
+        ai_usage_renews: budget.as_ref().map(crate::ai_budget::renews_on),
     }))
 }
 
@@ -74,11 +86,11 @@ const FREE_REDUCED_DAILY_LIMIT: i32 = 5;
 /// Free users get 20 a day, or 5 once they've sent 300 this month or once
 /// this month's Free AI budget is spent (`cost::free_budget_exceeded`).
 pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool) -> i32 {
-    if is_pro {
+    // Paid plans have no message count: their AI spend is capped instead
+    // (see `ai_budget` and `chat_daily_limit`). MCP stays unlimited for them,
+    // since their own AI does the work there.
+    if is_pro || is_basic {
         return i32::MAX;
-    }
-    if is_basic {
-        return 200;
     }
     let this_month: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(message_count), 0)::bigint FROM kevin_daily_usage
@@ -95,6 +107,30 @@ pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic:
     }
 }
 
+/// Daily Kevin chat limit (WhatsApp, Telegram, web). Free as in
+/// `kevin_daily_limit`; Basic and Pro are unlimited until the month's AI
+/// budget is spent, then get Free's daily allowance on Flash-Lite.
+pub(crate) async fn chat_daily_limit(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool) -> i32 {
+    match crate::ai_budget::current(state, user_id, is_basic, is_pro).await {
+        Some(b) if b.level() == crate::ai_budget::Level::Exhausted => FREE_DAILY_LIMIT,
+        Some(_) => i32::MAX,
+        None => kevin_daily_limit(state, user_id, is_basic, is_pro).await,
+    }
+}
+
+/// Shown to a Basic/Pro user whose AI budget is spent and who has used
+/// today's lighter messages too.
+pub(crate) async fn paid_limit_message(state: &AppState, user_id: Uuid, role: &str, is_basic: bool, is_pro: bool) -> String {
+    let renews = crate::ai_budget::current(state, user_id, is_basic, is_pro)
+        .await
+        .map(|b| format!(", and your full allowance renews on {}", crate::ai_budget::renews_on(&b)))
+        .unwrap_or_default();
+    format!(
+        "You've used this month's Kevin allowance and today's {FREE_DAILY_LIMIT} lighter messages. They reset at midnight UTC{renews}. For more now, connect your own Claude or ChatGPT: {}",
+        crate::ai_budget::connect_link(role)
+    )
+}
+
 /// Shown to Free users at their daily limit; only mentions upgrading while paid plans are on.
 pub(crate) fn free_limit_message(state: &AppState, limit: i32) -> String {
     let reduced = if limit < FREE_DAILY_LIMIT {
@@ -103,11 +139,11 @@ pub(crate) fn free_limit_message(state: &AppState, limit: i32) -> String {
         ""
     };
     if state.payments_enabled {
-        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at kevin.metatron.id/pricing for 200 messages/day."))
+        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at kevin.metatron.id/pricing for Kevin on stronger AI models and no daily message limit."))
     } else {
         format!("You've used your {limit} daily Kevin messages across all channels.{reduced} They reset at midnight UTC.
 
-Basic (200 messages a day) is coming soon. Reply \"notify me\" and I'll tell you when it launches.")
+Basic (stronger AI models, no daily message limit) is coming soon. Reply \"notify me\" and I'll tell you when it launches.")
     }
 }
 
@@ -142,7 +178,7 @@ fn telegram_bot_secret_header_ok(headers: &HeaderMap, expected: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn parse_email_address(from_header: &str) -> String {
+pub(crate) fn parse_email_address(from_header: &str) -> String {
     let s = from_header.trim();
     if let Some(start) = s.find('<') {
         if let Some(end) = s.rfind('>') {
@@ -210,8 +246,19 @@ struct InboundEmailRequest {
 
 async fn inbound_email(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: Result<Json<InboundEmailRequest>, JsonRejection>,
 ) -> StatusCode {
+    // When INBOUND_EMAIL_SECRET is set, only the Cloudflare Worker (which
+    // sends it as X-Inbound-Secret) may post mail here.
+    if let Ok(secret) = std::env::var("INBOUND_EMAIL_SECRET") {
+        let secret = secret.trim();
+        let got = headers.get("x-inbound-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if !secret.is_empty() && got != secret {
+            tracing::warn!("inbound-email: missing or wrong X-Inbound-Secret");
+            return StatusCode::UNAUTHORIZED;
+        }
+    }
     let body = match body {
         Ok(Json(b)) => b,
         Err(e) => {
@@ -232,7 +279,9 @@ async fn inbound_email(
 /// writes to kevin@metatron.id gets a fixed reply pointing to the channels
 /// where Kevin talks.
 async fn inbound_email_process(state: Arc<AppState>, body: InboundEmailRequest) {
-    let _ = &body.to;
+    if crate::routes::hello_triage::is_hello_copy(&body.to) {
+        return crate::routes::hello_triage::process(state, &body.from, &body.subject, &body.raw).await;
+    }
     let from_addr = parse_email_address(&body.from);
     let resend_key = state.resend_api_key.as_deref().unwrap_or("");
 
@@ -308,10 +357,24 @@ struct ChatResponse {
     pub reply: String,
 }
 
+#[derive(Serialize)]
+struct TelegramChatResponse {
+    pub reply: String,
+    /// True when the bot should send the reply as a voice note.
+    pub voice: bool,
+    /// For a voice note answered in text: a short spoken gist the bot sends
+    /// as a voice note before the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_note: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct TelegramInboundRequest {
     pub telegram_id: i64,
     pub message: String,
+    /// The user sent a voice note (already transcribed into `message`).
+    #[serde(default)]
+    pub is_voice: bool,
 }
 
 #[derive(Deserialize)]
@@ -422,6 +485,52 @@ async fn last_reply_in_session(state: &AppState, session_id: Uuid) -> Option<Str
 
 /// Kevin on WhatsApp and Telegram: the same Kevin as web chat (prompt, tools,
 /// history), in a conversation per user that starts afresh after 6 hours.
+#[derive(Deserialize)]
+struct TestReplyRequest {
+    email: String,
+    message: String,
+}
+
+/// For the e2e monitor (checks 9a/10a): runs one message through exactly the
+/// code WhatsApp and Telegram use. Needs the cron secret, and only works for
+/// the kevin.metatron.testing+ test accounts.
+async fn test_reply(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<TestReplyRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let expected = state
+        .cron_secret
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "CRON_SECRET not configured".to_string()))?;
+    let got = headers.get("x-cron-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if got != expected {
+        return Err((StatusCode::UNAUTHORIZED, "invalid cron secret".to_string()));
+    }
+    let email_lc = body.email.trim().to_lowercase();
+    if !(email_lc.starts_with("kevin.metatron.testing+") && email_lc.ends_with("@gmail.com")) {
+        return Err((StatusCode::FORBIDDEN, "test accounts only".to_string()));
+    }
+    let user: UserForTelegram = sqlx::query_as(
+        r#"SELECT id, is_pro, is_basic, subscription_tier, role::text,
+                  custom_ai_provider, custom_ai_api_key, custom_ai_model
+           FROM users WHERE LOWER(email) = $1"#,
+    )
+    .bind(&email_lc)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or((StatusCode::NOT_FOUND, "no such test account".to_string()))?;
+    match kevin_reply_for_linked_user(&state, user, body.message).await {
+        Ok(reply) => Ok(Json(serde_json::json!({ "reply": reply }))),
+        Err(KevinReplyError::Limit(m)) => Err((StatusCode::TOO_MANY_REQUESTS, m)),
+        Err(KevinReplyError::ServiceUnavailable) => Err((StatusCode::SERVICE_UNAVAILABLE, "no AI provider".to_string())),
+        Err(KevinReplyError::BadGateway(m)) => Err((StatusCode::BAD_GATEWAY, m)),
+        Err(KevinReplyError::Internal) => Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string())),
+    }
+}
+
 pub(crate) async fn kevin_reply_for_linked_user(
     state: &Arc<AppState>,
     user: UserForTelegram,
@@ -432,11 +541,15 @@ pub(crate) async fn kevin_reply_for_linked_user(
     {
         return Ok(reply);
     }
+    // A founder sending a deck link (Slides, Drive, Dropbox, OneDrive).
+    if let Some(reply) = crate::routes::deck_intake::intake_link(state, user.id, &user.role, &message).await {
+        return Ok(reply);
+    }
     if state.ai_api_key.is_none() && state.anthropic_api_key.is_none() {
         return Err(KevinReplyError::ServiceUnavailable);
     }
 
-    let daily_limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let daily_limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
 
     if daily_limit < i32::MAX {
         let count: i32 = match sqlx::query_scalar(
@@ -470,11 +583,15 @@ pub(crate) async fn kevin_reply_for_linked_user(
             let limit_msg = if !user.is_pro && !user.is_basic {
                 free_limit_message(&state, daily_limit)
             } else {
-                "You've reached your daily Kevin limit. It resets at midnight UTC.".to_string()
+                paid_limit_message(&state, user.id, &user.role, user.is_basic, user.is_pro).await
             };
             return Err(KevinReplyError::Limit(limit_msg));
         }
     }
+
+    // Links people share (a profile, an article, a company site): Kevin reads
+    // the page rather than guessing from the address.
+    let message = crate::inbound::expand_links(state, user.id, &message).await;
 
     let Some((session_id, new_conversation)) = messaging_session(state, user.id).await else {
         tracing::error!("kevin linked user: messaging session failed");
@@ -541,6 +658,12 @@ pub(crate) async fn kevin_reply_for_linked_user(
         }
         _ => system,
     };
+    let system = if force_tool.is_none() && is_meeting_prep(&message) {
+        force_tool = Some("search_web");
+        format!("{system}\n\n{MEETING_PREP_NOTE}")
+    } else {
+        system
+    };
 
     let reply = run_kevin_with_tools(
         state,
@@ -593,8 +716,9 @@ pub(crate) async fn kevin_reply_for_linked_user(
     let assistant_msg = reply.clone();
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id)
-               VALUES ($1, 'user', $2, $3), ($1, 'assistant', $4, $3)"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
+               VALUES ($1, 'user', $2, $3, NOW()),
+                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -628,6 +752,7 @@ async fn telegram_kevin(
     }
 
     let tg_id = body.telegram_id.to_string();
+    let is_voice = body.is_voice;
     let message = body.message;
 
     let user_row: Option<UserForTelegram> = match sqlx::query_as(
@@ -665,8 +790,165 @@ async fn telegram_kevin(
         return Json(ChatResponse { reply }).into_response();
     };
 
-    match kevin_reply_for_linked_user(&state, user, message).await {
-        Ok(reply) => Json(ChatResponse { reply }).into_response(),
+    telegram_answer(&state, user, message, is_voice).await.into_response()
+}
+
+/// POST /kevin/telegram/media (bot secret): multipart `telegram_id`,
+/// `caption`, `file` (with its MIME type). Photos, videos and files sent to
+/// the bot: a founder's deck file is saved as their deck, anything Kevin can
+/// read is read and answered, anything else gets a short reply.
+async fn telegram_media(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    mut multipart: axum::extract::Multipart,
+) -> axum::response::Response {
+    use crate::inbound;
+    if !telegram_bot_secret_header_ok(&headers, &state.platform_bot_secret) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let (mut tg_id, mut caption, mut files) = (None::<String>, String::new(), Vec::<(Vec<u8>, String, String)>::new());
+    while let Ok(Some(field)) = multipart.next_field().await {
+        match field.name() {
+            Some("telegram_id") => tg_id = field.text().await.ok(),
+            Some("caption") => caption = field.text().await.unwrap_or_default(),
+            Some("file") => {
+                let name = field.file_name().unwrap_or("").to_string();
+                let mime = field.content_type().unwrap_or("").to_string();
+                if let Ok(b) = field.bytes().await {
+                    files.push((b.to_vec(), name, mime));
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(tg_id) = tg_id.filter(|_| !files.is_empty()) else {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "telegram_id and file required" }))).into_response();
+    };
+    let user: Option<UserForTelegram> = sqlx::query_as(
+        r#"SELECT id, is_pro, is_basic, subscription_tier, role::text,
+                  custom_ai_provider, custom_ai_api_key, custom_ai_model
+           FROM users WHERE telegram_id = $1"#,
+    )
+    .bind(tg_id.trim())
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(user) = user else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "not_registered" }))).into_response();
+    };
+    let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false, voice_note: None }).into_response();
+
+    // A Telegram album: several files, one caption, one answer.
+    if files.len() > 1 {
+        let (mut bodies, mut labels) = (Vec::new(), Vec::new());
+        for (bytes, name, mime) in &files {
+            let pdf_by_name = name.to_lowercase().ends_with(".pdf").then_some(inbound::Kind::Pdf);
+            let Some(kind) = inbound::kind_for_mime(mime).or(pdf_by_name) else { continue };
+            let mime = media_mime(kind, mime);
+            labels.push(kind.label());
+            bodies.push(match inbound::read_media(&state, Some(user.id), bytes, &mime, kind).await {
+                Ok(contents) => inbound::media_block(kind, &contents),
+                Err(e) => {
+                    tracing::warn!("telegram album item: {e}");
+                    inbound::unread_media_note(kind)
+                }
+            });
+        }
+        if bodies.is_empty() {
+            if caption.trim().is_empty() {
+                return text_reply("I can't open those files yet. Send them as PDFs or screenshots and I'll read them.".into());
+            }
+            return telegram_answer(&state, user, caption, false).await;
+        }
+        return telegram_answer(&state, user, inbound::album_message(&bodies, &labels, &caption), false).await;
+    }
+    let Some((bytes, name, mime)) = files.pop() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+
+    // Voice notes: transcribed here with the user's context (2026-12-11).
+    if mime.to_ascii_lowercase().starts_with("audio/") {
+        return match inbound::transcribe_voice(&state, Some(user.id), &bytes, &mime).await {
+            Ok(text) => telegram_answer(&state, user, text, true).await,
+            Err(e) => {
+                tracing::warn!("telegram voice note: {e}");
+                text_reply("Sorry, I couldn't hear that voice note. Please try again, or type it.".into())
+            }
+        };
+    }
+
+    let lower = name.to_lowercase();
+    let is_deck_file = [".pdf", ".ppt", ".pptx"].iter().any(|e| lower.ends_with(e));
+    let cap = caption.to_lowercase();
+    let about_deck = cap.trim().is_empty() || ["deck", "pitch", "slides", "presentation"].iter().any(|k| cap.contains(k));
+    if user.role.eq_ignore_ascii_case("STARTUP") && is_deck_file && (about_deck || !lower.ends_with(".pdf")) {
+        return text_reply(crate::routes::deck_intake::intake_file(&state, user.id, bytes, &name).await);
+    }
+
+    let pdf_by_name = lower.ends_with(".pdf").then_some(inbound::Kind::Pdf);
+    let Some(kind) = inbound::kind_for_mime(&mime).or(pdf_by_name) else {
+        let what = name.rsplit_once('.').map(|(_, e)| format!(".{e} files")).unwrap_or_else(|| "that kind of file".into());
+        return text_reply(format!("I can't open {what} yet. Send it as a PDF or a screenshot and I'll read it."));
+    };
+    let mime = media_mime(kind, &mime);
+    match inbound::read_media(&state, Some(user.id), &bytes, &mime, kind).await {
+        Ok(contents) => {
+            let message = inbound::media_message(kind, &contents, &caption);
+            telegram_answer(&state, user, message, false).await
+        }
+        Err(e) => {
+            tracing::warn!("telegram media: {e}");
+            match inbound::unread_media_message(kind, &caption) {
+                Some(message) => telegram_answer(&state, user, message, false).await,
+                None if e == "too large" => {
+                    text_reply("That's too large for me to read. Send a shorter clip or a screenshot.".into())
+                }
+                None => text_reply("Sorry, I couldn't read that. Please try sending it again.".into()),
+            }
+        }
+    }
+}
+
+/// The MIME type to read media as, when Telegram sent none or a generic one.
+fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
+    if !mime.is_empty() && mime != "application/octet-stream" {
+        return mime.to_string();
+    }
+    match kind {
+        crate::inbound::Kind::Photo => "image/jpeg",
+        crate::inbound::Kind::Video => "video/mp4",
+        crate::inbound::Kind::Pdf => "application/pdf",
+    }
+    .to_string()
+}
+
+/// Kevin's answer to a linked Telegram user, as the bot expects it.
+async fn telegram_answer(
+    state: &Arc<AppState>,
+    user: UserForTelegram,
+    message: String,
+    is_voice: bool,
+) -> axum::response::Response {
+    let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
+    let user_text = message.clone();
+    match kevin_reply_for_linked_user(state, user, message).await {
+        Ok(reply) => {
+            let voice = is_voice
+                && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
+            let voice_note = if is_voice && !voice {
+                crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await
+            } else {
+                None
+            };
+            // The bot speaks these with ElevenLabs; count them against the budget.
+            if voice {
+                crate::voice::record_tts(state, user_id, &role, &tier, &reply).await;
+            } else if let Some(note) = &voice_note {
+                crate::voice::record_tts(state, user_id, &role, &tier, note).await;
+            }
+            Json(TelegramChatResponse { reply, voice, voice_note }).into_response()
+        }
         Err(KevinReplyError::Limit(msg)) => (
             StatusCode::TOO_MANY_REQUESTS,
             Json(TelegramJsonError {
@@ -784,8 +1066,14 @@ async fn chat(
         }
         None => system,
     };
+    let system = if force_tool.is_none() && is_meeting_prep(&last_user_message) {
+        force_tool = Some("search_web");
+        format!("{system}\n\n{MEETING_PREP_NOTE}")
+    } else {
+        system
+    };
 
-    let daily_limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let daily_limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
 
     if daily_limit < i32::MAX {
         let count: i32 = sqlx::query_scalar(
@@ -813,7 +1101,7 @@ async fn chat(
             let msg = if !user.is_pro && !user.is_basic {
                 free_limit_message(&state, daily_limit)
             } else {
-                "You've reached your daily Kevin limit. It resets at midnight UTC.".to_string()
+                paid_limit_message(&state, user.id, &user.role, user.is_basic, user.is_pro).await
             };
             return Err((StatusCode::TOO_MANY_REQUESTS, msg));
         }
@@ -877,8 +1165,9 @@ async fn chat(
     let session_id = body.session_id;
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id)
-               VALUES ($1, 'user', $2, $3), ($1, 'assistant', $4, $3)"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
+               VALUES ($1, 'user', $2, $3, NOW()),
+                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -925,7 +1214,17 @@ CRITICAL RULES — follow these exactly:
 7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). If the tool fails or you cannot call it, say so plainly and point the user to their Matches page.
 8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches.
 {readiness_rule}
-10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. When they decide on an intro request waiting for them, call answer_intro_request.
+10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
+11. You are metatron's fundraising and network assistant, not a general-purpose assistant. Only help with fundraising, investing, the user's startup or investment focus, pitches and decks, matches and intros, the people and firms in their network, and their metatron account. If asked for something unrelated (general knowledge, homework, recipes, creative writing, coding, other personal tasks), say briefly that you only help with fundraising and their metatron network, and offer something you can do instead.
+12. Only say you have read or seen something (their deck, a document, a website) if its contents are in the context above or a tool returned them. If the context says the deck has not been read, say so plainly and ask for the key facts (what they do, traction, the raise) in one message. Never invent what a startup does, its traction or its numbers; if you don't know, ask.
+13. When the user names an investor, firm or person they are meeting or pitching, look them up before advising: search_network first, then search_web. Use what you find (their focus, portfolio, stage) to tailor the advice, and say which facts came from the search.
+14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation. Never hand back a generic template, slide outline or general tips in place of what they asked for: if you need facts about their startup that aren't in the context (what it does, traction, the raise), ask for them in one short message, and mention they can send their pitch deck here (PDF or PowerPoint) for you to read.
+15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
+16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
+17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
+18. If the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked.
+19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used. Never work out monthly burn from the raise itself (the raise divided by the months it should last is circular): use the budget or burn in their deck or saved data, or ask for their monthly burn.
+20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -1072,6 +1371,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         parts.push(format!("Email: {email}"));
     }
 
+    // Plan, so Kevin can answer "am I on Free, Basic or Pro?" (is_basic/is_pro
+    // are only true while the subscription is active).
+    if let Ok(Some((is_basic, is_pro))) =
+        sqlx::query_as::<_, (bool, bool)>("SELECT is_basic, is_pro FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+    {
+        let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
+        parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+    }
+
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
         r#"
         SELECT company_name, legal_name, one_liner, stage, sector, country::text, website, pitch_deck_url,
@@ -1085,6 +1396,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         if let Some(p) = row {
             let mut profile_parts = Vec::new();
+            let has_deck = p.pitch_deck_url.is_some();
             // The profile holds the latest names; the deck and older pitches
             // may still use earlier ones.
             if let Some(v) = p.company_name {
@@ -1120,10 +1432,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     profile_parts.join("\n")
                 ));
             }
+            let deck_read = p.deck_text.as_ref().is_some_and(|t| !t.trim().is_empty());
             if let Some(ref t) = p.deck_text {
                 if !t.trim().is_empty() {
                     parts.push(format!("\n## Pitch deck contents\n{}", t));
                 }
+            }
+            // Say plainly when Kevin has NOT read the deck, so he never
+            // claims to (found live 2026-12-08: he invented a startup).
+            if has_deck && !deck_read {
+                parts.push(
+                    "Deck: uploaded, but its contents have NOT been read yet (reading runs in the background after upload, or it failed). You do not know what is in it. Ask the user to tell you the key facts, or to upload it again if it was a while ago.".to_string(),
+                );
             }
         }
     }
@@ -1338,6 +1658,21 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
 
+    // Their own Investor Score, so Kevin can say how to raise it.
+    if role == "INVESTOR" {
+        if let Some(sc) = crate::investor_score::for_user(&state.db, user_id).await {
+            let missing = sc.missing_text();
+            parts.push(if missing.is_empty() {
+                format!("Investor Score: {}/100 (profile complete). It measures how complete their investor profile is; founders see it.", sc.score)
+            } else {
+                format!(
+                    "Investor Score: {}/100. It measures how complete their investor profile is; founders see it. To raise it, add on their profile page: {missing}.",
+                    sc.score
+                )
+            });
+        }
+    }
+
     // Current matches — inlined so Kevin can discuss them directly on
     // Telegram/WhatsApp, which have no tool-calling loop to fetch this
     // live (unlike the web chat widget's lookup_match tool).
@@ -1363,6 +1698,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     }
                     if let Some(v) = m.country {
                         s.push_str(&format!("\n  Country: {v}"));
+                    }
+                    if let Some(v) = &m.investor_score {
+                        s.push_str(&format!("\n  Investor Score (profile completeness): {}/100", v.score));
                     }
                     if let Some(v) = m.reasoning {
                         s.push_str(&format!("\n  Why it's a fit: {v}"));
@@ -1908,7 +2246,18 @@ pub(crate) async fn execute_kevin_tool(
                     .flatten();
 
                     if let Some((Some(url),)) = deck {
-                        info.push_str(&format!("\nPitch deck: {url}"));
+                        let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
+                            .bind(user_id)
+                            .bind(r.matched_user_id)
+                            .fetch_one(&state.db)
+                            .await
+                            .unwrap_or(false);
+                        if can {
+                            let link = crate::deck_store::signed_url(state, &url, chrono::Duration::days(7));
+                            info.push_str(&format!("\nPitch deck: {link}"));
+                        } else {
+                            info.push_str("\nPitch deck: private (the user can request it from the founder)");
+                        }
                     }
                 }
 
@@ -2412,6 +2761,21 @@ pub(crate) async fn execute_kevin_tool(
                 Some(ref u) => u.clone(),
                 None => return "This startup's pitch deck has expired.".to_string(),
             };
+            // Hidden decks: ask the founder instead of sending the link.
+            let can_view: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
+                .bind(user_id)
+                .bind(matched_id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(false);
+            if !can_view {
+                return match crate::routes::deck_requests::request_deck(state, user_id, matched_id, None).await {
+                    Ok(v) if v["status"] == "declined" => "This founder keeps their deck private and declined to share it.".to_string(),
+                    Ok(_) => "This founder keeps their deck private. A request to see it has been sent to them; the user will be notified when they approve.".to_string(),
+                    Err((_, m)) => m,
+                };
+            }
+            let deck_url = crate::deck_store::signed_url(state, &deck_url, chrono::Duration::days(30));
 
             if let Some(resend_key) = &state.resend_api_key {
                 let sector_stage = match (&pd.sector, &pd.stage) {
@@ -2898,7 +3262,11 @@ fn is_short_confirmation(msg: &str) -> bool {
         .map(|c| if c.is_alphanumeric() || c == '\'' { c.to_ascii_lowercase() } else { ' ' })
         .collect();
     let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if words.is_empty() || words.len() > 6 {
+    // Up to 10 words: "Yes, let's do that what you suggest" is still a yes
+    // to whatever Kevin offered, and must reach the tool-capable model
+    // (found live 2026-12-08: it went to the cheapest tier, which saved
+    // invented pitch text).
+    if words.is_empty() || words.len() > 10 {
         return false;
     }
     let phrases = [
@@ -2910,6 +3278,26 @@ fn is_short_confirmation(msg: &str) -> bool {
     let joined = words.join(" ");
     phrases.iter().any(|p| joined == *p || joined.starts_with(&format!("{p} ")))
 }
+
+/// "I'm pitching Sean at TLcom Capital on Thursday": the user is preparing to
+/// meet a named investor or firm. Kevin must look them up first; asked in the
+/// prompt alone, Flash-Lite skipped the search (found live 2026-12-08).
+fn is_meeting_prep(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    let meeting = [
+        "pitching", "pitch to", "pitch at", "meeting", "meet with", "meeting with", "call with",
+        "speaking to", "speaking with", "talking to", "presenting to", "present to", "intro call",
+        "first call", "catch up with", "coffee with",
+    ];
+    let investorish = [
+        "capital", "ventures", "venture", " vc", "partners", "fund", "investor", "angel",
+        "family office", "accelerator", "holdings", "invest",
+    ];
+    meeting.iter().any(|k| m.contains(k)) && investorish.iter().any(|k| m.contains(k))
+}
+
+/// Added to the system prompt when `is_meeting_prep` forces a search_web call.
+const MEETING_PREP_NOTE: &str = "The user is preparing to meet or pitch a named investor or firm. You must call search_web for that firm (and the person, if named) before answering. Then tailor everything you write to them: name their focus, stage, region or relevant portfolio companies that the search returned, and connect the user's startup to it in a sentence or two (for example why this firm in particular should care). Say briefly what you found. Never invent facts about the investor; if the search found little, say so. If the context has nothing about the user's own startup yet, give the investor research, then ask for their deck or the key facts before writing the pitch.";
 
 /// "hi", "hey kevin", "good morning" — a message that only says hello.
 fn is_greeting(msg: &str) -> bool {
@@ -2927,11 +3315,39 @@ fn is_greeting(msg: &str) -> bool {
     .contains(&joined.as_str())
 }
 
+/// Money and runway questions that need real arithmetic. Found live
+/// 2026-12-11: Haiku answered "what would $500k buy me in months" with
+/// "138 months of founder salary" and mixed dollars and euros.
+fn needs_reasoning(msg: &str) -> bool {
+    const TRIGGERS: [&str; 30] = [
+        "runway", "burn rate", "burn ", "how many months", "months of", "valuation",
+        "dilution", "dilute", "cap table", "pre-money", "post-money", "premoney", "postmoney",
+        "use of funds", "budget", "how much should i raise", "how much to raise", "how much do i need",
+        "buy me", "calculate", "work out", "per month", "a month", "equity", "ownership",
+        "valuation cap", "unit economics", "break even", "breakeven", "financial model",
+    ];
+    if TRIGGERS.iter().any(|t| msg.contains(t)) {
+        return true;
+    }
+    // An amount in a question: "$500k", "500k", "1.5m", "2 million", "€300".
+    let has_amount = msg.contains('$') || msg.contains('€') || msg.contains('£')
+        || msg.contains("million") || msg.contains("thousand")
+        || msg.split(|c: char| !c.is_ascii_alphanumeric() && c != '.').any(|w| {
+            let w = w.trim_end_matches('.');
+            (w.ends_with('k') || w.ends_with('m'))
+                && w.len() > 1
+                && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.')
+                && w.chars().next().is_some_and(|c| c.is_ascii_digit())
+        });
+    has_amount && (msg.contains('?') || msg.contains("how ") || msg.contains("what "))
+}
+
 #[derive(Debug, PartialEq)]
 enum QueryComplexity {
     Simple,      // Gemini Flash-Lite + tools
     Moderate,    // Haiku + tools          (Pro and Basic)
     Complex,     // Sonnet + tools         (Pro) / Haiku (Basic)
+    Reasoning,   // Sonnet + tools (Pro, Basic) / Gemini 3.8 Flash (Free): sums, runway, valuation
     DeepComplex, // Opus + tools           (Pro) / Haiku (Basic)
 }
 
@@ -2984,12 +3400,25 @@ fn classify_query_complexity(message: &str) -> QueryComplexity {
         "strategy", "analyse", "analyze", "advise", "advice",
         "write me", "help me write", "draft", "plan for", "how should i",
         "what should i do", "compare", "evaluate", "outreach",
+        // Writing and meeting prep (found live 2026-12-08: "write a pitch for
+        // me" and "I'm pitching an investor on Thursday" went to Flash-Lite).
+        "write a", "write the", "script", "wording", "rewrite", "pitching",
+        "my pitch", "meeting", "prepare", "prep for", "what do you suggest",
+        "suggest", "talk about", "investor named", "name is",
+        // Frustration: the user is repeating themselves; use the best model.
+        "repeating", "same thing", "not what i", "doesn't work", "doesnt work",
+        "that's not", "thats not", "i asked", "i just asked", "!!",
+        // Found live 2026-12-11: "I just told you 3 times" stayed on Haiku.
+        "told you", "times now", "3 times", "three times", "again?",
+        "wrong again", "still wrong", "you keep",
     ];
     let needs_sonnet = (len > 180 && !needs_opus)
         || complex_triggers.iter().any(|kw| msg.contains(kw));
 
     if needs_opus {
         QueryComplexity::DeepComplex
+    } else if needs_reasoning(&msg) {
+        QueryComplexity::Reasoning
     } else if needs_sonnet || (needs_tools && len > 120) {
         QueryComplexity::Complex
     } else if needs_tools || len > 100 || is_short_confirmation(&msg) {
@@ -3118,6 +3547,51 @@ async fn run_kevin_anthropic_tool_loop(
     Err("max anthropic tool turns reached".to_string())
 }
 
+/// Rough cost of one Kevin reply per model, to check it still fits in a paid
+/// account's AI budget before calling it (dev averages, rounded up).
+fn estimated_reply_cost(model: &str) -> f64 {
+    match model {
+        "claude-opus-4-5-20251101" => 0.15,
+        "claude-sonnet-4-6" => 0.05,
+        _ => 0.02,
+    }
+}
+
+/// One model cheaper: Opus → Sonnet → Haiku → none (Flash-Lite).
+fn step_down(model: Option<&'static str>) -> Option<&'static str> {
+    match model {
+        Some("claude-opus-4-5-20251101") => Some("claude-sonnet-4-6"),
+        Some("claude-sonnet-4-6") => Some("claude-haiku-4-5-20251001"),
+        _ => None,
+    }
+}
+
+/// The Claude model for a paid account, or None for Flash-Lite: the plan's
+/// model for this kind of question, stepped down as the month's AI budget is
+/// used, and never one whose estimated cost no longer fits.
+fn paid_model(complexity: &QueryComplexity, is_pro: bool, budget: Option<&crate::ai_budget::Budget>) -> Option<&'static str> {
+    use crate::ai_budget::Level;
+    let mut model = match (is_pro, complexity) {
+        (true, QueryComplexity::DeepComplex) => Some("claude-opus-4-5-20251101"),
+        (true, QueryComplexity::Complex | QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
+        (false, QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
+        _ => Some("claude-haiku-4-5-20251001"),
+    };
+    let Some(b) = budget else { return model };
+    match b.level() {
+        Level::Full => {}
+        Level::StepDown => model = step_down(model).or(Some("claude-haiku-4-5-20251001")),
+        Level::Cheap | Level::Exhausted => return None,
+    }
+    while let Some(m) = model {
+        if b.fits(estimated_reply_cost(m)) {
+            break;
+        }
+        model = step_down(model);
+    }
+    model
+}
+
 pub(crate) async fn run_kevin_with_tools(
     state: &AppState,
     user_id: Uuid,
@@ -3129,6 +3603,39 @@ pub(crate) async fn run_kevin_with_tools(
     messages: Vec<serde_json::Value>,
     session_id: Option<Uuid>,
     force_tool: Option<&str>,
+) -> String {
+    let budget = crate::ai_budget::current(state, user_id, is_basic, is_pro).await;
+    let reply = run_kevin_routed(
+        state, user_id, user_email, role, is_pro, is_basic, system, messages, session_id, force_tool, budget.as_ref(),
+    )
+    .await;
+    // Once a month, when a paid account's AI budget runs out, say so and
+    // point to connecting their own AI.
+    if let Some(b) = budget.as_ref().filter(|b| b.level() == crate::ai_budget::Level::Exhausted) {
+        if crate::ai_budget::first_exhausted_notice(state, user_id, b).await {
+            return format!(
+                "{reply}\n\nYou've used this month's Kevin allowance, so I'm on a lighter model until {}. For full answers now, connect your own Claude or ChatGPT: {}",
+                crate::ai_budget::renews_on(b),
+                crate::ai_budget::connect_link(role)
+            );
+        }
+    }
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_kevin_routed(
+    state: &AppState,
+    user_id: Uuid,
+    user_email: &str,
+    role: &str,
+    is_pro: bool,
+    is_basic: bool,
+    system: &str,
+    messages: Vec<serde_json::Value>,
+    session_id: Option<Uuid>,
+    force_tool: Option<&str>,
+    budget: Option<&crate::ai_budget::Budget>,
 ) -> String {
     // Determine complexity from the last user message
     let last_msg = messages
@@ -3226,7 +3733,7 @@ pub(crate) async fn run_kevin_with_tools(
     // pretend to act) and without its cost being recorded.
     if complexity == QueryComplexity::Simple {
         if let Some(api_key) = &state.ai_api_key {
-            const SIMPLE_MODEL: &str = "gemini-2.5-flash-lite";
+            const SIMPLE_MODEL: &str = "gemini-3.5-flash-lite";
             let seed = crate::kevin_context::to_gemini(&seed_rows);
             let (reply, new_rows, usage) = run_kevin_with_tools_gemini(
                 state, user_id, user_email, role, system, &seed, api_key, SIMPLE_MODEL, force_tool,
@@ -3244,14 +3751,13 @@ pub(crate) async fn run_kevin_with_tools(
         }
     }
 
+    // Paid plans: the model their plan and remaining AI budget allow; None
+    // means the budget is (nearly) spent and Flash-Lite answers below.
+    let paid = if is_pro || is_basic { paid_model(&complexity, is_pro, budget) } else { None };
+
     // ── Pro tier routing ────────────────────────────────────────────────────
-    if is_pro {
+    if let (true, Some(model)) = (is_pro, paid) {
         if let Some(anthropic_key) = &state.anthropic_api_key {
-            let model = match complexity {
-                QueryComplexity::DeepComplex => "claude-opus-4-5-20251101",
-                QueryComplexity::Complex     => "claude-sonnet-4-6",
-                _                            => "claude-haiku-4-5-20251001",
-            };
 
             // Claude only. Hermes 4 70B and Kimi K3 (via OpenRouter) were
             // tried first until 2026-10-26: Hermes was removed from
@@ -3273,17 +3779,17 @@ pub(crate) async fn run_kevin_with_tools(
         }
     }
 
-    // ── Basic tier routing: Haiku with tools ─────────────────────────────────
-    if is_basic {
+    // ── Basic tier routing: Haiku with tools; Sonnet for money/runway sums ───
+    if let (true, Some(model)) = (is_basic && !is_pro, paid) {
         if let Some(anthropic_key) = &state.anthropic_api_key {
             let seed = crate::kevin_context::to_anthropic(&seed_rows);
             match run_kevin_anthropic_tool_loop(
-                state, anthropic_key, "claude-haiku-4-5-20251001",
+                state, anthropic_key, model,
                 user_id, user_email, role, system, seed, force_tool,
             ).await {
                 Ok((reply, new_rows, usage)) if !reply.is_empty() => {
                     persist(state, session_id, user_id, &new_user_row, new_rows).await;
-                    log_usage(state, user_id, role, usage_tier, "anthropic", "claude-haiku-4-5-20251001", usage).await;
+                    log_usage(state, user_id, role, usage_tier, "anthropic", model, usage).await;
                     return reply;
                 }
                 Ok(_) => tracing::warn!("haiku empty, falling back to gemini"),
@@ -3293,6 +3799,12 @@ pub(crate) async fn run_kevin_with_tools(
     }
 
     if let Some(api_key) = &state.ai_api_key {
+        // Free: sums and runway questions get the stronger Flash model.
+        let model = if complexity == QueryComplexity::Reasoning && !is_basic && !is_pro {
+            REASONING_GEMINI_MODEL
+        } else {
+            state.gemini_model.as_str()
+        };
         let seed = crate::kevin_context::to_gemini(&seed_rows);
         let (reply, new_rows, usage) = run_kevin_with_tools_gemini(
             state,
@@ -3302,17 +3814,20 @@ pub(crate) async fn run_kevin_with_tools(
             system,
             &seed,
             api_key,
-            state.gemini_model.as_str(),
+            model,
             force_tool,
         )
         .await;
         persist(state, session_id, user_id, &new_user_row, new_rows).await;
-        log_usage(state, user_id, role, usage_tier, "gemini", state.gemini_model.as_str(), usage).await;
+        log_usage(state, user_id, role, usage_tier, "gemini", model, usage).await;
         return reply;
     }
 
     "Kevin is not configured on this server.".to_string()
 }
+
+/// Free accounts' model for money/runway questions (see `needs_reasoning`).
+const REASONING_GEMINI_MODEL: &str = "gemini-3.8-flash";
 
 fn strip_markdown(text: &str) -> String {
     let mut result = String::new();
@@ -3338,12 +3853,55 @@ fn strip_markdown(text: &str) -> String {
     result
 }
 
-fn format_check_size(n: i64) -> String {
+pub(crate) fn format_check_size(n: i64) -> String {
     if n >= 1_000_000 {
         format!("{}M", n / 1_000_000)
     } else if n >= 1_000 {
         format!("{}K", n / 1_000)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::{classify_query_complexity, QueryComplexity};
+
+    #[test]
+    fn money_questions_get_reasoning() {
+        for m in [
+            "Hello Kevin, what did Boardy suggest for my pre-seed and what would 500k buy me in months, 500k US dollars?",
+            "how much runway do I get from $300k",
+            "What valuation should I set?",
+            "if I raise 1.5m how much dilution is that",
+        ] {
+            assert_eq!(classify_query_complexity(m), QueryComplexity::Reasoning, "{m}");
+        }
+    }
+
+    #[test]
+    fn other_messages_unchanged() {
+        assert_eq!(classify_query_complexity("hi"), QueryComplexity::Simple);
+        assert_ne!(classify_query_complexity("find me investors in fintech"), QueryComplexity::Reasoning);
+        assert_ne!(classify_query_complexity("I have 3 intros this week"), QueryComplexity::Reasoning);
+    }
+}
+
+#[cfg(test)]
+mod meeting_prep_tests {
+    use super::is_meeting_prep;
+
+    #[test]
+    fn detects_named_investor_meetings() {
+        assert!(is_meeting_prep("Hello, Kevin. I'm pitching Sean Smith at TLCOM Capital on Thursday morning. Write me the opening."));
+        assert!(is_meeting_prep("I have a call with an angel investor tomorrow"));
+        assert!(is_meeting_prep("meeting with Sequoia partners next week, help me prep"));
+    }
+
+    #[test]
+    fn ignores_other_messages() {
+        assert!(!is_meeting_prep("Yes, let's continue with those."));
+        assert!(!is_meeting_prep("what is my email address?"));
+        assert!(!is_meeting_prep("find me investors in fintech"));
     }
 }

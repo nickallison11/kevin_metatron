@@ -7,7 +7,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     // Only what's built and enforced today; same lists as app/pricing/page.tsx.
     basicFeatures: [
       "Everything in Free",
-      "200 Kevin messages/day",
+      "Kevin on stronger AI models",
       "10 investor matches/week",
       "Strong-match alerts",
       "20 search results with details",
@@ -17,7 +17,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     proName: "Pro for Founders",
     proFeatures: [
       "Everything in Basic",
-      "Unlimited Kevin messages",
+      "Kevin on our most capable AI models",
       "25 investor matches/week",
       "50 search results",
       "Call recording + AI analysis",
@@ -28,7 +28,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     basicName: "Basic for Investors",
     basicFeatures: [
       "Everything in Free",
-      "200 Kevin messages/day",
+      "Kevin on stronger AI models",
       "10 founder matches/week",
       "Strong-match alerts",
       "Unlimited investment memos",
@@ -37,7 +37,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     proName: "Pro for Investors",
     proFeatures: [
       "Everything in Basic",
-      "Unlimited Kevin messages",
+      "Kevin on our most capable AI models",
       "25 founder matches/week",
       "50 search results",
       "Call recording + AI analysis",

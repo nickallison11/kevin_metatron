@@ -26,15 +26,15 @@ const CURRENCY_LABELS: Record<Currency, string> = {
 // Only what's built and enforced today. Basic/Pro lists match PLAN_COPY in lib/plans.ts.
 const freeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
-  "20 Kevin messages/day",
-  "Founder profile + pitch deck",
+  "Kevin on fast AI models · daily limit",
+  "Founder profile + pitch deck, read by Kevin",
   "Angel Score",
   "1 investor match/week",
 ];
 
 const basicFeatures = [
   "Everything in Free",
-  "200 Kevin messages/day",
+  "Kevin on stronger AI models",
   "10 investor matches/week",
   "Strong-match alerts",
   "20 search results with details",
@@ -44,7 +44,7 @@ const basicFeatures = [
 
 const founderProFeatures = [
   "Everything in Basic",
-  "Unlimited Kevin messages",
+  "Kevin on our most capable AI models",
   "25 investor matches/week",
   "50 search results",
   "Call recording + AI analysis",
@@ -52,7 +52,7 @@ const founderProFeatures = [
 
 const investorFreeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
-  "20 Kevin messages/day",
+  "Kevin on fast AI models · daily limit",
   "Browse founder profiles + decks",
   "Pipeline + 3 investment memos/month",
   "1 founder match/week",
@@ -60,7 +60,7 @@ const investorFreeFeatures = [
 
 const investorBasicFeatures = [
   "Everything in Free",
-  "200 Kevin messages/day",
+  "Kevin on stronger AI models",
   "10 founder matches/week",
   "Strong-match alerts",
   "Unlimited investment memos",
@@ -69,7 +69,7 @@ const investorBasicFeatures = [
 
 const investorProFeatures = [
   "Everything in Basic",
-  "Unlimited Kevin messages",
+  "Kevin on our most capable AI models",
   "25 founder matches/week",
   "50 search results",
   "Call recording + AI analysis",
@@ -279,7 +279,7 @@ function PricingPageInner() {
         <div className="max-w-md text-center">
           <p className="text-lg font-semibold text-[var(--text)]">Paid plans are coming soon</p>
           <p className="mt-2 text-sm text-[var(--text-muted)]">
-            Sign up free as a founder or investor: 20 Kevin messages a day and 1 match a week.
+            Sign up free as a founder or investor: Kevin on fast AI models and 1 match a week.
           </p>
           <Link
             href="/"

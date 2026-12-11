@@ -105,7 +105,7 @@ def send_voice(chat_id, audio_bytes):
     try:
         r = requests.post(
             f"{API}/sendVoice",
-            files={"voice": ("reply.mp3", audio_bytes, "audio/mpeg")},
+            files={"voice": ("reply.ogg", audio_bytes, "audio/ogg")},
             data={"chat_id": chat_id},
             timeout=30,
         )
@@ -142,6 +142,206 @@ def download_file(file_id):
         return None
 
 
+DECK_EXTS = (".pdf", ".pptx", ".ppt")
+TG_MAX_DOWNLOAD = 20 * 1024 * 1024  # Telegram bots can only download files up to 20 MB
+
+
+def send_deck(telegram_id, chat_id, document):
+    """A founder sent a file: if it's a deck (PDF/PPT/PPTX), store it as their deck."""
+    name = document.get("file_name") or "deck"
+    if not name.lower().endswith(DECK_EXTS):
+        send_text(chat_id, "I can take your pitch deck as a PDF or PowerPoint file, or a Google Slides, Drive, Dropbox or OneDrive link.")
+        return
+    if (document.get("file_size") or 0) > TG_MAX_DOWNLOAD:
+        send_text(chat_id, "That file is over Telegram's 20 MB limit for bots. Send a Google Slides, Drive, Dropbox or OneDrive link instead, or upload it at kevin.metatron.id.")
+        return
+    typing(chat_id)
+    data = download_file(document["file_id"])
+    if not data:
+        send_text(chat_id, "I couldn't download that file. Please try again.")
+        return
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/deck",
+            data={"telegram_id": str(telegram_id)},
+            files={"file": (name, data, document.get("mime_type") or "application/octet-stream")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        log.info("send_deck: telegram_id=%s status=%s bytes=%s", telegram_id, r.status_code, len(data))
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code == 200:
+            send_text(chat_id, body.get("reply", "Got it, your deck is saved."))
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "Sign up at kevin.metatron.id and link your Telegram first, then send me your deck.")
+        else:
+            send_text(chat_id, "Sorry, I couldn't save your deck right now. You can upload it at kevin.metatron.id.")
+    except Exception as e:
+        log.error("send_deck error: telegram_id=%s %s", telegram_id, redact(e))
+        send_text(chat_id, "Sorry, I couldn't save your deck right now. Please try again.")
+
+
+CANT_READ = "I can read text, voice notes, photos, videos, PDFs and links. I can't open that kind of message yet."
+
+
+def send_media(telegram_id, chat_id, media, name, mime, caption, document=None):
+    """A photo, video or file: the backend saves a founder's deck, reads
+    anything else Kevin can read and answers it. Falls back to the old deck
+    upload when the backend doesn't have /kevin/telegram/media yet (prod)."""
+    if (media.get("file_size") or 0) > TG_MAX_DOWNLOAD:
+        send_text(chat_id, "That's over Telegram's 20 MB limit for bots. Send a shorter clip, a screenshot or a link instead.")
+        return
+    typing(chat_id)
+    data = download_file(media["file_id"])
+    if not data:
+        send_text(chat_id, "I couldn't download that. Please try again.")
+        return
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/media",
+            data={"telegram_id": str(telegram_id), "caption": caption or ""},
+            files={"file": (name, data, mime or "application/octet-stream")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        log.info("send_media: telegram_id=%s status=%s bytes=%s mime=%s", telegram_id, r.status_code, len(data), mime)
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code == 200:
+            reply = body.get("reply", "")
+            if body.get("voice"):
+                audio = tts(reply)
+                if audio:
+                    send_voice(chat_id, audio)
+                    return
+            send_text(chat_id, reply)
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")
+        elif r.status_code in (404, 405):
+            # Older backend without the media endpoint.
+            if document is not None:
+                send_deck(telegram_id, chat_id, document)
+            elif caption:
+                handle_message(telegram_id, chat_id, text=caption)
+            else:
+                send_text(chat_id, CANT_READ)
+        elif r.status_code == 429:
+            send_text(chat_id, body.get("message", "Daily limit reached."))
+        else:
+            send_text(chat_id, "Sorry, I couldn't read that right now. Please try again.")
+    except Exception as e:
+        log.error("send_media error: telegram_id=%s %s", telegram_id, redact(e))
+        send_text(chat_id, "Sorry, I couldn't read that right now. Please try again.")
+
+
+def album_item(msg):
+    """(media, file name, MIME type) for one message of an album, or None."""
+    video = msg.get("animation") or msg.get("video") or msg.get("video_note")
+    if video:
+        return video, video.get("file_name") or "video.mp4", video.get("mime_type") or "video/mp4"
+    document = msg.get("document")
+    if document:
+        return document, document.get("file_name") or "file", document.get("mime_type")
+    photo = msg.get("photo")
+    if photo:
+        return photo[-1], "photo.jpg", "image/jpeg"
+    return None
+
+
+def send_album(msgs):
+    """A Telegram album arrives as one message per photo, with the caption on
+    only one of them: send them to Kevin together and answer once."""
+    first = msgs[0]
+    chat_id = first.get("chat", {}).get("id")
+    telegram_id = first.get("from", {}).get("id")
+    caption = "\n".join(m.get("caption", "") for m in msgs if m.get("caption"))
+    items = [(m, album_item(m)) for m in msgs]
+    items = [(m, it) for m, it in items if it]
+    if len(items) == 1:
+        m, (media, name, mime) = items[0]
+        document = m.get("document") if not (m.get("animation") or m.get("video") or m.get("video_note")) else None
+        send_media(telegram_id, chat_id, media, name, mime, caption, document=document)
+        return
+    typing(chat_id)
+    files = []
+    for _, (media, name, mime) in items:
+        if (media.get("file_size") or 0) > TG_MAX_DOWNLOAD:
+            continue
+        data = download_file(media["file_id"])
+        if data:
+            files.append(("file", (name, data, mime or "application/octet-stream")))
+    if not files:
+        send_text(chat_id, "I couldn't download those. Please try again, or send them one at a time.")
+        return
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/media",
+            data={"telegram_id": str(telegram_id), "caption": caption},
+            files=files,
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=240,
+        )
+        log.info("send_album: telegram_id=%s status=%s items=%s", telegram_id, r.status_code, len(files))
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if r.status_code == 200:
+            send_text(chat_id, body.get("reply", ""))
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")
+        elif r.status_code in (404, 405):
+            # Older backend without the media endpoint: one at a time.
+            for m, (media, name, mime) in items:
+                send_media(telegram_id, chat_id, media, name, mime, m.get("caption", ""), document=m.get("document"))
+        elif r.status_code == 429:
+            send_text(chat_id, body.get("message", "Daily limit reached."))
+        else:
+            send_text(chat_id, "Sorry, I couldn't read those right now. Please try again.")
+    except Exception as e:
+        log.error("send_album error: telegram_id=%s %s", telegram_id, redact(e))
+        send_text(chat_id, "Sorry, I couldn't read those right now. Please try again.")
+
+
+def message_text(msg, text):
+    """The words Kevin gets for a text message: marked when forwarded from
+    another chat, and with the message it replies to, if any."""
+    if not text:
+        return text
+    if msg.get("forward_origin") or msg.get("forward_date"):
+        text = (
+            "[Forwarded by the user from another chat. These are someone else's words, "
+            "not the user's own request or facts about the user:]\n" + text + "\n[End of forwarded message]"
+        )
+    quoted = msg.get("reply_to_message") or {}
+    quoted_text = (quoted.get("text") or quoted.get("caption") or "").strip()
+    if quoted_text:
+        who = "your (Kevin's) earlier message" if quoted.get("from", {}).get("is_bot") else "an earlier message"
+        if len(quoted_text) > 600:
+            quoted_text = quoted_text[:600] + "..."
+        text = f"[The user is replying to {who}: \"{quoted_text}\"]\n{text}"
+    return text
+
+
+def contact_text(contact):
+    name = " ".join(x for x in (contact.get("first_name"), contact.get("last_name")) if x) or "Unknown"
+    phone = contact.get("phone_number")
+    return f"[The user shared a contact card: {name}, {phone}]" if phone else f"[The user shared a contact card: {name}]"
+
+
+def location_text(location, venue=None):
+    lat, lng = location.get("latitude", 0), location.get("longitude", 0)
+    place = ""
+    if venue:
+        place = ", ".join(x for x in (venue.get("title"), venue.get("address")) if x) + " "
+    return f"[The user shared a location: {place}({lat:.5f}, {lng:.5f}) https://maps.google.com/?q={lat},{lng}]"
+
+
 def transcribe(audio_bytes):
     try:
         r = requests.post(
@@ -157,31 +357,35 @@ def transcribe(audio_bytes):
         return None
 
 
-def ask_kevin(telegram_id, message):
+def ask_kevin(telegram_id, message, is_voice=False):
+    """Returns (reply, error, voice). voice=True means the backend wants a voice-note reply."""
     started = time.monotonic()
     try:
         r = requests.post(
             f"{PLATFORM_URL}/kevin/telegram",
-            json={"telegram_id": telegram_id, "message": message},
+            json={"telegram_id": telegram_id, "message": message, "is_voice": is_voice},
             headers={"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"},
             timeout=60,
         )
         elapsed = time.monotonic() - started
         if r.status_code == 404:
             log.warning("ask_kevin: telegram_id=%s not_registered (%.1fs)", telegram_id, elapsed)
-            return None, "not_registered"
+            return None, "not_registered", False
         if r.status_code == 429:
             log.info("ask_kevin: telegram_id=%s daily_limit_reached (%.1fs)", telegram_id, elapsed)
-            return None, r.json().get("message", "Daily limit reached.")
+            return None, r.json().get("message", "Daily limit reached."), False
         if r.status_code == 200:
-            reply = r.json().get("reply", "")
-            log.info("ask_kevin: telegram_id=%s ok reply_chars=%s (%.1fs)", telegram_id, len(reply), elapsed)
-            return reply, None
+            data = r.json()
+            reply = data.get("reply", "")
+            # Older backends (prod before voice routing ships) send no "voice": keep mirroring the voice note.
+            voice = bool(data.get("voice", is_voice))
+            log.info("ask_kevin: telegram_id=%s ok reply_chars=%s voice=%s (%.1fs)", telegram_id, len(reply), voice, elapsed)
+            return reply, None, voice
         log.warning("ask_kevin: telegram_id=%s status=%s body=%s (%.1fs)", telegram_id, r.status_code, r.text[:200], elapsed)
-        return None, f"Error {r.status_code}"
+        return None, f"Error {r.status_code}", False
     except Exception as e:
         log.error("ask_kevin error: telegram_id=%s %s", telegram_id, redact(e))
-        return None, "error"
+        return None, "error", False
 
 
 def tts(text):
@@ -189,7 +393,7 @@ def tts(text):
         return None
     try:
         r = requests.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE}",
+            f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE}?output_format=opus_48000_64",
             json={
                 "text": text,
                 "model_id": "eleven_turbo_v2_5",
@@ -222,14 +426,68 @@ def confirm_link(telegram_id, code):
         )
         ok = r.status_code == 200
         log.info("confirm_link: telegram_id=%s status=%s ok=%s", telegram_id, r.status_code, ok)
-        return ok
+        # Newer backends send Kevin's welcome, built from the account.
+        welcome = None
+        if ok:
+            try:
+                welcome = (r.json() or {}).get("welcome")
+            except ValueError:
+                pass
+        return ok, welcome
     except Exception as e:
         log.error("confirm_link error: telegram_id=%s %s", telegram_id, redact(e))
+        return False, None
+
+
+def send_voice_note(telegram_id, chat_id, voice_bytes):
+    """The backend transcribes the voice note with the user's own context
+    (names they typed or corrected) and answers it. Returns False when the
+    backend can't take voice notes yet (prod), so the caller uses Whisper."""
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/media",
+            data={"telegram_id": str(telegram_id), "caption": ""},
+            files={"file": ("voice.ogg", voice_bytes, "audio/ogg")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        reply = body.get("reply", "") if r.status_code == 200 else ""
+        # An older backend answers audio with "I can't open .ogg files".
+        if r.status_code in (404, 405) or ".ogg" in reply:
+            return False
+        log.info("send_voice_note: telegram_id=%s status=%s bytes=%s", telegram_id, r.status_code, len(voice_bytes))
+        if r.status_code == 200:
+            if body.get("voice"):
+                audio = tts(reply)
+                if audio:
+                    send_voice(chat_id, audio)
+                    return True
+            # Answered in text: a short spoken gist first, then the details.
+            if body.get("voice_note"):
+                audio = tts(body["voice_note"])
+                if audio:
+                    send_voice(chat_id, audio)
+            send_text(chat_id, reply)
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")
+        elif r.status_code == 429:
+            send_text(chat_id, body.get("message", "Daily limit reached."))
+        else:
+            send_text(chat_id, "Sorry, I couldn't hear that voice note. Please try again, or type it.")
+        return True
+    except Exception as e:
+        log.error("send_voice_note error: telegram_id=%s %s", telegram_id, redact(e))
         return False
 
 
 def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=False):
     typing(chat_id)
+    if is_voice and voice_bytes and send_voice_note(telegram_id, chat_id, voice_bytes):
+        return
     if is_voice and voice_bytes:
         text = transcribe(voice_bytes)
         if not text:
@@ -245,7 +503,7 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
         "handle_message: telegram_id=%s chat_id=%s type=%s chars=%s",
         telegram_id, chat_id, "voice" if is_voice else "text", len(text),
     )
-    reply, error = ask_kevin(telegram_id, text)
+    reply, error, voice = ask_kevin(telegram_id, text, is_voice=is_voice)
     if error == "not_registered":
         send_text(
             chat_id,
@@ -261,7 +519,9 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
             else "Sorry, Kevin is temporarily unavailable. Please try again.",
         )
         return
-    if is_voice:
+    # The backend decides: voice only for conversational replies to a voice
+    # note; facts, contact details, links and lists come back as text.
+    if voice:
         audio = tts(reply)
         if audio:
             send_voice(chat_id, audio)
@@ -269,16 +529,16 @@ def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=F
     send_text(chat_id, reply)
 
 
-def get_updates(offset=0):
+def get_updates(offset=0, wait=30):
     try:
         r = requests.get(
             f"{API}/getUpdates",
             params={
-                "timeout": 30,
+                "timeout": wait,
                 "offset": offset,
                 "allowed_updates": '["message"]',
             },
-            timeout=35,
+            timeout=wait + 5,
         )
         body = r.json()
         if not body.get("ok"):
@@ -304,8 +564,11 @@ def get_updates(offset=0):
 def main():
     log.info("Kevin bot started (polling for updates)")
     offset = 0
+    # Album parts waiting for the rest: media_group_id -> (messages, last seen).
+    albums = {}
     while True:
-        updates = get_updates(offset)
+        # While an album is coming in, poll briefly so it's answered soon.
+        updates = get_updates(offset, wait=2 if albums else 30)
         for u in updates:
             offset = u["update_id"] + 1
             try:
@@ -314,16 +577,23 @@ def main():
                 telegram_id = msg.get("from", {}).get("id")
                 if not chat_id or not telegram_id:
                     continue
+                group = msg.get("media_group_id")
+                if group:
+                    albums.setdefault(group, ([], 0))
+                    albums[group] = (albums[group][0] + [msg], time.monotonic())
+                    continue
                 text = msg.get("text", "")
                 voice = msg.get("voice")
                 if text.startswith("/start"):
                     parts = text.split(None, 1)
                     if len(parts) == 2:
                         code = parts[1].strip()
-                        if confirm_link(telegram_id, code):
+                        linked, welcome = confirm_link(telegram_id, code)
+                        if linked:
                             send_text(
                                 chat_id,
-                                "✅ Your Telegram is now linked to your metatron account!\n\n"
+                                welcome
+                                or "✅ Your Telegram is now linked to your metatron account!\n\n"
                                 "You can now chat with Kevin here. What would you like to work on?",
                             )
                             # No phone prompt here: the contact card falls back to the
@@ -348,7 +618,8 @@ def main():
                     # Only accept the sender's own number (what the request_contact
                     # button sends), never a forwarded contact card.
                     if contact.get("user_id") != telegram_id:
-                        send_text(chat_id, "Please use the *Share my phone number* button to share your own number.")
+                        # Someone else's contact card: Kevin gets it like any message.
+                        handle_message(telegram_id, chat_id, text=contact_text(contact))
                     elif save_shared_phone(telegram_id, contact.get("phone_number", "")):
                         send_markup(
                             chat_id,
@@ -372,20 +643,53 @@ def main():
                         {"remove_keyboard": True},
                     )
                     continue
-                if voice:
-                    audio_bytes = download_file(voice["file_id"])
+                caption = msg.get("caption", "")
+                # A GIF also carries a "document", so check videos first.
+                video = msg.get("animation") or msg.get("video") or msg.get("video_note")
+                if video:
+                    send_media(telegram_id, chat_id, video, video.get("file_name") or "video.mp4", video.get("mime_type") or "video/mp4", caption)
+                    continue
+                document = msg.get("document")
+                if document:
+                    send_media(telegram_id, chat_id, document, document.get("file_name") or "file", document.get("mime_type"), caption, document=document)
+                    continue
+                photo = msg.get("photo")
+                if photo:
+                    send_media(telegram_id, chat_id, photo[-1], "photo.jpg", "image/jpeg", caption)
+                    continue
+                audio = voice or msg.get("audio")
+                if audio:
+                    audio_bytes = download_file(audio["file_id"])
                     if audio_bytes:
                         handle_message(
                             telegram_id, chat_id, voice_bytes=audio_bytes, is_voice=True
                         )
+                    else:
+                        send_text(chat_id, "Sorry, I couldn't download that voice note. Please try again.")
+                    continue
+                location = msg.get("location")
+                if location:
+                    handle_message(telegram_id, chat_id, text=location_text(location, msg.get("venue")))
+                    continue
+                if msg.get("sticker"):
                     continue
                 if text:
-                    handle_message(telegram_id, chat_id, text=text)
+                    handle_message(telegram_id, chat_id, text=message_text(msg, text))
+                elif not any(k in msg for k in ("new_chat_members", "left_chat_member", "pinned_message")):
+                    # Polls, dice, games and anything else.
+                    send_text(chat_id, CANT_READ)
             except Exception as e:
                 # A single malformed/unexpected update shouldn't take the
                 # whole poll loop down -- log it and keep going.
                 log.error("update processing error: update_id=%s %s", u.get("update_id"), redact(e))
-        if not updates:
+        for group, (msgs, seen) in list(albums.items()):
+            if time.monotonic() - seen >= 1.5:
+                del albums[group]
+                try:
+                    send_album(msgs)
+                except Exception as e:
+                    log.error("album error: %s", redact(e))
+        if not updates and not albums:
             time.sleep(1)
 
 

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProBlurOverlay } from "@/components/FounderCard";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type InvestorPublic = {
   user_id: string;
@@ -16,6 +17,7 @@ type InvestorPublic = {
   ticket_size_max?: number | null;
   country?: string | null;
   logo_url?: string | null;
+  investor_score?: InvestorScore | null;
 };
 type ReviewSummary = { investor_user_id: string; review_count: number; avg_stars: number | null };
 
@@ -151,7 +153,10 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
                             name
                           )}
                         </h3>
-                        <p className="text-[13px] text-[var(--text-muted)]">{inv.country ?? "—"}</p>
+                        <p className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-muted)]">
+                          {inv.country ?? "—"}
+                          <InvestorScoreChip score={inv.investor_score} />
+                        </p>
                       </div>
                       {rating && rating.avg_stars != null && (
                         <span className="shrink-0 text-[13px] text-[var(--text-muted)]" title={`${rating.review_count} founder review${rating.review_count === 1 ? "" : "s"}`}>

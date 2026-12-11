@@ -60,12 +60,36 @@ fn truncate_text(s: &str, max: usize) -> String {
     t.chars().take(max).collect()
 }
 
-fn storage_text(summary: &str, conversation: &str) -> String {
-    let s = summary.trim();
-    if s.is_empty() {
-        truncate_text(conversation, MAX_TEXT_TURN_CHARS)
-    } else {
-        truncate_text(s, MAX_TEXT_TURN_CHARS)
+/// The summarizer answers NONE (or, ignoring that, a sentence like "No facts
+/// were stated…") when the user said nothing worth keeping.
+fn is_nothing_to_remember(summary: &str) -> bool {
+    let t = summary
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    t == "none"
+        || t.starts_with("no facts")
+        || t.starts_with("no new facts")
+        || t.starts_with("nothing worth")
+        || t.starts_with("no relevant")
+        || t.contains("no facts were stated")
+}
+
+/// What to save: the summary; nothing when the summary says there's nothing;
+/// and if summarizing failed, only the user's own words (never Kevin's reply,
+/// which may be wrong; found live 2026-12-08).
+fn storage_text(summary: Option<&str>, conversation: &str) -> String {
+    match summary.map(str::trim) {
+        Some(s) if s.is_empty() || is_nothing_to_remember(s) => String::new(),
+        Some(s) => truncate_text(s, MAX_TEXT_TURN_CHARS),
+        None => {
+            let user_only: String = conversation
+                .split("\nKevin: ")
+                .next()
+                .unwrap_or("")
+                .to_string();
+            truncate_text(&user_only, MAX_TEXT_TURN_CHARS)
+        }
     }
 }
 
@@ -147,17 +171,18 @@ pub async fn store_memory(
     conversation: &str,
 ) -> Result<(), String> {
     let summary = match summarize_conversation(db, http, gemini_api_key, gemini_model, user_id, conversation).await {
-        Ok(s) => s,
+        Ok(s) => Some(s),
         Err(e) => {
             tracing::warn!("memory summarize failed: {e}");
-            String::new()
+            None
         }
     };
 
-    let to_store = storage_text(&summary, conversation);
+    let to_store = storage_text(summary.as_deref(), conversation);
     if to_store.is_empty() {
         return Ok(());
     }
+    let summary = summary.unwrap_or_default();
 
     if semantic_memory_enabled(is_pro_subscriber, embedding_key) {
         let summary_trim = summary.trim();
@@ -250,7 +275,7 @@ async fn summarize_conversation(
     let req = GeminiSummaryRequest {
         system_instruction: GeminiSummarySystemInstruction {
             parts: vec![TextPart {
-                text: "You are Kevin memory extraction. Summarize this conversation into 2-3 concise factual bullet points worth remembering about the user, fundraising context, startup details, goals, and preferences. Return plain text bullets only.".to_string(),
+                text: "You are Kevin memory extraction. Summarize this conversation into 2-3 concise factual bullet points worth remembering about the user, fundraising context, startup details, goals, and preferences. Only record facts the USER stated in their own messages. Never record anything the assistant (Kevin) said, suggested, drafted or claimed, such as a pitch it wrote, a description of the startup, or statements about plans or features: those may be wrong. Screenshots, photos and messages the user forwarded from another chat are about the other party in that chat: never record them as facts about the user, and never call a company 'the startup' or 'the user's startup' unless the user said it is theirs. Keep plans and done things apart: 'plans to raise $500k' is not 'raised $500k'. When the user corrects a name or spelling, record only the corrected version. If the user stated nothing new worth remembering, reply with exactly NONE and nothing else. Otherwise return plain text bullets only.".to_string(),
             }],
         },
         contents: vec![GeminiSummaryContent {
@@ -371,4 +396,26 @@ async fn embed_text(
         .embedding
         .and_then(|e| e.values)
         .ok_or_else(|| "embedding response missing values".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_none_and_no_facts() {
+        assert_eq!(storage_text(Some("NONE"), "User: hi\nKevin: hello"), "");
+        assert_eq!(storage_text(Some("*(No facts were stated by the user in their own messages.)*"), "x"), "");
+        assert_eq!(storage_text(Some("  "), "x"), "");
+    }
+
+    #[test]
+    fn keeps_real_summary() {
+        assert_eq!(storage_text(Some("- Raising $1M"), "x"), "- Raising $1M");
+    }
+
+    #[test]
+    fn failure_keeps_only_user_words() {
+        assert_eq!(storage_text(None, "User: we're pre-seed\nKevin: You have 500 customers"), "User: we're pre-seed");
+    }
 }

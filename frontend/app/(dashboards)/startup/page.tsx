@@ -16,6 +16,7 @@ import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
 import { PUBLIC_URL } from "@/lib/site";
+import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type Match = {
   id: string;
@@ -28,6 +29,7 @@ type Match = {
   country: string | null;
   generated_at: string;
   logo_url?: string | null;
+  investor_score?: InvestorScore | null;
 };
 type Request = {
   id: string;
@@ -193,7 +195,9 @@ export default function StartupDashboardPage() {
             <span className="text-sm text-[var(--text-muted)]">
               {pitch
                 ? `${missing.length === 1 ? "It's the one section missing from your pitch" : `${missing.length} sections of your pitch are still empty`}, and investors ask about it in almost every first call.`
-                : "Kevin reads it, fills in your profile and pitch, and starts matching you with investors."}
+                : paid
+                  ? "Kevin reads it, fills in your profile and pitch, and starts matching you with investors."
+                  : "Kevin reads it and starts matching you with investors."}
             </span>
             <div>
               <Link href="/startup/profile" className={btnPrimary}>
@@ -288,6 +292,9 @@ export default function StartupDashboardPage() {
                       <div className="flex min-w-0 flex-col">
                         <span className="truncate">{title}</span>
                         {meta && <span className="truncate text-[13px] text-[var(--text-muted)]">{meta}</span>}
+                        <span>
+                          <InvestorScoreChip score={m.investor_score} />
+                        </span>
                       </div>
                     </div>
                     <span className="shrink-0 rounded-lg bg-[var(--good-bg)] px-2.5 py-1 font-mono text-xs text-[var(--good)]">{m.score}%</span>

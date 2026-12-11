@@ -3,14 +3,19 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod app;
 mod auth;
 mod ai;
+mod ai_budget;
 mod alerts;
+mod channel;
+mod investor_score;
 mod cleanup;
 mod compliance;
 mod cost;
+mod deck_store;
 mod countries;
 mod crypto;
 mod email;
 mod identity;
+mod inbound;
 mod ipfs_snapshot;
 mod kevin_context;
 mod logo;
@@ -20,6 +25,7 @@ mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", route
 mod session_cookie;
 mod settings;
 mod state;
+mod voice;
 
 #[tokio::main]
 async fn main() {
@@ -43,6 +49,8 @@ async fn main() {
     let app = app::build_app(&settings, shared_state.clone());
     cleanup::start_cleanup_task(shared_state.clone());
     cleanup::start_kevin_suggestions_task(shared_state.clone());
+    routes::hello_triage::start_digest_task(shared_state.clone());
+    routes::uploads::start_deck_text_backfill(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
 
     let port = settings.port;

@@ -201,11 +201,12 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 
 | Feature | Free | Basic | Pro |
 |---|---|---|---|
-| Kevin messages/day | 20 (shared all channels) | 200 (shared all channels) | Unlimited |
+| Kevin messages/day | 20 (shared all channels) | No count: AI spend capped at 50% of net payment/month (`ai_budget.rs`), then Flash-Lite + 20/day | Same as Basic, stronger models |
 | Kevin matches/week | 1 | 10 | 25 (env; 0 = unlimited) |
 | Match cache refresh | 7 days | 6 hours | 6 hours |
-| Pitch deck | Permanent public IPFS | Permanent public IPFS | Permanent public IPFS |
-| Kevin imports deck into profile | No | Yes | Yes |
+| Pitch deck | Permanent, private encrypted storage; founder shows/hides it (since 2026-12-06) | same | same |
+| Kevin reads deck (chat + matching, `deck_text`) | Yes (since 2026-12-08) | Yes | Yes |
+| Kevin fills profile/pitch from deck | No | Yes | Yes |
 | Call Intelligence (incl. note-taker imports) | No | No | Yes (Pro only since 2026-11-05) |
 | Angel Score detail | Summary only | Full breakdown | Full breakdown |
 | Strong-match alerts | No | Yes | Yes |

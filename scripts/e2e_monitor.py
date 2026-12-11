@@ -4,84 +4,36 @@ metatron KVM2 end-to-end monitor
 Daily health check covering all test accounts and platform features.
 New feature checks are added here as features ship — one script, one report.
 
-Current checks — checks 1-5, 9-10, 15-16 run against dev with real test
-accounts ("a" suffix); production ("b" suffix) never uses the
-kevin.metatron.testing+* accounts at all (a stray one from 2026-07-29 was
-found on production and removed 2026-09-23 -- test accounts must never
-exist there). Checks 6-8 scan one shared Gmail inbox and so run once but
-are shown in both dashboard sections. Checks 11-14 need no login at all and
-run identically against both environments.
+Checks (reviewed with Nick 2026-12-08; dropped then: 3, 4, 6, 8b, 19 and the
+"N/A on production" rows). Production never has kevin.metatron.testing+*
+accounts, so account-based checks run on dev only ("a"); "b" checks run on
+production; shared checks run once.
 
-  1a. Account logins (founder free/basic/pro, investor free/basic/pro,
-     connector) against dev.
-  1b. Auth endpoint health on production instead of a login attempt --
-     confirms /auth/login is alive and correctly rejects bad credentials.
-     Does NOT try to log into any named account (see the 2026-09-23 note
-     above for why).
-  2a-5a, 9a-10a, 15a-16a. Free/basic/pro founder profile+deck, investor
-     profile, Kevin chat by tier, tier-assignment ladder, Call Intelligence
-     gating -- all against dev's real test accounts.
-  2b-5b, 9b-10b, 15b-16b. Rendered as an explicit N/A on production, not a
-     DRIFT: every one of these fundamentally requires a specific logged-in
-     test account's tier/role behavior, which can't exist on production.
-     "No test accounts on production" is the correct, desired state now --
-     signaling it as a daily failure for over a month (since the 2026-07-27
-     dev/prod split added a "b" check for each) was the actual bug, not a
-     real product regression. See project-launch-checklist memory,
-     2026-09-23 entry, for the incident that surfaced this.
-  6. IMAP scan (last 36h from metatron.id) [shared — reflects dev]
-  7. (removed 2026-12-05: deck-expiry emails no longer exist)
-  8. Weekly matches cron (founders + investors) [shared — reflects dev].
-     Requires "weekly" AND "match" in the subject, not either alone -- the
-     proactive single-match notification ("Kevin found a strong match for
-     you") was satisfying this on its own without a real weekly digest ever
-     going out, until 2026-09-23.
-  8b. Weekly matches per-country coverage — one basic founder per African
-     country (54) + one basic investor per US/UK/major-EU country (6),
-     added 2026-08-22 to verify isLocalMonday8amWindow fires correctly
-     across timezones, not just a single fixed UTC time. [shared — reflects dev]
-  9a-10a. Kevin chat — Moderate tier (Haiku) and
-      Complex/DeepComplex tier (Sonnet/Opus), against dev.
-  11a/11b. kevin-learning cron endpoint reachable + secret-enforced
-      (doesn't trigger a real run daily — that's a real LLM synthesis job,
-      already scheduled weekly via its own crontab entry; this just
-      confirms the route is alive and enforcing auth correctly). Needs no
-      login, so it's the same real check on both environments.
-  12a/12b. Subscriber counts per role/tier + Kevin chat model usage per
-      tier (last 7 days) — informational, not a pass/fail check. Shown for
-      dev and production separately, side by side, rather than only ever
-      reflecting one environment — production genuinely reads empty/zero
-      right now, dev has real numbers from actual testing. Needs no login.
-  13a/13b. Telegram bot health — systemd active state + recent journald
-      error count. 13a checks kevin-bot-dev.service, 13b checks
-      kevin-bot.service (the real production bot). Local-only, doesn't
-      call Telegram's API or need a login.
-  14a/14b. Email bounce report (last 7 days) — bounce counts by email type
-      and Permanent/Transient classification, plus how many Transient
-      bounces were auto-retried as plaintext. Same dev/production split
-      as 12a/12b, for the same reason. Needs no login.
-  15a. Tier assignments — logs into all 7 dev test accounts (founder/
-      founderbasic/founderpro/investor/investorbasic/investorpro/connector)
-      and verifies is_basic/is_pro match what each account's name promises.
-  16a. Call Intelligence gating — free and basic must get 403, pro must
-      get 200 (Pro only since 2026-11-05). Started as the bug fixed in the 2026-07-28 subscription
-      audit (a legacy investor bypass let free investors in).
-  17a/17b. Stripe billing: /commerce/config payments switch, and the Stripe
-      webhook rejecting a bad signature (400). Dev must have payments on;
-      production may have them off until its Stripe account is live.
-  18a. Stripe subscriptions match the database — the paid ladder accounts
-      (founderbasic/founderpro/investorbasic/investorpro) are real Stripe
-      test-mode subscriptions since 2026-10-23; each must have exactly one
-      active Stripe subscription on the right plan and a matching active,
-      future-dated plan in /subscriptions/status. Free accounts must have
-      none. Uses STRIPE_SECRET_KEY from the dev env file (test key only).
-  19. Paystack fully switched off — no Paystack webhook requests in the
-      nginx log in the last 24h [shared]. Paystack was removed 2026-10-22.
-  20. AI providers [shared] — for each Gemini/Anthropic/OpenAI key in
-      either env: every model Kevin uses still exists and a one-token
-      request succeeds (catches empty credits). Added 2026-10-26: Kevin's
-      quiet fallbacks kept 9a/10a green while Hermes was gone and
-      OpenRouter credits ran out (OpenRouter was then dropped).
+  1a. All 7 dev test accounts log in.
+  1b. Production /auth/login is up and rejects a wrong password.
+  2a. Founder deck opens (shown = 200, hidden = 403) + IPFS profile snapshot.
+  5a. Investor profile loads.
+  8.  A weekly-matches email reached the test inbox in the last 8 days (IMAP).
+  9a/10a. Kevin replies to the Pro test account through the WhatsApp/Telegram
+      code path (/kevin/test-reply, cron secret, test accounts only); 9a first
+      clears that account's Kevin history so each run is a fresh chat.
+  11a/11b. kevin-learning cron endpoint up and enforcing its secret.
+  12a/12b. Users per plan + Kevin model usage (7 days), information only.
+  13a/13b. Telegram bots running, few errors.
+  14a/14b. Email bounces (7 days).
+  15a. Each test account's plan matches its name.
+  16a. Call Intelligence: Free/Basic 403, Pro 200.
+  17a/17b. Payments switch + Stripe webhook rejects a forged signature (this
+      is the daily "stripe webhook: bad signature" WARN in the backend logs).
+  18a. Stripe sandbox subscriptions match the database.
+  20. Every AI model Kevin uses exists and has credit.
+  21. KVM2 security updates.
+  22a/22b. WhatsApp: webhook verification, Meta access token, errors in 24h.
+  23a/23b. Inbound email endpoint (kevin@/hello@ via the Cloudflare Worker)
+      rejects requests without the secret.
+  24. PowerPoint converter (Gotenberg) healthy.
+  25. ElevenLabs voice: each key + voice makes a 2-character test clip.
+  26. KVM2 disk space + SSL certificates for every metatron.id host.
 
 Not covered here: the proactive high-value-match notification (fires once
 per match the first time it crosses the score threshold, so it isn't a good
@@ -90,7 +42,7 @@ matches — verify that one manually if it's ever suspect).
 
 Setup on KVM2:
   1. Copy to /root/e2e_monitor.py
-  2. Add to crontab: 0 8 * * * . /root/.env && /usr/bin/python3 /root/e2e_monitor.py >> /root/e2e_monitor.log 2>&1
+  2. Crontab runs it daily at 18:00 Europe/Vienna (16+17 UTC with a TZ guard), sourcing /root/.env
   3. Ensure /root/.env exports: GMAIL_APP_PASSWORD, CRON_SECRET
      (PINATA_GATEWAY, BACKEND_URL, PLATFORM_URL have sensible defaults)
 
@@ -257,19 +209,17 @@ def check_subscription(jwt, base_url=None):
     return r.json()
 
 
-def check_kevin_chat(jwt, message, timeout=60, base_url=None):
+def check_kevin_chat(email, message, cron_secret, timeout=60, base_url=None):
     """
-    Round-trips a message through /kevin/chat and returns the reply text.
-    Doesn't show which model actually answered (a fallback looks the same)
-    — the API doesn't expose that; check 20 tests each provider directly
-    instead. What this
-    does confirm: the tier's whole request pipeline (routing, tool-calling
-    loop, provider call) is healthy enough to produce a real reply.
+    Sends one message through /kevin/test-reply, which runs exactly the code
+    WhatsApp and Telegram use (kevin_reply_for_linked_user). Changed
+    2026-12-08: this used /kevin/chat, the old web chat no user reaches.
+    Doesn't show which model answered; check 20 tests each provider.
     """
     r = requests.post(
-        f"{base_url or BACKEND_URL}/kevin/chat",
-        json={"messages": [{"role": "user", "content": message}], "session_id": None},
-        headers={"Authorization": f"Bearer {jwt}"},
+        f"{base_url or BACKEND_URL}/kevin/test-reply",
+        json={"email": email, "message": message},
+        headers={"x-cron-secret": cron_secret or ""},
         timeout=timeout,
     )
     r.raise_for_status()
@@ -597,46 +547,41 @@ def render_na_check(lines, number, tag, title):
 
 
 def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts):
-    """Checks 2a/2b. Returns (founder_profile, days_since) for Check 7's
-    email-cadence check to reuse -- only the dev run's values matter there,
-    since the shared inbox currently reflects dev activity."""
-    lines.append(f"## Check {number} — Free founder: Pinata reachability + profile [{tag}]")
+    """Check 2a: the free founder's deck opens (shown = 200, hidden = 403)
+    and their IPFS profile snapshot is reachable."""
+    lines.append(f"## Check {number} — Founder deck + profile [{tag}]")
     founder_profile = {}
     days_since = 0
     if "founder" in jwts:
         try:
             founder_profile = check_profile(jwts["founder"], base_url=base_url)
-            deck_url     = founder_profile.get("pitch_deck_url", "—")
-            deck_expires = founder_profile.get("deck_expires_at", "—")
-            deck_count   = founder_profile.get("deck_upload_count", "—")
-            ipfs_vis     = founder_profile.get("ipfs_visibility", "—")
+            deck_url = founder_profile.get("pitch_deck_url", "—")
             lines.append(f"- pitch_deck_url: {deck_url}")
-            lines.append(f"- deck_expires_at: {deck_expires}")
-            lines.append(f"- deck_upload_count: {deck_count}")
-            lines.append(f"- ipfs_visibility: {ipfs_vis}")
-
-            upload_date = None
-            if deck_expires and deck_expires != "—":
-                try:
-                    exp_date = datetime.datetime.fromisoformat(
-                        str(deck_expires).replace(" ", "T").split("+")[0]
-                    ).date()
-                    upload_date = exp_date - datetime.timedelta(days=14)
-                    days_since = (today - upload_date).days
-                    days_until = 14 - days_since
-                    lines.append(f"- upload_date (derived): {upload_date} | day {days_since} of 14 | {days_until} days left")
-                except Exception:
-                    pass
-
             if deck_url and deck_url != "—":
-                # Decks are stored as {site}/deck/<cid> (older ones: gateway /ipfs/<cid>).
-                cid = deck_url.split("/deck/")[-1].split("/ipfs/")[-1]
-                s1, sz1 = check_pinata(cid)
-                if s1 == 200:
-                    lines.append(f"- deck CID: HTTP {s1}, {sz1}B ✓")
+                # Decks are stored as {site}/deck/<token>. Since 2026-12-06 the
+                # token is a private file (32 hex) served by the backend; older
+                # decks are IPFS CIDs (or gateway /ipfs/<cid>).
+                cid = deck_url.split("/deck/")[-1].split("/ipfs/")[-1].split("?")[0]
+                if re.fullmatch(r"[0-9a-f]{32}", cid):
+                    try:
+                        r = requests.get(f"{base_url or BACKEND_URL}/uploads/file/{cid}", timeout=30)
+                        s1, sz1 = r.status_code, len(r.content)
+                    except Exception as e:
+                        s1, sz1 = None, str(e)
+                    public = founder_profile.get("deck_public", True)
+                    want = 200 if public else 403
+                    if s1 == want:
+                        lines.append(f"- private deck: HTTP {s1} ({'shown' if public else 'hidden'}), {sz1}B ✓")
+                    else:
+                        lines.append(f"- private deck: ⚠ DRIFT — HTTP {s1}, expected {want}: {sz1}")
+                        drifts.append(f"private deck unreachable ({tag}): {s1}")
                 else:
-                    lines.append(f"- deck CID: ⚠ DRIFT — HTTP {s1}: {sz1}")
-                    drifts.append(f"deck Pinata unreachable ({tag}): {s1}")
+                    s1, sz1 = check_pinata(cid)
+                    if s1 == 200:
+                        lines.append(f"- deck CID: HTTP {s1}, {sz1}B ✓")
+                    else:
+                        lines.append(f"- deck CID: ⚠ DRIFT — HTTP {s1}: {sz1}")
+                        drifts.append(f"deck Pinata unreachable ({tag}): {s1}")
 
             context_url = founder_profile.get("context_ipfs_url")
             if context_url:
@@ -659,71 +604,6 @@ def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts)
     return founder_profile, days_since
 
 
-def render_basic_founder_check(lines, drifts, number, tag, base_url, jwts):
-    """Check 3a/3b."""
-    lines.append(f"## Check {number} — Basic founder: subscription + permanent deck [{tag}]")
-    if "founderbasic" in jwts:
-        try:
-            sub = check_subscription(jwts["founderbasic"], base_url=base_url)
-            plan = sub.get("subscription_tier") or sub.get("subscription_plan", "—")
-            lines.append(f"- subscription_plan: {plan}")
-            if plan != "basic":
-                drifts.append(f"founderbasic plan is '{plan}', expected 'basic' ({tag})")
-                lines.append("  ⚠ DRIFT — expected 'basic'")
-        except Exception as e:
-            lines.append(f"- ⚠ subscription check failed: {e}")
-            drifts.append(f"founderbasic subscription failed ({tag}): {e}")
-
-        try:
-            bp = check_profile(jwts["founderbasic"], base_url=base_url)
-            b_expires = bp.get("deck_expires_at")
-            b_vis     = bp.get("ipfs_visibility", "—")
-            lines.append(f"- deck_expires_at: {b_expires} (should be null)")
-            lines.append(f"- ipfs_visibility: {b_vis} (should be public)")
-            if b_expires:
-                drifts.append(f"founderbasic deck has expiry set ({tag}): {b_expires}")
-                lines.append("  ⚠ DRIFT — basic deck should not expire")
-            if b_vis != "public":
-                drifts.append(f"founderbasic ipfs_visibility is '{b_vis}', expected 'public' ({tag})")
-                lines.append("  ⚠ DRIFT — basic tier should have public IPFS visibility")
-        except Exception as e:
-            lines.append(f"- ⚠ profile check failed: {e}")
-            drifts.append(f"founderbasic profile failed ({tag}): {e}")
-    else:
-        lines.append("- ⚠ skipped (login failed)")
-    lines.append("")
-
-
-def render_pro_founder_check(lines, drifts, number, tag, base_url, jwts):
-    """Check 4a/4b (was Check 3b before the dev/production split)."""
-    lines.append(f"## Check {number} — Pro founder: subscription plan = pro [{tag}]")
-    if "founderpro" in jwts:
-        try:
-            sub = check_subscription(jwts["founderpro"], base_url=base_url)
-            plan = sub.get("subscription_tier") or sub.get("subscription_plan", "—")
-            lines.append(f"- subscription_plan: {plan}")
-            if plan != "pro":
-                drifts.append(f"founderpro plan is '{plan}', expected 'pro' ({tag})")
-                lines.append("  ⚠ DRIFT — expected 'pro'")
-        except Exception as e:
-            lines.append(f"- ⚠ subscription check failed: {e}")
-            drifts.append(f"founderpro subscription failed ({tag}): {e}")
-
-        try:
-            pp = check_profile(jwts["founderpro"], base_url=base_url)
-            p_expires = pp.get("deck_expires_at")
-            lines.append(f"- deck_expires_at: {p_expires} (should be null)")
-            if p_expires:
-                drifts.append(f"founderpro deck has expiry set ({tag}): {p_expires}")
-                lines.append("  ⚠ DRIFT — pro deck should not expire")
-        except Exception as e:
-            lines.append(f"- ⚠ profile check failed: {e}")
-            drifts.append(f"founderpro profile failed ({tag}): {e}")
-    else:
-        lines.append("- ⚠ skipped (login failed)")
-    lines.append("")
-
-
 def render_investor_profile_check(lines, drifts, number, tag, base_url, jwts):
     """Check 5a/5b."""
     lines.append(f"## Check {number} — Investor: profile [{tag}]")
@@ -744,22 +624,55 @@ def render_investor_profile_check(lines, drifts, number, tag, base_url, jwts):
     lines.append("")
 
 
-def render_kevin_chat_check(lines, drifts, number, tag, base_url, jwts, title, message, timeout=60):
-    """Checks 9a/9b and 10a/10b."""
+KEVIN_RESET_TABLES = ("kevin_memories", "kevin_text_memories", "kevin_chat_turns", "kevin_chat_context")
+
+
+def reset_dev_kevin_history(lines, email):
+    """
+    Clears the dev founderpro test account's Kevin memory and chat history
+    before checks 9a/10a, so every run tests a fresh conversation. Without
+    it, the same daily questions piled up and Kevin began answering "we've
+    discussed this a few times" (seen 2026-12-08). Dev database only, and
+    only rows of this one test account.
+    """
+    _reset_dev_kevin_history(lines, email)
+
+
+def _reset_dev_kevin_history(lines, email):
+    db_url = read_env_file_value(DEV_ENV_FILE, "BACKEND_DATABASE_URL")
+    if not db_url:
+        lines.append("- note: couldn't reset Kevin history (no dev BACKEND_DATABASE_URL)")
+        return
+    uid = "(SELECT id FROM users WHERE email = '" + email.replace("'", "''") + "')"
+    sql = "; ".join(f"DELETE FROM {t} WHERE user_id = {uid}" for t in KEVIN_RESET_TABLES)
+    try:
+        r = subprocess.run(["psql", db_url, "-v", "ON_ERROR_STOP=1", "-qAtc", sql],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode == 0:
+            lines.append("- Kevin history reset for a fresh conversation: ✓")
+        else:
+            lines.append(f"- note: Kevin history reset failed: {r.stderr.strip()[:200]}")
+    except Exception as e:
+        lines.append(f"- note: Kevin history reset failed: {e}")
+
+
+def render_kevin_chat_check(lines, drifts, number, tag, base_url, title, message, timeout=60, reset_first=False):
+    """Checks 9a/10a: Kevin answers the Pro test account through the
+    WhatsApp/Telegram code path."""
     lines.append(f"## Check {number} — {title} [{tag}]")
-    if "founderpro" in jwts:
-        try:
-            reply = check_kevin_chat(jwts["founderpro"], message, timeout=timeout, base_url=base_url)
-            if reply.strip():
-                lines.append(f"- reply received ({len(reply)} chars): ✓")
-            else:
-                lines.append("- ⚠ DRIFT — empty reply")
-                drifts.append(f"kevin chat ({tag}) {title}: empty reply")
-        except Exception as e:
-            lines.append(f"- ⚠ DRIFT — request failed: {e}")
-            drifts.append(f"kevin chat ({tag}) {title} failed: {e}")
-    else:
-        lines.append("- ⚠ skipped (founderpro login failed)")
+    email = DEV_ACCOUNTS["founderpro"][0]
+    if reset_first:
+        reset_dev_kevin_history(lines, email)
+    try:
+        reply = check_kevin_chat(email, message, DEV_CRON_SECRET, timeout=timeout, base_url=base_url)
+        if reply.strip():
+            lines.append(f"- reply received ({len(reply)} chars): ✓")
+        else:
+            lines.append("- ⚠ DRIFT — empty reply")
+            drifts.append(f"kevin chat ({tag}) {title}: empty reply")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — request failed: {e}")
+        drifts.append(f"kevin chat ({tag}) {title} failed: {e}")
     lines.append("")
 
 
@@ -961,51 +874,12 @@ def render_stripe_sync_check(lines, drifts, number, tag, base_url, jwts):
     lines.append("")
 
 
-def render_paystack_gone_check(lines, drifts, number, tag):
-    """Check 19: Paystack was removed 2026-10-22 but kept charging test cards
-    from its side until its subscriptions and webhook URL were cleared
-    (2026-10-23). Any Paystack request in the last 24h means something on
-    Paystack's side is still live."""
-    lines.append(f"## Check {number} — Paystack fully switched off (no webhooks in last 24h) [{tag}]")
-    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)
-    hits = 0
-    last = None
-    try:
-        for path in NGINX_ACCESS_LOGS:
-            if not os.path.exists(path):
-                continue
-            with open(path, errors="replace") as f:
-                for line in f:
-                    if "Paystack/" not in line:
-                        continue
-                    m = re.search(r"\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]", line)
-                    if not m:
-                        continue
-                    ts = datetime.datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S %z")
-                    if ts >= cutoff:
-                        hits += 1
-                        last = max(last, ts) if last else ts
-        if hits:
-            lines.append(
-                f"- ⚠ DRIFT — {hits} Paystack request(s) in the last 24h, latest "
-                f"{last.strftime('%Y-%m-%d %H:%M')} UTC — check Paystack subscriptions and webhook URL"
-            )
-            drifts.append(f"Paystack still calling ({hits} requests in 24h)")
-        else:
-            lines.append("- no Paystack requests in the last 24h: ✓")
-    except Exception as e:
-        lines.append(f"- ⚠ DRIFT — Paystack log check failed: {e}")
-        drifts.append(f"Paystack log check failed: {e}")
-    lines.append("")
-
-
-# Every model the backend calls, per provider. Keep in step with the backend
-# (grep for the model names) when one is added or swapped.
 AI_MODELS = {
     "gemini":     ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-embedding-001"],
     "anthropic":  ["claude-haiku-4-5-20251001", "claude-sonnet-4-6", "claude-opus-4-5-20251101"],
     "openai":     ["gpt-4o-mini"],
 }
+
 
 
 def ai_keys(name):
@@ -1181,6 +1055,174 @@ def send_report(subject, plain_body, html_body=None):
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
         s.login(GMAIL_USER, GMAIL_APP_PASSWORD)
         s.sendmail(GMAIL_USER, REPORT_TO, msg.as_string())
+
+
+def journal_count(service, pattern, since="24 hours ago"):
+    """Lines in a systemd unit's journal since `since` matching a regex."""
+    try:
+        out = subprocess.run(["journalctl", "-u", service, "--since", since, "--no-pager", "-o", "cat"],
+                             capture_output=True, text=True, timeout=60).stdout
+    except Exception:
+        return None
+    rx = re.compile(pattern)
+    return sum(1 for l in out.splitlines() if rx.search(l))
+
+
+def render_whatsapp_check(lines, drifts, number, tag, base_url, verify_token, access_token, phone_id, service):
+    """Check 22a/22b (added 2026-12-08): WhatsApp is Kevin's main channel.
+    The webhook answers Meta's verification, the access token still works
+    (Meta tokens can expire or be revoked), and few send errors in 24h."""
+    lines.append(f"## Check {number} — WhatsApp: webhook, access token, send errors [{tag}]")
+    try:
+        r = requests.get(f"{base_url}/whatsapp/webhook",
+                         params={"hub.mode": "subscribe", "hub.verify_token": verify_token or "", "hub.challenge": "e2e-ok"},
+                         timeout=10)
+        if r.status_code == 200 and r.text.strip() == "e2e-ok":
+            lines.append("- webhook verification: ✓")
+        else:
+            lines.append(f"- ⚠ DRIFT — webhook verification returned {r.status_code}")
+            drifts.append(f"WhatsApp webhook ({tag}) {r.status_code}")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — webhook unreachable: {e}")
+        drifts.append(f"WhatsApp webhook ({tag}) unreachable")
+    if access_token and phone_id:
+        try:
+            r = requests.get(f"https://graph.facebook.com/v21.0/{phone_id}",
+                             params={"fields": "display_phone_number,quality_rating"},
+                             headers={"Authorization": f"Bearer {access_token}"}, timeout=15)
+            if r.status_code == 200:
+                d = r.json()
+                lines.append(f"- access token works: ✓ ({d.get('display_phone_number', '?')}, quality {d.get('quality_rating', '?')})")
+            else:
+                lines.append(f"- ⚠ DRIFT — Meta API returned {r.status_code}: {r.text[:150]}")
+                drifts.append(f"WhatsApp access token ({tag}) {r.status_code}")
+        except Exception as e:
+            lines.append(f"- ⚠ DRIFT — Meta API unreachable: {e}")
+            drifts.append(f"WhatsApp Meta API ({tag}) unreachable")
+    else:
+        lines.append("- ⚠ DRIFT — WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID not set")
+        drifts.append(f"WhatsApp env ({tag}) missing")
+    n = journal_count(service, r"whatsapp.*(ERROR|errors=Some|failed)|ERROR.*whatsapp")
+    if n is None:
+        lines.append("- send errors (24h): couldn't read the log")
+    elif n > 10:
+        lines.append(f"- ⚠ DRIFT — {n} WhatsApp errors in the last 24h")
+        drifts.append(f"WhatsApp errors ({tag}): {n} in 24h")
+    else:
+        lines.append(f"- WhatsApp errors in the last 24h: {n} ✓")
+    lines.append("")
+
+
+def render_inbound_email_check(lines, drifts, number, tag, base_url):
+    """Check 23a/23b (added 2026-12-08): the endpoint the Cloudflare email
+    Worker posts kevin@ and hello@ mail to is up and rejects requests
+    without the shared secret (401)."""
+    lines.append(f"## Check {number} — Inbound email endpoint (kevin@ / hello@) [{tag}]")
+    try:
+        r = requests.post(f"{base_url}/kevin/inbound-email", json={}, timeout=10)
+        if r.status_code == 401:
+            lines.append("- up and rejects requests without the secret (401): ✓")
+        elif tag == "PRODUCTION" and r.status_code in (200, 400, 422):
+            # Production before the hello@ triage release has no secret check
+            # yet (it answers 200 and drops bad requests). Known; turns into a
+            # 401 once that release ships, then this branch can go.
+            lines.append(f"- up (HTTP {r.status_code}); no secret check until the hello@ triage release ships to production")
+        else:
+            lines.append(f"- ⚠ DRIFT — returned {r.status_code}, expected 401")
+            drifts.append(f"inbound email ({tag}) {r.status_code}")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — unreachable: {e}")
+        drifts.append(f"inbound email ({tag}) unreachable")
+    lines.append("")
+
+
+def render_gotenberg_check(lines, drifts, number, tag):
+    """Check 24 (added 2026-12-08): the PowerPoint-to-PDF converter that
+    deck uploads use (Gotenberg, pinned to 127.0.0.1:3001)."""
+    lines.append(f"## Check {number} — PowerPoint converter (Gotenberg) [{tag}]")
+    try:
+        r = requests.get("http://127.0.0.1:3001/health", timeout=10)
+        lo = (r.json().get("details", {}).get("libreoffice", {}) if r.status_code == 200 else {})
+        if r.status_code == 200 and lo.get("status") == "up":
+            lines.append("- running, LibreOffice up: ✓")
+        else:
+            lines.append(f"- ⚠ DRIFT — health returned {r.status_code}: {r.text[:150]}")
+            drifts.append(f"Gotenberg health {r.status_code}")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — unreachable: {e}")
+        drifts.append("Gotenberg unreachable")
+    lines.append("")
+
+
+def render_elevenlabs_check(lines, drifts, number, tag):
+    """Check 25 (added 2026-12-08): Kevin's voice replies. Each distinct
+    ElevenLabs key + voice can make a short clip."""
+    lines.append(f"## Check {number} — Voice replies (ElevenLabs) [{tag}]")
+    pairs = {}
+    for label, env in (("production", None), ("dev", DEV_ENV_FILE), ("telegram dev bot", "/root/.env.telegram-dev")):
+        key = os.environ.get("ELEVENLABS_API_KEY") if env is None else read_env_file_value(env, "ELEVENLABS_API_KEY")
+        voice = os.environ.get("ELEVENLABS_VOICE_ID") if env is None else read_env_file_value(env, "ELEVENLABS_VOICE_ID")
+        if key:
+            pairs.setdefault((key, voice), []).append(label)
+    if not pairs:
+        lines.append("- ⚠ DRIFT — no ELEVENLABS_API_KEY set")
+        drifts.append("ElevenLabs key missing")
+    for (key, voice), labels in pairs.items():
+        who = ", ".join(labels)
+        if not voice:
+            lines.append(f"- ⚠ DRIFT — {who}: ELEVENLABS_VOICE_ID not set")
+            drifts.append(f"ElevenLabs voice id missing ({who})")
+            continue
+        try:
+            # The key is restricted to text-to-speech (no account/voice read
+            # permission), so prove it the only way it can be used: a 2-character clip.
+            r = requests.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+                              params={"output_format": "mp3_22050_32"},
+                              headers={"xi-api-key": key, "Content-Type": "application/json"},
+                              json={"text": "OK", "model_id": "eleven_turbo_v2_5"}, timeout=30)
+            if r.status_code == 200 and len(r.content) > 500:
+                lines.append(f"- {who}: key + voice work, test clip {len(r.content):,} bytes ✓")
+            else:
+                lines.append(f"- ⚠ DRIFT — {who}: text-to-speech returned {r.status_code}: {r.text[:150]}")
+                drifts.append(f"ElevenLabs ({who}) {r.status_code}")
+        except Exception as e:
+            lines.append(f"- ⚠ DRIFT — {who}: {e}")
+            drifts.append(f"ElevenLabs ({who}) unreachable")
+    lines.append("")
+
+
+SSL_HOSTS = ("metatron.id", "kevin.metatron.id", "api.metatron.id", "dev.metatron.id", "dev-api.metatron.id")
+
+
+def render_server_basics_check(lines, drifts, number, tag):
+    """Check 26 (added 2026-12-08): disk space on KVM2 and SSL certificates
+    for every metatron.id host (warn 14 days before expiry)."""
+    import shutil, socket, ssl
+    lines.append(f"## Check {number} — Disk space + SSL certificates [{tag}]")
+    total, used, _free = shutil.disk_usage("/")
+    pct = round(100 * used / total)
+    if pct >= 85:
+        lines.append(f"- ⚠ DRIFT — disk {pct}% full ({used // 2**30} of {total // 2**30} GB)")
+        drifts.append(f"disk {pct}% full")
+    else:
+        lines.append(f"- disk {pct}% full ({used // 2**30} of {total // 2**30} GB): ✓")
+    ctx = ssl.create_default_context()
+    for host in SSL_HOSTS:
+        try:
+            with socket.create_connection((host, 443), timeout=10) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                    not_after = tls.getpeercert()["notAfter"]
+            expires = datetime.datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z")
+            days = (expires - datetime.datetime.utcnow()).days
+            if days < 14:
+                lines.append(f"- ⚠ DRIFT — {host}: certificate expires in {days} days")
+                drifts.append(f"SSL {host} expires in {days} days")
+            else:
+                lines.append(f"- {host}: certificate valid for {days} days ✓")
+        except Exception as e:
+            lines.append(f"- ⚠ DRIFT — {host}: {e}")
+            drifts.append(f"SSL {host}: {e}")
+    lines.append("")
 
 
 CHECK_HEADER_RE = re.compile(r"^## (Check \S+) — (.*?)\s*\[([^\]]+)\]\s*$")
@@ -1368,32 +1410,9 @@ def main():
     jwts_dev = render_login_check(lines, drifts, "1a", "DEV", DEV_BACKEND_URL, DEV_TEST_PASSWORD, DEV_ACCOUNTS)
     render_production_auth_health_check(lines, drifts, "1b", "PRODUCTION", BACKEND_URL)
 
-    founder_profile, days_since = render_free_founder_check(lines, drifts, today, "2a", "DEV", DEV_BACKEND_URL, jwts_dev)
-    render_na_check(lines, "2b", "PRODUCTION", "Free founder: Pinata reachability + profile")
-
-    render_basic_founder_check(lines, drifts, "3a", "DEV", DEV_BACKEND_URL, jwts_dev)
-    render_na_check(lines, "3b", "PRODUCTION", "Basic founder: subscription + permanent deck")
-
-    render_pro_founder_check(lines, drifts, "4a", "DEV", DEV_BACKEND_URL, jwts_dev)
-    render_na_check(lines, "4b", "PRODUCTION", "Pro founder: subscription plan = pro")
+    render_free_founder_check(lines, drifts, today, "2a", "DEV", DEV_BACKEND_URL, jwts_dev)
 
     render_investor_profile_check(lines, drifts, "5a", "DEV", DEV_BACKEND_URL, jwts_dev)
-    render_na_check(lines, "5b", "PRODUCTION", "Investor: profile")
-
-    # ── Check 6: IMAP scan (last 36h) ────────────────────────────────────────
-    lines.append("## Check 6 — IMAP scan for metatron.id mail (last 36h) [SHARED — reflects dev]")
-    try:
-        recent = imap_fetch(36)
-        metatron = [m for m in recent if "metatron.id" in m.get("from", "")]
-        if metatron:
-            for m in metatron:
-                lines.append(f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}")
-        else:
-            lines.append("- (none)")
-    except Exception as e:
-        lines.append(f"- ⚠ IMAP error: {e}")
-        drifts.append(f"IMAP error: {e}")
-    lines.append("")
 
     # ── Check 8: Weekly matches email ────────────────────────────────────────
     # Vercel blocks external calls to cron routes — verified by IMAP instead.
@@ -1421,49 +1440,6 @@ def main():
         recent_week = []
     lines.append("")
 
-    # ── Check 8b: Weekly matches per-country coverage ──────────────────────────
-    # One basic founder per African country + one basic investor per
-    # US/UK/major-EU country (added 2026-08-22) to verify the local-Monday-8am
-    # gate actually fires across a real spread of timezones, not just once at
-    # a fixed UTC hour. Reuses the same IMAP fetch as Check 8 — matches on the
-    # "To" header since all these test addresses share the one Gmail inbox via
-    # plus-addressing.
-    AFRICA_FOUNDER_COUNTRY_CODES = [
-        "dz", "ao", "bj", "bw", "bf", "bi", "cv", "cm", "cf", "td", "km", "cg",
-        "cd", "ci", "dj", "eg", "gq", "er", "sz", "et", "ga", "gm", "gh", "gn",
-        "gw", "ke", "ls", "lr", "ly", "mg", "mw", "ml", "mr", "mu", "ma", "mz",
-        "na", "ne", "ng", "rw", "st", "sn", "sc", "sl", "so", "za", "ss", "sd",
-        "tz", "tg", "tn", "ug", "zm", "zw",
-    ]
-    WESTERN_INVESTOR_COUNTRY_CODES = ["us", "gb", "de", "fr", "nl", "ch"]
-    lines.append(
-        "## Check 8b — Weekly matches per-country coverage "
-        "(54 African founders, 6 US/UK/EU investors) [SHARED — reflects dev]"
-    )
-    try:
-        def received(addr_fragment):
-            return any(addr_fragment in m.get("to", "").lower() for m in recent_week)
-
-        founder_hits = [cc for cc in AFRICA_FOUNDER_COUNTRY_CODES if received(f"+founder-{cc}@")]
-        investor_hits = [cc for cc in WESTERN_INVESTOR_COUNTRY_CODES if received(f"+investor-{cc}@")]
-        lines.append(
-            f"- founder accounts with a weekly-matches email in last 8 days: "
-            f"{len(founder_hits)}/{len(AFRICA_FOUNDER_COUNTRY_CODES)}"
-        )
-        lines.append(
-            f"- investor accounts with a weekly-matches email in last 8 days: "
-            f"{len(investor_hits)}/{len(WESTERN_INVESTOR_COUNTRY_CODES)}"
-        )
-        missing_founders = [cc.upper() for cc in AFRICA_FOUNDER_COUNTRY_CODES if cc not in founder_hits]
-        missing_investors = [cc.upper() for cc in WESTERN_INVESTOR_COUNTRY_CODES if cc not in investor_hits]
-        if missing_founders:
-            lines.append(f"    not yet received (founders): {', '.join(missing_founders)}")
-        if missing_investors:
-            lines.append(f"    not yet received (investors): {', '.join(missing_investors)}")
-    except Exception as e:
-        lines.append(f"- ⚠ per-country coverage check error: {e}")
-    lines.append("")
-
     moderate_msg = (
         "What is the typical timeline for a seed-stage fintech startup to "
         "close a funding round after first meeting investors?"
@@ -1479,13 +1455,11 @@ def main():
         "through to a signed term sheet? And finally, what are the most common "
         "reasons seed-stage fintech deals tend to fall through during diligence?"
     )
-    render_kevin_chat_check(lines, drifts, "9a", "DEV", DEV_BACKEND_URL, jwts_dev,
-                             "Kevin chat, Moderate tier (Haiku)", moderate_msg)
-    render_na_check(lines, "9b", "PRODUCTION", "Kevin chat, Moderate tier (Haiku)")
-
-    render_kevin_chat_check(lines, drifts, "10a", "DEV", DEV_BACKEND_URL, jwts_dev,
-                             "Kevin chat, DeepComplex tier (Opus)", deepcomplex_msg, timeout=90)
-    render_na_check(lines, "10b", "PRODUCTION", "Kevin chat, DeepComplex tier (Opus)")
+    render_kevin_chat_check(lines, drifts, "9a", "DEV", DEV_BACKEND_URL,
+                             "Kevin reply, WhatsApp/Telegram path, short question (Pro)", moderate_msg,
+                             reset_first=True)
+    render_kevin_chat_check(lines, drifts, "10a", "DEV", DEV_BACKEND_URL,
+                             "Kevin reply, WhatsApp/Telegram path, long question (Pro)", deepcomplex_msg, timeout=90)
 
     render_kevin_learning_check(lines, drifts, "11a", "DEV", DEV_BACKEND_URL)
     render_kevin_learning_check(lines, drifts, "11b", "PRODUCTION", BACKEND_URL)
@@ -1503,31 +1477,41 @@ def main():
     render_bounce_report_check(lines, drifts, "14b", "PRODUCTION", BACKEND_URL, CRON_SECRET)
 
     render_tier_assignment_check(lines, drifts, "15a", "DEV", DEV_BACKEND_URL, DEV_TEST_PASSWORD)
-    render_na_check(lines, "15b", "PRODUCTION", "Tier assignments (founder/investor free-basic-pro ladder)")
 
     render_call_intelligence_gating_check(lines, drifts, "16a", "DEV", DEV_BACKEND_URL, DEV_TEST_PASSWORD)
-    render_na_check(lines, "16b", "PRODUCTION", "Call Intelligence gating (free/basic=403, pro=200)")
 
     # ── Checks 17-19: Stripe billing (the only payment provider since 2026-10-22)
     render_stripe_endpoint_check(lines, drifts, "17a", "DEV", DEV_BACKEND_URL, payments_required=True)
     render_stripe_endpoint_check(lines, drifts, "17b", "PRODUCTION", BACKEND_URL, payments_required=False)
 
     render_stripe_sync_check(lines, drifts, "18a", "DEV", DEV_BACKEND_URL, jwts_dev)
-    render_na_check(lines, "18b", "PRODUCTION", "Stripe subscriptions match the database")
-
-    render_paystack_gone_check(lines, drifts, "19", "SHARED — both environments")
 
     render_ai_providers_check(lines, drifts, "20", "SHARED — both environments")
 
     render_security_updates_check(lines, drifts, "21", "SHARED — both environments")
 
+    render_whatsapp_check(lines, drifts, "22a", "DEV", DEV_BACKEND_URL, read_env_file_value(DEV_ENV_FILE, "WHATSAPP_VERIFY_TOKEN"),
+                          read_env_file_value(DEV_ENV_FILE, "WHATSAPP_ACCESS_TOKEN"), read_env_file_value(DEV_ENV_FILE, "WHATSAPP_PHONE_NUMBER_ID"),
+                          "kevin-backend-dev.service")
+    render_whatsapp_check(lines, drifts, "22b", "PRODUCTION", BACKEND_URL, os.environ.get("WHATSAPP_VERIFY_TOKEN"),
+                          os.environ.get("WHATSAPP_ACCESS_TOKEN"), os.environ.get("WHATSAPP_PHONE_NUMBER_ID"),
+                          "kevin-backend.service")
+
+    render_inbound_email_check(lines, drifts, "23a", "DEV", DEV_BACKEND_URL)
+    render_inbound_email_check(lines, drifts, "23b", "PRODUCTION", BACKEND_URL)
+
+    render_gotenberg_check(lines, drifts, "24", "SHARED — both environments")
+    render_elevenlabs_check(lines, drifts, "25", "SHARED — both environments")
+    render_server_basics_check(lines, drifts, "26", "SHARED — both environments")
+
     # ── Summary ───────────────────────────────────────────────────────────────
     tag = "DRIFT" if drifts else "OK"
     lines.append(f"## Summary: {tag}")
     lines.append(
-        "(15 checks on [DEV]: 1a,2a,3a,4a,5a,9a,10a,11a,12a,13a,14a,15a,16a,17a,18a · "
-        "15 on [PRODUCTION]: 1b,2b,3b,4b,5b,9b,10b,11b,12b,13b,14b,15b,16b,17b,18b · "
-        "5 [SHARED] shown in both: 6,8,19,20,21 · 20 checks per environment)"
+        "(Dev: 1a,2a,5a,9a,10a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
+        "Production: 1b,11b,12b,13b,14b,17b,22b,23b · "
+        "Shared: 8,20,21,24,25,26. Production has no test accounts by design, "
+        "so account-based checks run on dev only.)"
     )
     if drifts:
         for d in drifts:
@@ -1547,6 +1531,11 @@ def main():
         print(f"HTML render failed, sending plain-text only: {e}")
         html_body = None
 
+    if os.environ.get("E2E_DRY_RUN"):
+        # Manual test runs: print the report instead of emailing it.
+        print(body)
+        print(f"(dry run, not sent: {subject})")
+        return
     send_report(subject, body, html_body)
     print(f"Sent: {subject}")
 

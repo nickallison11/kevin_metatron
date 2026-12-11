@@ -141,7 +141,10 @@ async fn respond(state: &AppState, user_id: Uuid) -> Result<Json<ExtrasResponse>
         company_linkedin: r.company_linkedin_url,
         company_x: r.company_x_url,
         company_github: r.company_github_url,
-        deck_cover_url: r.deck_cover_url,
+        // Signed so the founder's own cover loads even when the deck is hidden.
+        deck_cover_url: r
+            .deck_cover_url
+            .map(|u| crate::deck_store::signed_url(state, &u, chrono::Duration::days(1))),
         deck_pages: r.deck_pages,
         deck_uploaded_at: r.deck_uploaded_at,
     }))
@@ -164,7 +167,7 @@ struct PatchBody {
 }
 
 /// A link as https://…, on the expected site. None = invalid.
-fn normalize_link(raw: &str, hosts: &[&str]) -> Option<String> {
+pub(crate) fn normalize_link(raw: &str, hosts: &[&str]) -> Option<String> {
     let v = raw.trim();
     let url = if v.starts_with("http://") || v.starts_with("https://") {
         v.to_string()

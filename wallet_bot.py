@@ -350,8 +350,50 @@ def confirm_link(telegram_id, code):
         return False, None
 
 
+def send_voice_note(telegram_id, chat_id, voice_bytes):
+    """The backend transcribes the voice note with the user's own context
+    (names they typed or corrected) and answers it. Returns False when the
+    backend can't take voice notes yet (prod), so the caller uses Whisper."""
+    try:
+        r = requests.post(
+            f"{PLATFORM_URL}/kevin/telegram/media",
+            data={"telegram_id": str(telegram_id), "caption": ""},
+            files={"file": ("voice.ogg", voice_bytes, "audio/ogg")},
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=180,
+        )
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        reply = body.get("reply", "") if r.status_code == 200 else ""
+        # An older backend answers audio with "I can't open .ogg files".
+        if r.status_code in (404, 405) or ".ogg" in reply:
+            return False
+        log.info("send_voice_note: telegram_id=%s status=%s bytes=%s", telegram_id, r.status_code, len(voice_bytes))
+        if r.status_code == 200:
+            if body.get("voice"):
+                audio = tts(reply)
+                if audio:
+                    send_voice(chat_id, audio)
+                    return True
+            send_text(chat_id, reply)
+        elif body.get("error") == "not_registered":
+            send_text(chat_id, "You need a metatron account to chat with Kevin. Sign up free at kevin.metatron.id, then link your Telegram in Settings.")
+        elif r.status_code == 429:
+            send_text(chat_id, body.get("message", "Daily limit reached."))
+        else:
+            send_text(chat_id, "Sorry, I couldn't hear that voice note. Please try again, or type it.")
+        return True
+    except Exception as e:
+        log.error("send_voice_note error: telegram_id=%s %s", telegram_id, redact(e))
+        return False
+
+
 def handle_message(telegram_id, chat_id, text=None, voice_bytes=None, is_voice=False):
     typing(chat_id)
+    if is_voice and voice_bytes and send_voice_note(telegram_id, chat_id, voice_bytes):
+        return
     if is_voice and voice_bytes:
         text = transcribe(voice_bytes)
         if not text:

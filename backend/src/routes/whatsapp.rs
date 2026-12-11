@@ -119,8 +119,10 @@ async fn process_whatsapp_webhook(state: &Arc<AppState>, body: Value) -> Result<
                     "text" => msg["text"]["body"].as_str().unwrap_or("").to_string(),
                     "audio" => {
                         let Some(mid) = msg["audio"]["id"].as_str() else { continue };
+                        let mime = msg["audio"]["mime_type"].as_str().unwrap_or("audio/ogg");
+                        let uid = linked_user(state, &from_id).await.map(|(id, _)| id);
                         let heard = match download_whatsapp_media(state, mid).await {
-                            Ok(bytes) => transcribe_whisper(state, &bytes).await,
+                            Ok(bytes) => crate::inbound::transcribe_voice(state, uid, &bytes, mime).await,
                             Err(e) => Err(e),
                         };
                         match heard {
@@ -336,7 +338,7 @@ async fn download_whatsapp_media(state: &AppState, media_id: &str) -> Result<Vec
     Ok(bytes.to_vec())
 }
 
-async fn transcribe_whisper(state: &AppState, audio_bytes: &[u8]) -> Result<String, String> {
+pub(crate) async fn transcribe_whisper(state: &AppState, audio_bytes: &[u8]) -> Result<String, String> {
     let base = state.whisper_url.trim_end_matches('/');
     let url = format!("{base}/asr?encode=true&task=transcribe&language=en&output=txt");
     let form = Form::new().part(

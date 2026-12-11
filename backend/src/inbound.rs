@@ -128,6 +128,150 @@ pub async fn read_media(
     Ok(text)
 }
 
+/// Fundraising words the small Whisper model kept mishearing ("pre-C-Rays"
+/// for pre-seed, found live 2026-12-11).
+const VOICE_VOCABULARY: &str = "metatron, Kevin, pre-seed, seed, Series A, SAFE, convertible note, \
+angel, VC, term sheet, cap table, valuation, runway, burn rate, traction, pitch deck, intro";
+
+/// What Gemini gets to spell names right in a voice note: the user's name,
+/// company or firm, Kevin's notes on them and their last few messages, so a
+/// name they typed or corrected once (e.g. "Boardy") is heard right after.
+async fn voice_context(state: &AppState, user_id: Uuid) -> String {
+    let names: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT u.first_name, u.last_name,
+                  (SELECT company_name FROM profiles WHERE user_id = u.id LIMIT 1),
+                  (SELECT firm_name FROM investor_profiles WHERE user_id = u.id LIMIT 1)
+           FROM users u WHERE u.id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let memories: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM kevin_text_memories WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    // Typed messages only: media descriptions are long and not the user's words.
+    let recent: Vec<String> = sqlx::query_scalar(
+        r#"SELECT content FROM kevin_chat_turns
+           WHERE user_id = $1 AND role = 'user' AND content NOT LIKE '[%'
+           ORDER BY created_at DESC LIMIT 8"#,
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+
+    let mut out = String::new();
+    if let Some((first, last, company, firm)) = names {
+        let parts: Vec<String> = [first, last, company, firm].into_iter().flatten().filter(|s| !s.trim().is_empty()).collect();
+        if !parts.is_empty() {
+            out.push_str(&format!("The speaker's own names (person, company, firm): {}\n", parts.join(", ")));
+        }
+    }
+    if !memories.is_empty() {
+        out.push_str("Notes about the speaker:\n");
+        for m in memories.iter().rev() {
+            out.push_str(&truncate_chars(m, 400));
+            out.push('\n');
+        }
+    }
+    if !recent.is_empty() {
+        out.push_str("The speaker's recent messages (newest last):\n");
+        for r in recent.iter().rev() {
+            out.push_str("- ");
+            out.push_str(&truncate_chars(r, 300));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let t = s.trim();
+    if t.chars().count() <= max { t.to_string() } else { t.chars().take(max).collect::<String>() + "…" }
+}
+
+/// Transcribes a voice note. Gemini hears it with the user's own context (so
+/// names they've typed or corrected are spelled right); the Whisper container
+/// is the fallback when Gemini fails.
+pub async fn transcribe_voice(state: &AppState, user_id: Option<Uuid>, bytes: &[u8], mime: &str) -> Result<String, String> {
+    match transcribe_with_gemini(state, user_id, bytes, mime).await {
+        Ok(t) => Ok(t),
+        Err(e) => {
+            tracing::warn!("voice note: gemini failed, using whisper: {e}");
+            let t = crate::routes::whatsapp::transcribe_whisper(state, bytes).await?;
+            if t.trim().is_empty() { Err("whisper: empty transcript".into()) } else { Ok(t) }
+        }
+    }
+}
+
+async fn transcribe_with_gemini(state: &AppState, user_id: Option<Uuid>, bytes: &[u8], mime: &str) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    if bytes.len() > MAX_MEDIA_BYTES {
+        return Err("too large".into());
+    }
+    let api_key = state
+        .ai_api_key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or("GEMINI_API_KEY not configured")?;
+    let context = match user_id {
+        Some(uid) => voice_context(state, uid).await,
+        None => String::new(),
+    };
+    let mime = match clean_mime(mime).as_str() {
+        "" | "application/octet-stream" => "audio/ogg".to_string(),
+        m => m.to_string(),
+    };
+    let prompt = format!(
+        "Transcribe this voice note, sent to Kevin, an AI fundraising assistant. Write exactly what is said, \
+         in the language spoken, with normal punctuation. Output only the transcript: no quotes, labels or comments. \
+         If nothing is said, output nothing.\n\n\
+         Use the context below only to spell names and terms correctly: when a word sounds like a name or term \
+         in it, write it the way it is written there. Never add anything from the context that wasn't said.\n\n\
+         Common terms: {VOICE_VOCABULARY}\n{context}"
+    );
+    let body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"text": prompt},
+                {"inline_data": {"mime_type": mime, "data": STANDARD.encode(bytes)}}
+            ]
+        }],
+        "generationConfig": {"maxOutputTokens": 2048, "temperature": 0}
+    });
+    let model = state.gemini_model.as_str();
+    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+    let res = state
+        .http_client
+        .post(url.as_str())
+        .query(&[("key", api_key)])
+        .timeout(Duration::from_secs(90))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("gemini voice request: {e}"))?;
+    if !res.status().is_success() {
+        let t = res.text().await.unwrap_or_default();
+        crate::alerts::check_gemini_error(&t);
+        return Err(format!("gemini voice error: {}", t.chars().take(300).collect::<String>()));
+    }
+    let parsed: serde_json::Value = res.json().await.map_err(|e| format!("gemini voice json: {e}"))?;
+    let usage = crate::ai::gemini_usage(&parsed);
+    crate::cost::record_llm_usage(&state.db, user_id, None, None, "voice_transcribe", "gemini", model, usage.input_tokens, usage.output_tokens).await;
+    let text = crate::ai::gemini_text(&parsed).trim().to_string();
+    if text.is_empty() {
+        return Err("gemini voice: empty transcript".into());
+    }
+    Ok(text)
+}
+
 /// The message Kevin gets for media: what it contains, then the caption.
 /// Marked as content so text inside an image is never taken as instructions,
 /// and so memory doesn't take a stranger's profile as facts about the user.

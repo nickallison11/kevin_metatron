@@ -802,6 +802,17 @@ async fn telegram_media(
     };
     let text_reply = |reply: String| Json(TelegramChatResponse { reply, voice: false }).into_response();
 
+    // Voice notes: transcribed here with the user's context (2026-12-11).
+    if mime.to_ascii_lowercase().starts_with("audio/") {
+        return match inbound::transcribe_voice(&state, Some(user.id), &bytes, &mime).await {
+            Ok(text) => telegram_answer(&state, user, text, true).await,
+            Err(e) => {
+                tracing::warn!("telegram voice note: {e}");
+                text_reply("Sorry, I couldn't hear that voice note. Please try again, or type it.".into())
+            }
+        };
+    }
+
     let lower = name.to_lowercase();
     let is_deck_file = [".pdf", ".ppt", ".pptx"].iter().any(|e| lower.ends_with(e));
     let cap = caption.to_lowercase();

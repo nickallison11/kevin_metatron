@@ -19,7 +19,7 @@ import { usePaymentsEnabled } from "@/lib/payments";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 
 type Status = { subscription_status: string; subscription_period_end: string | null; cancel_at_period_end: boolean };
-type Usage = { messages_today: number; daily_limit: number | null };
+type Usage = { messages_today: number; daily_limit: number | null; ai_usage_percent?: number; ai_usage_renews?: string };
 type ReceivedIntro = { intro_accepted_at: string | null; intro_passed_at: string | null };
 type DeckView = { id: string; viewed_at: string; viewer_email: string | null; viewer_org: string | null };
 
@@ -236,7 +236,14 @@ export default function AccountMenu({
       : null;
   const planLine = periodEnd ? `${tier} plan · ${status?.cancel_at_period_end ? "ends" : "renews"} ${periodEnd}` : `${tier} plan`;
   const channel = me?.whatsapp_number ? "WhatsApp" : me?.telegram_id ? "Telegram" : null;
-  const pct = usage?.daily_limit ? Math.min(100, Math.round((usage.messages_today / usage.daily_limit) * 100)) : 0;
+  // Basic/Pro: share of this month's AI budget; Free: messages today.
+  const aiPct = usage?.ai_usage_percent;
+  const pct =
+    aiPct !== undefined
+      ? aiPct
+      : usage?.daily_limit
+        ? Math.min(100, Math.round((usage.messages_today / usage.daily_limit) * 100))
+        : 0;
 
   return (
     <div className="flex items-center gap-1.5">
@@ -289,12 +296,16 @@ export default function AccountMenu({
               {usage && (
                 <div className="flex flex-col gap-1.5">
                   <div className="flex justify-between text-[13px]">
-                    <span>Kevin messages today</span>
+                    <span>{aiPct !== undefined ? "Kevin usage this month" : "Kevin messages today"}</span>
                     <span className="text-[var(--text-muted)]">
-                      {usage.daily_limit ? `${usage.messages_today} of ${usage.daily_limit}` : `${usage.messages_today} · unlimited`}
+                      {aiPct !== undefined
+                        ? `${aiPct}%`
+                        : usage.daily_limit
+                          ? `${usage.messages_today} of ${usage.daily_limit}`
+                          : `${usage.messages_today}`}
                     </span>
                   </div>
-                  {usage.daily_limit && (
+                  {(aiPct !== undefined || usage.daily_limit) && (
                     <div className="h-1.5 rounded-full bg-[var(--overlay-8)]">
                       <div className="h-1.5 rounded-full bg-metatron-accent" style={{ width: `${Math.max(pct, 2)}%` }} />
                     </div>

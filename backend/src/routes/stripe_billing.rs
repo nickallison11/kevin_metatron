@@ -571,8 +571,8 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
         }
     };
     let messages = match plan {
-        "pro" => "Unlimited Kevin messages".to_string(),
-        "basic" => "200 Kevin messages a day".to_string(),
+        "pro" => "Kevin on our most capable AI models, no daily message limit".to_string(),
+        "basic" => "Kevin on stronger AI models, no daily message limit".to_string(),
         _ => "20 Kevin messages a day".to_string(),
     };
     let paid = plan != "free";
@@ -640,6 +640,47 @@ async fn send_billing_email(state: &AppState, to: &str, subject: &str, html: &st
     .await;
 }
 
+/// What a paid invoice netted, for the AI budget (`ai_budget`): the amount
+/// Stripe settled minus its fee and minus tax, in USD. Returns
+/// (net_usd, fee, tax) with fee and tax in the invoice's own currency.
+/// None if Stripe can't be asked; the budget then estimates from the amount.
+async fn invoice_net(state: &AppState, invoice: &Value) -> Option<(f64, f64, f64)> {
+    let id = invoice["id"].as_str()?;
+    let cents = |v: &Value| v.as_i64().unwrap_or(0) as f64 / 100.0;
+    let tax: f64 = invoice["total_taxes"]
+        .as_array()
+        .map(|t| t.iter().map(|x| cents(&x["amount"])).sum())
+        .unwrap_or_else(|| cents(&invoice["tax"]));
+
+    // The charge's balance transaction holds Stripe's fee and what settled.
+    let full = stripe_call(state, reqwest::Method::GET, &format!("invoices/{id}"), &[("expand[]", "payments".to_string())])
+        .await
+        .ok()?;
+    let bt = if let Some(pi) = full["payments"]["data"][0]["payment"]["payment_intent"].as_str() {
+        stripe_call(
+            state,
+            reqwest::Method::GET,
+            &format!("payment_intents/{pi}"),
+            &[("expand[]", "latest_charge.balance_transaction".to_string())],
+        )
+        .await
+        .ok()?["latest_charge"]["balance_transaction"]
+            .clone()
+    } else {
+        let charge = full["charge"].as_str()?;
+        stripe_call(state, reqwest::Method::GET, &format!("charges/{charge}"), &[("expand[]", "balance_transaction".to_string())])
+            .await
+            .ok()?["balance_transaction"]
+            .clone()
+    };
+    let settled_currency = bt["currency"].as_str()?;
+    let rate = bt["exchange_rate"].as_f64().unwrap_or(1.0);
+    let net_settled = cents(&bt["net"]) - tax * rate;
+    let fee = cents(&bt["fee"]) / rate;
+    let net_usd = crate::ai_budget::to_usd(net_settled, settled_currency)?;
+    Some((net_usd.max(0.0), fee, tax))
+}
+
 async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String> {
     let invoice_id = invoice["id"].as_str().ok_or("invoice without id")?;
     let customer = invoice["customer"].as_str().unwrap_or("");
@@ -662,9 +703,13 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     let start = line["period"]["start"].as_i64().unwrap_or(0) as f64;
     let end = line["period"]["end"].as_i64().unwrap_or(0) as f64;
 
+    let net = invoice_net(state, invoice).await;
+    if net.is_none() {
+        tracing::warn!("stripe: invoice {invoice_id}: couldn't get the net amount; AI budget will estimate it");
+    }
     sqlx::query(
-        "INSERT INTO subscription_invoices (user_id, amount, currency, payment_method, tier, period_start, period_end, reference)
-         SELECT $1, $2::numeric, $3, 'stripe', $4, to_timestamp($5), to_timestamp($6), $7
+        "INSERT INTO subscription_invoices (user_id, amount, currency, payment_method, tier, period_start, period_end, reference, net_usd, stripe_fee, tax)
+         SELECT $1, $2::numeric, $3, 'stripe', $4, to_timestamp($5), to_timestamp($6), $7, $8::numeric, $9::numeric, $10::numeric
          WHERE NOT EXISTS (SELECT 1 FROM subscription_invoices WHERE reference = $7)",
     )
     .bind(user_id)
@@ -674,6 +719,9 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     .bind(start)
     .bind(end)
     .bind(invoice_id)
+    .bind(net.map(|n| n.0))
+    .bind(net.map(|n| n.1))
+    .bind(net.map(|n| n.2))
     .execute(&state.db)
     .await
     .map_err(|e| e.to_string())?;

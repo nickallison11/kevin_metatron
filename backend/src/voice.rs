@@ -134,6 +134,19 @@ No figures beyond one key number, no lists, no links, no greeting, no markdown. 
     }
 }
 
+/// Records a voice clip's ElevenLabs cost against the user (characters are
+/// stored as input tokens; price per character in `cost.rs`), so voice
+/// counts towards a paid account's AI budget.
+pub async fn record_tts(state: &AppState, user_id: uuid::Uuid, role: &str, tier: &str, text: &str) {
+    let chars = text.chars().count() as i32;
+    if chars == 0 {
+        return;
+    }
+    crate::cost::record_llm_usage(&state.db, Some(user_id), Some(role), Some(tier), "tts", "elevenlabs", TTS_MODEL, chars, 0).await;
+}
+
+const TTS_MODEL: &str = "eleven_turbo_v2_5";
+
 fn tts_config() -> Option<(String, String)> {
     let key = std::env::var("ELEVENLABS_API_KEY").ok().filter(|s| !s.trim().is_empty())?;
     let voice = std::env::var("ELEVENLABS_VOICE_ID").ok().filter(|s| !s.trim().is_empty())?;
@@ -153,7 +166,7 @@ pub async fn tts_ogg(state: &AppState, text: &str) -> Result<Vec<u8>, String> {
         .header("xi-api-key", key)
         .json(&serde_json::json!({
             "text": text,
-            "model_id": "eleven_turbo_v2_5",
+            "model_id": TTS_MODEL,
             "voice_settings": { "stability": 0.5, "similarity_boost": 0.75 }
         }))
         .send()

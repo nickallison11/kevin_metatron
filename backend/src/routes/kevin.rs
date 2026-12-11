@@ -43,8 +43,14 @@ pub fn router() -> Router<Arc<AppState>> {
 #[derive(Serialize)]
 struct UsageResponse {
     messages_today: i32,
-    /// None = unlimited (Pro).
+    /// None = no daily limit (Basic/Pro with AI budget left).
     daily_limit: Option<i32>,
+    /// Basic/Pro: share of this month's AI budget used, 0–100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_usage_percent: Option<u8>,
+    /// Basic/Pro: when the AI budget renews, e.g. "12 January".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_usage_renews: Option<String>,
 }
 
 /// Kevin messages used today across all channels, for the account menu.
@@ -61,10 +67,13 @@ async fn usage(
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()))?
     .unwrap_or(0);
-    let limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let budget = crate::ai_budget::current(&state, user.id, user.is_basic, user.is_pro).await;
     Ok(Json(UsageResponse {
         messages_today,
         daily_limit: (limit < i32::MAX).then_some(limit),
+        ai_usage_percent: budget.as_ref().map(|b| b.percent()),
+        ai_usage_renews: budget.as_ref().map(crate::ai_budget::renews_on),
     }))
 }
 
@@ -77,11 +86,11 @@ const FREE_REDUCED_DAILY_LIMIT: i32 = 5;
 /// Free users get 20 a day, or 5 once they've sent 300 this month or once
 /// this month's Free AI budget is spent (`cost::free_budget_exceeded`).
 pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool) -> i32 {
-    if is_pro {
+    // Paid plans have no message count: their AI spend is capped instead
+    // (see `ai_budget` and `chat_daily_limit`). MCP stays unlimited for them,
+    // since their own AI does the work there.
+    if is_pro || is_basic {
         return i32::MAX;
-    }
-    if is_basic {
-        return 200;
     }
     let this_month: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(message_count), 0)::bigint FROM kevin_daily_usage
@@ -98,6 +107,30 @@ pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic:
     }
 }
 
+/// Daily Kevin chat limit (WhatsApp, Telegram, web). Free as in
+/// `kevin_daily_limit`; Basic and Pro are unlimited until the month's AI
+/// budget is spent, then get Free's daily allowance on Flash-Lite.
+pub(crate) async fn chat_daily_limit(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool) -> i32 {
+    match crate::ai_budget::current(state, user_id, is_basic, is_pro).await {
+        Some(b) if b.level() == crate::ai_budget::Level::Exhausted => FREE_DAILY_LIMIT,
+        Some(_) => i32::MAX,
+        None => kevin_daily_limit(state, user_id, is_basic, is_pro).await,
+    }
+}
+
+/// Shown to a Basic/Pro user whose AI budget is spent and who has used
+/// today's lighter messages too.
+pub(crate) async fn paid_limit_message(state: &AppState, user_id: Uuid, role: &str, is_basic: bool, is_pro: bool) -> String {
+    let renews = crate::ai_budget::current(state, user_id, is_basic, is_pro)
+        .await
+        .map(|b| format!(", and your full allowance renews on {}", crate::ai_budget::renews_on(&b)))
+        .unwrap_or_default();
+    format!(
+        "You've used this month's Kevin allowance and today's {FREE_DAILY_LIMIT} lighter messages. They reset at midnight UTC{renews}. For more now, connect your own Claude or ChatGPT: {}",
+        crate::ai_budget::connect_link(role)
+    )
+}
+
 /// Shown to Free users at their daily limit; only mentions upgrading while paid plans are on.
 pub(crate) fn free_limit_message(state: &AppState, limit: i32) -> String {
     let reduced = if limit < FREE_DAILY_LIMIT {
@@ -106,11 +139,11 @@ pub(crate) fn free_limit_message(state: &AppState, limit: i32) -> String {
         ""
     };
     if state.payments_enabled {
-        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at kevin.metatron.id/pricing for 200 messages/day."))
+        email::localize_links(&format!("You've used your {limit} daily Kevin messages across all channels.{reduced} Upgrade to Basic at kevin.metatron.id/pricing for Kevin on stronger AI models and no daily message limit."))
     } else {
         format!("You've used your {limit} daily Kevin messages across all channels.{reduced} They reset at midnight UTC.
 
-Basic (200 messages a day) is coming soon. Reply \"notify me\" and I'll tell you when it launches.")
+Basic (stronger AI models, no daily message limit) is coming soon. Reply \"notify me\" and I'll tell you when it launches.")
     }
 }
 
@@ -516,7 +549,7 @@ pub(crate) async fn kevin_reply_for_linked_user(
         return Err(KevinReplyError::ServiceUnavailable);
     }
 
-    let daily_limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let daily_limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
 
     if daily_limit < i32::MAX {
         let count: i32 = match sqlx::query_scalar(
@@ -550,7 +583,7 @@ pub(crate) async fn kevin_reply_for_linked_user(
             let limit_msg = if !user.is_pro && !user.is_basic {
                 free_limit_message(&state, daily_limit)
             } else {
-                "You've reached your daily Kevin limit. It resets at midnight UTC.".to_string()
+                paid_limit_message(&state, user.id, &user.role, user.is_basic, user.is_pro).await
             };
             return Err(KevinReplyError::Limit(limit_msg));
         }
@@ -875,6 +908,12 @@ async fn telegram_answer(
             } else {
                 None
             };
+            // The bot speaks these with ElevenLabs; count them against the budget.
+            if voice {
+                crate::voice::record_tts(state, user_id, &role, &tier, &reply).await;
+            } else if let Some(note) = &voice_note {
+                crate::voice::record_tts(state, user_id, &role, &tier, note).await;
+            }
             Json(TelegramChatResponse { reply, voice, voice_note }).into_response()
         }
         Err(KevinReplyError::Limit(msg)) => (
@@ -1001,7 +1040,7 @@ async fn chat(
         system
     };
 
-    let daily_limit = kevin_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
+    let daily_limit = chat_daily_limit(&state, user.id, user.is_basic, user.is_pro).await;
 
     if daily_limit < i32::MAX {
         let count: i32 = sqlx::query_scalar(
@@ -1029,7 +1068,7 @@ async fn chat(
             let msg = if !user.is_pro && !user.is_basic {
                 free_limit_message(&state, daily_limit)
             } else {
-                "You've reached your daily Kevin limit. It resets at midnight UTC.".to_string()
+                paid_limit_message(&state, user.id, &user.role, user.is_basic, user.is_pro).await
             };
             return Err((StatusCode::TOO_MANY_REQUESTS, msg));
         }
@@ -1151,7 +1190,7 @@ CRITICAL RULES — follow these exactly:
 16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
 17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
 18. If the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked.
-19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used.
+19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used. Never work out monthly burn from the raise itself (the raise divided by the months it should last is circular): use the budget or burn in their deck or saved data, or ask for their monthly burn.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -3474,6 +3513,51 @@ async fn run_kevin_anthropic_tool_loop(
     Err("max anthropic tool turns reached".to_string())
 }
 
+/// Rough cost of one Kevin reply per model, to check it still fits in a paid
+/// account's AI budget before calling it (dev averages, rounded up).
+fn estimated_reply_cost(model: &str) -> f64 {
+    match model {
+        "claude-opus-4-5-20251101" => 0.15,
+        "claude-sonnet-4-6" => 0.05,
+        _ => 0.02,
+    }
+}
+
+/// One model cheaper: Opus → Sonnet → Haiku → none (Flash-Lite).
+fn step_down(model: Option<&'static str>) -> Option<&'static str> {
+    match model {
+        Some("claude-opus-4-5-20251101") => Some("claude-sonnet-4-6"),
+        Some("claude-sonnet-4-6") => Some("claude-haiku-4-5-20251001"),
+        _ => None,
+    }
+}
+
+/// The Claude model for a paid account, or None for Flash-Lite: the plan's
+/// model for this kind of question, stepped down as the month's AI budget is
+/// used, and never one whose estimated cost no longer fits.
+fn paid_model(complexity: &QueryComplexity, is_pro: bool, budget: Option<&crate::ai_budget::Budget>) -> Option<&'static str> {
+    use crate::ai_budget::Level;
+    let mut model = match (is_pro, complexity) {
+        (true, QueryComplexity::DeepComplex) => Some("claude-opus-4-5-20251101"),
+        (true, QueryComplexity::Complex | QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
+        (false, QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
+        _ => Some("claude-haiku-4-5-20251001"),
+    };
+    let Some(b) = budget else { return model };
+    match b.level() {
+        Level::Full => {}
+        Level::StepDown => model = step_down(model).or(Some("claude-haiku-4-5-20251001")),
+        Level::Cheap | Level::Exhausted => return None,
+    }
+    while let Some(m) = model {
+        if b.fits(estimated_reply_cost(m)) {
+            break;
+        }
+        model = step_down(model);
+    }
+    model
+}
+
 pub(crate) async fn run_kevin_with_tools(
     state: &AppState,
     user_id: Uuid,
@@ -3485,6 +3569,39 @@ pub(crate) async fn run_kevin_with_tools(
     messages: Vec<serde_json::Value>,
     session_id: Option<Uuid>,
     force_tool: Option<&str>,
+) -> String {
+    let budget = crate::ai_budget::current(state, user_id, is_basic, is_pro).await;
+    let reply = run_kevin_routed(
+        state, user_id, user_email, role, is_pro, is_basic, system, messages, session_id, force_tool, budget.as_ref(),
+    )
+    .await;
+    // Once a month, when a paid account's AI budget runs out, say so and
+    // point to connecting their own AI.
+    if let Some(b) = budget.as_ref().filter(|b| b.level() == crate::ai_budget::Level::Exhausted) {
+        if crate::ai_budget::first_exhausted_notice(state, user_id, b).await {
+            return format!(
+                "{reply}\n\nYou've used this month's Kevin allowance, so I'm on a lighter model until {}. For full answers now, connect your own Claude or ChatGPT: {}",
+                crate::ai_budget::renews_on(b),
+                crate::ai_budget::connect_link(role)
+            );
+        }
+    }
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_kevin_routed(
+    state: &AppState,
+    user_id: Uuid,
+    user_email: &str,
+    role: &str,
+    is_pro: bool,
+    is_basic: bool,
+    system: &str,
+    messages: Vec<serde_json::Value>,
+    session_id: Option<Uuid>,
+    force_tool: Option<&str>,
+    budget: Option<&crate::ai_budget::Budget>,
 ) -> String {
     // Determine complexity from the last user message
     let last_msg = messages
@@ -3600,15 +3717,13 @@ pub(crate) async fn run_kevin_with_tools(
         }
     }
 
+    // Paid plans: the model their plan and remaining AI budget allow; None
+    // means the budget is (nearly) spent and Flash-Lite answers below.
+    let paid = if is_pro || is_basic { paid_model(&complexity, is_pro, budget) } else { None };
+
     // ── Pro tier routing ────────────────────────────────────────────────────
-    if is_pro {
+    if let (true, Some(model)) = (is_pro, paid) {
         if let Some(anthropic_key) = &state.anthropic_api_key {
-            let model = match complexity {
-                QueryComplexity::DeepComplex => "claude-opus-4-5-20251101",
-                QueryComplexity::Complex     => "claude-sonnet-4-6",
-                QueryComplexity::Reasoning   => "claude-sonnet-4-6",
-                _                            => "claude-haiku-4-5-20251001",
-            };
 
             // Claude only. Hermes 4 70B and Kimi K3 (via OpenRouter) were
             // tried first until 2026-10-26: Hermes was removed from
@@ -3631,13 +3746,8 @@ pub(crate) async fn run_kevin_with_tools(
     }
 
     // ── Basic tier routing: Haiku with tools; Sonnet for money/runway sums ───
-    if is_basic {
+    if let (true, Some(model)) = (is_basic && !is_pro, paid) {
         if let Some(anthropic_key) = &state.anthropic_api_key {
-            let model = if complexity == QueryComplexity::Reasoning {
-                "claude-sonnet-4-6"
-            } else {
-                "claude-haiku-4-5-20251001"
-            };
             let seed = crate::kevin_context::to_anthropic(&seed_rows);
             match run_kevin_anthropic_tool_loop(
                 state, anthropic_key, model,

@@ -3,6 +3,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod app;
 mod auth;
 mod ai;
+mod ai_budget;
 mod alerts;
 mod channel;
 mod investor_score;

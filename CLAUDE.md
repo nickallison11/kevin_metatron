@@ -201,7 +201,7 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 
 | Feature | Free | Basic | Pro |
 |---|---|---|---|
-| Kevin messages/day | 20 (shared all channels) | 200 (shared all channels) | Unlimited |
+| Kevin messages/day | 20 (shared all channels) | No count: AI spend capped at 50% of net payment/month (`ai_budget.rs`), then Flash-Lite + 20/day | Same as Basic, stronger models |
 | Kevin matches/week | 1 | 10 | 25 (env; 0 = unlimited) |
 | Match cache refresh | 7 days | 6 hours | 6 hours |
 | Pitch deck | Permanent, private encrypted storage; founder shows/hides it (since 2026-12-06) | same | same |

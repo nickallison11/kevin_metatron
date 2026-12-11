@@ -573,7 +573,7 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
     let messages = match plan {
         "pro" => "Kevin on our most capable AI models, no daily message limit".to_string(),
         "basic" => "Kevin on stronger AI models, no daily message limit".to_string(),
-        _ => "20 Kevin messages a day".to_string(),
+        _ => "Kevin on fast AI models, daily limit".to_string(),
     };
     let paid = plan != "free";
     // Network search limits from mcp.rs search_network.

@@ -7,6 +7,7 @@ import type { MeResponse } from "@/lib/me";
 import { COUNTRIES } from "@/lib/countries";
 import { useAuth } from "@/lib/auth";
 import { LogoCard } from "@/components/profile/LogoCard";
+import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 
 const SPECIALITIES = ["VC Network", "Angel Network", "Accelerator", "Corporate VC", "Ecosystem Partner", "Family Office", "Other"] as const;
 
@@ -180,6 +181,7 @@ export default function ConnectorProfilePage() {
           )}
         </section>
 
+        <LinkedInFacts token={token} />
         <LogoCard token={token} name={name} label="Photo or logo" logoUrl={logo.url} logoSource={logo.source} website={saved.website} onChanged={() => void loadLogo()} />
 
         <form onSubmit={onSubmit} className="flex flex-col gap-5">

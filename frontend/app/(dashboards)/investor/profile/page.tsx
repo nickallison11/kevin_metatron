@@ -11,6 +11,7 @@ import { SECTOR_OPTIONS } from "@/lib/sectorOptions";
 import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LogoCard } from "@/components/profile/LogoCard";
+import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
 
@@ -211,6 +212,7 @@ export default function InvestorProfilePage() {
           </section>
         )}
 
+        <LinkedInFacts token={token} />
         <LogoCard token={token} name={name} logoUrl={logo.url} logoSource={logo.source} website={saved.website} onChanged={() => {
             void loadLogo();
             void loadScore();

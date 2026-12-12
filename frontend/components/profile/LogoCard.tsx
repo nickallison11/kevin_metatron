@@ -96,7 +96,9 @@ export function LogoCard({
           {logoUrl
             ? logoSource === "upload"
               ? "Uploaded by you"
-              : `Found on ${host(website) || "your website"}`
+              : logoSource === "linkedin"
+                ? "From LinkedIn"
+                : `Found on ${host(website) || "your website"}`
             : website
               ? `We couldn't find a logo on ${host(website)}`
               : "Add your website and we'll look for your logo there, or upload one"}

@@ -11,6 +11,7 @@ import AngelBoostCard, { type FounderExtras } from "@/components/startup/AngelBo
 import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
+import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
 
 /* ---------------- types ---------------- */
@@ -533,6 +534,7 @@ export default function StartupProfilePage() {
         {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
+        <LinkedInFacts token={token} />
 
         {/* 2. Logo — from the company website, or uploaded */}
         <section className={`${card} flex flex-wrap items-center gap-4 p-5`} aria-label="Logo">

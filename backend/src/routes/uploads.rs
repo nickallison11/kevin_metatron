@@ -1059,7 +1059,7 @@ async fn set_deck_visibility(
 }
 
 /// Stores a logo image on IPFS and records it on the user.
-async fn store_logo(
+pub(crate) async fn store_logo(
     state: &AppState,
     user_id: Uuid,
     bytes: Vec<u8>,

@@ -158,27 +158,53 @@ pub async fn refresh(state: &AppState, user_id: Uuid) {
 
 #[derive(sqlx::FromRow)]
 struct Links {
+    role: String,
     person_url: Option<String>,
     company_url: Option<String>,
+    website: Option<String>,
+    has_logo: bool,
     paid: bool,
     stored_provider: Option<String>,
     stored_person_url: Option<String>,
     stored_company_url: Option<String>,
+    stored_website: Option<String>,
     fresh: Option<bool>,
     tried_recently: Option<bool>,
 }
 
+/// "https://www.tlcomcapital.com/about" -> "tlcomcapital.com". None for test
+/// and local domains.
+pub fn domain(website: &str) -> Option<String> {
+    let w = website.trim().to_ascii_lowercase();
+    let w = w.split("://").last()?;
+    let host = w.split(['/', '?', '#', ':']).next()?.trim_start_matches("www.").to_string();
+    let tld = host.rsplit('.').next()?;
+    (host.contains('.') && !matches!(tld, "test" | "local" | "localhost" | "example" | "invalid")).then_some(host)
+}
+
+/// What the website lookup adds beyond the company record.
+#[derive(Default)]
+struct Found {
+    linkedin_url: Option<String>,
+    x_url: Option<String>,
+    logo: Option<Vec<u8>>,
+}
+
 async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     let l: Option<Links> = sqlx::query_as(
-        r#"SELECT NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, '')), '') AS person_url,
+        r#"SELECT u.role::text AS role,
+                  NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, '')), '') AS person_url,
                   NULLIF(TRIM(COALESCE(p.company_linkedin_url, '')), '') AS company_url,
+                  NULLIF(TRIM(COALESCE(p.website, ip.website, cp.website, '')), '') AS website,
+                  u.logo_url IS NOT NULL AS has_logo,
                   (COALESCE(u.is_basic, false) OR COALESCE(u.is_pro, false)) AS paid,
                   le.provider AS stored_provider, le.person_url AS stored_person_url,
-                  le.company_url AS stored_company_url,
+                  le.company_url AS stored_company_url, le.website AS stored_website,
                   le.fetched_at > NOW() - make_interval(days => $2::int) AS fresh,
                   le.attempted_at > NOW() - INTERVAL '1 day' AS tried_recently
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
+             LEFT JOIN investor_profiles ip ON ip.user_id = u.id
              LEFT JOIN connector_profiles cp ON cp.user_id = u.id
              LEFT JOIN linkedin_enrichment le ON le.user_id = u.id
             WHERE u.id = $1 AND NOT COALESCE(u.is_suspended, false)"#,
@@ -191,23 +217,30 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     let Some(l) = l else { return Ok(()) };
     let person_slug = l.person_url.as_deref().and_then(|u| slug(u, "in"));
     let company_slug = l.company_url.as_deref().and_then(|u| slug(u, "company"));
-    if person_slug.is_none() && company_slug.is_none() {
+    // Without a company LinkedIn link, the company is looked up by website.
+    let site = if company_slug.is_none() { l.website.as_deref().and_then(domain) } else { None };
+    if person_slug.is_none() && company_slug.is_none() && site.is_none() {
         return Ok(());
     }
 
     let cs_key = env_key("CORESIGNAL_API_KEY");
     let bd_key = env_key("BRIGHTDATA_API_KEY");
-    let mut provider = if l.paid && cs_key.is_some() && coresignal_room(state).await {
+    let cs_ok = cs_key.is_some() && coresignal_room(state).await;
+    let mut provider = if l.paid && cs_ok {
         "coresignal"
     } else if bd_key.is_some() {
         "brightdata"
+    } else if cs_ok && site.is_some() {
+        "coresignal"
     } else {
         return Ok(());
     };
     // Paid accounts without Coresignal room fall back to Bright Data, but
     // never replace better data already stored.
-    let same_links = l.stored_person_url == l.person_url && l.stored_company_url == l.company_url;
-    let upgrade = provider == "coresignal" && l.stored_provider.as_deref() == Some("brightdata");
+    let same_links = l.stored_person_url == l.person_url
+        && (l.stored_company_url == l.company_url || company_slug.is_none())
+        && l.stored_website == l.website;
+    let upgrade = provider == "coresignal" && l.stored_provider.as_deref() == Some("brightdata") && l.paid;
     if same_links && l.fresh == Some(true) && !upgrade {
         return Ok(());
     }
@@ -228,6 +261,14 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     .await;
 
     let (mut person, mut company) = (None, None);
+    let mut found = Found::default();
+    // Website lookup (Coresignal only; Bright Data needs a LinkedIn link).
+    if let (Some(site), true) = (&site, cs_ok) {
+        if let Some((c, f)) = coresignal_by_website(state, cs_key.as_deref().unwrap_or_default(), site).await {
+            company = Some(c);
+            found = f;
+        }
+    }
     if provider == "coresignal" {
         let key = cs_key.as_deref().unwrap_or_default();
         if let Some(s) = &person_slug {
@@ -236,46 +277,125 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         if let Some(s) = &company_slug {
             company = coresignal_company(state, key, s).await;
         }
-        if person.is_none() && company.is_none() && bd_key.is_some() {
+        if person.is_none() && company.is_none() && bd_key.is_some() && (person_slug.is_some() || company_slug.is_some()) {
             provider = "brightdata";
         }
     }
     if provider == "brightdata" {
         let key = bd_key.as_deref().unwrap_or_default();
-        if let Some(u) = &l.person_url {
-            if person_slug.is_some() {
-                person = brightdata(state, key, BD_PEOPLE, u).await.map(|v| bd_person(&v));
-            }
+        if let (Some(u), Some(_)) = (&l.person_url, &person_slug) {
+            person = brightdata(state, key, BD_PEOPLE, u).await.map(|v| bd_person(&v));
         }
-        if let Some(u) = &l.company_url {
-            if company_slug.is_some() {
-                company = brightdata(state, key, BD_COMPANY, u).await.map(|v| bd_company(&v));
-            }
+        if let (Some(u), Some(_)) = (&l.company_url, &company_slug) {
+            company = brightdata(state, key, BD_COMPANY, u).await.map(|v| bd_company(&v));
         }
     }
+    if company.is_some() && site.is_some() && person.is_none() && provider == "brightdata" {
+        // Only the website lookup found anything: that came from Coresignal.
+        provider = "coresignal";
+    }
+
     // Stored even when nothing was found, so a wrong link isn't retried
     // until it changes or REFRESH_DAYS pass.
     let summary = person.as_ref().and_then(Person::summary);
+    let company_url = l.company_url.clone().or_else(|| found.linkedin_url.clone());
     sqlx::query(
         r#"UPDATE linkedin_enrichment
               SET provider = $2, person_url = $3, company_url = $4, person = $5, company = $6,
-                  summary = $7, fetched_at = NOW()
+                  summary = $7, website = $8, fetched_at = NOW()
             WHERE user_id = $1"#,
     )
     .bind(user_id)
     .bind(provider)
     .bind(&l.person_url)
-    .bind(&l.company_url)
+    .bind(&company_url)
     .bind(person.as_ref().map(|p| json!(p)))
     .bind(company.as_ref().map(|c| json!(c)))
     .bind(&summary)
+    .bind(&l.website)
     .execute(&state.db)
     .await
     .map_err(|e| e.to_string())?;
+
+    // Fill empty links on a founder's profile (never overwrite what they typed).
+    if l.role == "STARTUP" {
+        let _ = sqlx::query(
+            r#"UPDATE profiles
+                  SET company_linkedin_url = COALESCE(NULLIF(TRIM(company_linkedin_url), ''), $2),
+                      company_x_url = COALESCE(NULLIF(TRIM(company_x_url), ''), $3)
+                WHERE user_id = $1"#,
+        )
+        .bind(user_id)
+        .bind(&found.linkedin_url)
+        .bind(&found.x_url)
+        .execute(&state.db)
+        .await;
+    }
+    // The company logo becomes the profile logo when there is none.
+    if !l.has_logo {
+        let bytes = match found.logo.take() {
+            Some(b) => Some(b),
+            None => match company.as_ref().and_then(|c| c.logo.clone()) {
+                Some(url) => download(state, &url).await,
+                None => None,
+            },
+        };
+        if let Some(bytes) = bytes {
+            if let Some((ext, mime)) = crate::net::sniff_image(&bytes).filter(|(ext, _)| *ext != "ico") {
+                if let Err((_, e)) =
+                    crate::routes::uploads::store_logo(state, user_id, bytes, ext, mime, "linkedin").await
+                {
+                    tracing::warn!("linkedin logo {user_id}: {e}");
+                }
+            }
+        }
+    }
     // The match card's notes are rewritten with the new facts.
     let _ = sqlx::query("DELETE FROM profile_notes WHERE user_id = $1").bind(user_id).execute(&state.db).await;
-    tracing::info!("linkedin enrichment {user_id}: {provider} (person {}, company {})", person.is_some(), company.is_some());
+    tracing::info!(
+        "linkedin enrichment {user_id}: {provider} (person {}, company {}, by website {})",
+        person.is_some(),
+        company.is_some(),
+        site.is_some()
+    );
     Ok(())
+}
+
+async fn download(state: &AppState, url: &str) -> Option<Vec<u8>> {
+    let r = state.http_client.get(url).timeout(Duration::from_secs(20)).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let b = r.bytes().await.ok()?;
+    (b.len() <= 2 * 1024 * 1024).then(|| b.to_vec())
+}
+
+/// Company by website (Coresignal multi-source, 20 credits): the record plus
+/// its LinkedIn and X links and the logo image.
+async fn coresignal_by_website(state: &AppState, key: &str, site: &str) -> Option<(Company, Found)> {
+    let d = coresignal_get(state, key, &format!("/company_multi_source/enrich?website={}", urlencoding::encode(site))).await?;
+    use base64::Engine;
+    let logo = d["company_logo"]
+        .as_str()
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
+        .filter(|b| !b.is_empty() && b.len() <= 2 * 1024 * 1024);
+    let company = Company {
+        name: s(&d["company_name"]),
+        description: s(&d["description"]),
+        industry: s(&d["industry"]),
+        size: s(&d["size_range"]),
+        founded: d["founded_year"].as_i64().or_else(|| d["founded_year"].as_str().and_then(|x| x.trim().parse().ok())),
+        hq: s(&d["hq_location"]).or_else(|| s(&d["hq_country"])),
+        logo: s(&d["company_logo_url"]),
+        website: s(&d["website"]),
+        followers: d["followers_count_linkedin"].as_i64(),
+    };
+    let found = Found {
+        linkedin_url: s(&d["linkedin_url"]).or_else(|| s(&d["canonical_linkedin_url"])),
+        x_url: s(&d["twitter_url"]),
+        logo,
+    };
+    Some((company, found))
 }
 
 fn env_key(name: &str) -> Option<String> {
@@ -485,6 +605,8 @@ mod tests {
         assert_eq!(slug("linkedin.com/company/metatron-labs?x=1", "company").as_deref(), Some("metatron-labs"));
         assert_eq!(slug("https://example.com/in/x", "in"), None);
         assert_eq!(slug("https://www.linkedin.com/company/x", "in"), None);
+        assert_eq!(domain("https://www.tlcomcapital.com/about").as_deref(), Some("tlcomcapital.com"));
+        assert_eq!(domain("https://lumiform.test"), None);
     }
 
     #[test]
@@ -502,4 +624,69 @@ mod tests {
             Some("Founder at metatron Labs | before: Founder, Phoenix Eleven Capital (2019–2024)")
         );
     }
+}
+
+// ---- HTTP ----
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use axum_extra::headers::{authorization::Bearer, Authorization};
+use axum_extra::TypedHeader;
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new().route("/me", get(me)).route("/backfill", post(backfill))
+}
+
+/// GET /linkedin/me — what was found for the signed-in user (profile page).
+async fn me(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    spawn_refresh(state.clone(), user.id);
+    let e = load(&state, user.id).await.unwrap_or_default();
+    let company_url: Option<String> =
+        sqlx::query_scalar("SELECT company_url FROM linkedin_enrichment WHERE user_id = $1")
+            .bind(user.id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    Ok(Json(json!({ "person": e.person, "company": e.company, "company_url": company_url })))
+}
+
+/// POST /linkedin/backfill (x-cron-secret) — enrich every profile that has a
+/// LinkedIn link or a website, one at a time. Returns at once; the work runs
+/// in the background.
+async fn backfill(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, String)> {
+    let expected = state.cron_secret.as_deref().filter(|s| !s.is_empty()).ok_or((StatusCode::SERVICE_UNAVAILABLE, "CRON_SECRET not configured".to_string()))?;
+    if headers.get("x-cron-secret").and_then(|v| v.to_str().ok()) != Some(expected) {
+        return Err((StatusCode::UNAUTHORIZED, "invalid cron secret".into()));
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT u.id FROM users u
+             LEFT JOIN profiles p ON p.user_id = u.id
+             LEFT JOIN investor_profiles ip ON ip.user_id = u.id
+             LEFT JOIN connector_profiles cp ON cp.user_id = u.id
+            WHERE NOT COALESCE(u.is_suspended, false)
+              AND COALESCE(NULLIF(TRIM(u.linkedin_url), ''), NULLIF(TRIM(cp.linkedin_url), ''),
+                           NULLIF(TRIM(p.company_linkedin_url), ''), NULLIF(TRIM(p.website), ''),
+                           NULLIF(TRIM(ip.website), ''), NULLIF(TRIM(cp.website), '')) IS NOT NULL
+            ORDER BY u.created_at"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let n = ids.len();
+    tokio::spawn(async move {
+        for id in ids {
+            refresh(&state, id).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        tracing::info!("linkedin backfill done ({n} profiles)");
+    });
+    Ok(Json(json!({ "queued": n })))
 }

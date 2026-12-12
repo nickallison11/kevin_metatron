@@ -93,6 +93,11 @@ struct StartupPublicSummary {
     community_score: Option<f64>,
     rating_count: i64,
     logo_url: Option<String>,
+    /// From the company's LinkedIn page (linkedin_enrichment).
+    #[sqlx(default)]
+    company_size: Option<String>,
+    #[sqlx(default)]
+    founded: Option<String>,
 }
 
 async fn list_startups(
@@ -109,7 +114,7 @@ async fn list_startups(
         SELECT
             p.user_id,
             p.company_name,
-            p.one_liner,
+            COALESCE(NULLIF(TRIM(p.one_liner), ''), le.company->>'description') AS one_liner,
             p.stage,
             p.sector,
             p.country::text AS country,
@@ -119,9 +124,12 @@ async fn list_startups(
             a.score AS angel_score,
             c.community_score::float8 AS community_score,
             COALESCE(c.rating_count, 0) AS rating_count,
-            u.logo_url
+            u.logo_url,
+            le.company->>'size' AS company_size,
+            le.company->>'founded' AS founded
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id
+        LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
         LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
         LEFT JOIN startup_community_scores c ON c.startup_user_id = p.user_id
         WHERE u.role = 'STARTUP'

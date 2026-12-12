@@ -1378,6 +1378,10 @@ async fn refresh_stale_matches(state: &AppState, user_id: uuid::Uuid) {
     .ok()
     .flatten();
     let Some((role, is_pro, is_basic)) = flags else { return };
+    // Only founders and investors have matches.
+    if role != "STARTUP" && role != "INVESTOR" {
+        return;
+    }
     if let Ok(mut r) = running.lock() {
         if !r.insert(user_id) {
             return;
@@ -1723,7 +1727,11 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     // Telegram/WhatsApp, which have no tool-calling loop to fetch this
     // live (unlike the web chat widget's lookup_match tool).
     if let Ok(matches) = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await {
-        let top: Vec<_> = matches.into_iter().take(5).collect();
+        // Best fit first, including ones already requested (marked), so
+        // Kevin never calls a lower match the strongest.
+        let mut matches = matches;
+        matches.sort_by(|a, b| b.score.cmp(&a.score));
+        let top: Vec<_> = matches.into_iter().take(8).collect();
         if !top.is_empty() {
             let lines: Vec<String> = top
                 .into_iter()
@@ -1733,6 +1741,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         .or(m.firm_name)
                         .unwrap_or_else(|| "Unnamed match".to_string());
                     let mut s = format!("Match: {name} ({}% fit)", m.score);
+                    if m.intro_requested_at.is_some() {
+                        s.push_str(" [intro already requested]");
+                    }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));
                     }

@@ -106,6 +106,8 @@ const FETCH_SQL: &str = r#"
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
     LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1
+      AND NOT COALESCE(u.is_suspended, false)
+      AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
       -- Only matches for the account's current role (a reset test account
       -- can keep rows from when it had the other role).
       AND km.match_type = CASE (SELECT role::text FROM users WHERE id = $1)
@@ -134,6 +136,8 @@ const FETCH_TYPED_SQL: &str = r#"
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
     LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1 AND km.match_type = $2
+      AND NOT COALESCE(u.is_suspended, false)
+      AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
     ORDER BY (km.intro_requested_at IS NOT NULL), km.score DESC, km.generated_at DESC
 "#;
 
@@ -572,6 +576,20 @@ pub(crate) struct MatchUser {
     pub is_basic: bool,
 }
 
+/// True when the user's profile changed after their matches were last made.
+async fn profile_changed_since_matches(state: &AppState, user_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT COALESCE(GREATEST(
+                    (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
+                    (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1))
+                  > (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1), false)"#,
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
 /// True when the user's saved matches are out of date: older than their
 /// plan's refresh interval, or older than their last profile change.
 pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
@@ -650,6 +668,16 @@ pub(crate) async fn generate_for(
     {
         let rows = fetch_kevin_matches_for_user(&state, user.id, None).await?;
         return Ok(rows);
+    }
+
+    // After a profile change every existing match is scored again first, so
+    // none keeps a score or reason written for the old profile (found
+    // 2026-12-12: an investor kept 45% matches scored before their thesis).
+    if !rescore && profile_changed_since_matches(&state, user.id).await {
+        let again = MatchUser { id: user.id, role: user.role.clone(), is_pro: user.is_pro, is_basic: user.is_basic };
+        if let Err((_, e)) = Box::pin(generate_for(state.clone(), again, weekly_run, true)).await {
+            tracing::warn!("rescore after profile change failed for {}: {e}", user.id);
+        }
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -779,6 +807,8 @@ pub(crate) async fn generate_for(
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
                    ) END
+                   AND NOT COALESCE(u.is_suspended, false)
+                   AND u.role::text = 'INVESTOR'
                  ORDER BY RANDOM() LIMIT $5"#,
         )
         .bind(&sector)
@@ -925,6 +955,9 @@ pub(crate) async fn generate_for(
                          WHERE TRIM(LOWER(fsec)) = TRIM(LOWER(isec))
                        ))
                    AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s)) END
+                   AND NOT COALESCE(u.is_suspended, false)
+                   AND u.role::text = 'STARTUP'
+                   AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
                  ORDER BY COALESCE(a.score, 0) DESC
                  LIMIT $5"#,
         )
@@ -1045,7 +1078,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let id_column = if info.source == "user" { "matched_user_id" } else { "contact_id" };
         if rescore {
             let _ = sqlx::query(&format!(
-                "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4
+                "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4, generated_at = NOW()
                   WHERE for_user_id = $5 AND {id_column} = $6 AND match_type = $7"
             ))
             .bind(score)

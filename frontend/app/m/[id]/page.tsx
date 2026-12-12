@@ -16,6 +16,7 @@ type Card = {
   logo_url: string | null;
   website: string | null;
   linkedin_url: string | null;
+  tags: string[];
   details: string[];
   in_short: string | null;
   notes: string[];
@@ -50,7 +51,7 @@ const btnPrimary =
 function Logo({ card }: { card: Card }) {
   if (card.logo_url) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={card.logo_url} alt="" className="h-24 w-24 shrink-0 rounded-[16px] object-cover" />;
+    return <img src={card.logo_url} alt="" className="h-14 w-14 shrink-0 rounded-[14px] object-cover sm:h-20 sm:w-20" />;
   }
   const initials = card.name
     .split(/\s+/)
@@ -58,7 +59,7 @@ function Logo({ card }: { card: Card }) {
     .map((w) => w[0]?.toUpperCase() ?? "")
     .join("");
   return (
-    <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-[16px] bg-metatron-accent/15 text-2xl font-semibold text-[var(--accent-fg)]">
+    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] bg-metatron-accent/15 text-xl font-semibold text-[var(--accent-fg)] sm:h-20 sm:w-20 sm:text-2xl">
       {initials}
     </div>
   );
@@ -109,38 +110,35 @@ function MatchPage({ id }: { id: string }) {
     card.location && /^[A-Za-z]{2}$/.test(card.location)
       ? new Intl.DisplayNames(["en"], { type: "region" }).of(card.location.toUpperCase()) ?? card.location
       : card.location;
-  const sub = [card.headline, card.person].filter(Boolean);
+  const meta = [...card.tags, place].filter(Boolean).join(" · ");
+  const link = "text-[var(--accent-fg)] hover:underline";
+  const label = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
+  const hasActions = data.actions.length > 0 || asking !== null;
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-5">
+    <div className={`flex flex-col gap-5 ${hasActions ? "pb-28 sm:pb-0" : ""}`}>
+      {data.viewer_name && <p className="-mt-2 text-sm text-[var(--text-muted)]">Prepared for {data.viewer_name}</p>}
+
+      <div className="flex items-start gap-4">
         <Logo card={card} />
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{card.name}</h1>
-          {sub.map((s) => (
-            <span key={s} className="text-[15px] text-[var(--text-muted)]">
-              {s}
-            </span>
-          ))}
-          {place && <span className="text-sm text-[var(--text-muted)]">{place}</span>}
-          <div className="mt-1 flex flex-wrap gap-3 text-sm">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h1 className="text-[22px] font-semibold leading-tight tracking-tight sm:text-2xl">{card.name}</h1>
+          {card.headline && <span className="text-[15px] leading-snug text-[var(--text-muted)]">{card.headline}</span>}
+          {card.person && <span className="text-sm text-[var(--text-muted)]">{card.person}</span>}
+          {meta && <span className="text-sm text-[var(--text-muted)]">{meta}</span>}
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm">
             {card.linkedin_url && (
-              <a href={card.linkedin_url} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
+              <a href={card.linkedin_url} target="_blank" rel="noreferrer" className={link}>
                 LinkedIn ↗
               </a>
             )}
             {card.website && (
-              <a
-                href={card.website.startsWith("http") ? card.website : `https://${card.website}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-[var(--accent-fg)] hover:underline"
-              >
+              <a href={card.website.startsWith("http") ? card.website : `https://${card.website}`} target="_blank" rel="noreferrer" className={link}>
                 Website ↗
               </a>
             )}
             {data.deck_url && (
-              <a href={data.deck_url} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
+              <a href={data.deck_url} target="_blank" rel="noreferrer" className={link}>
                 Deck ↗
               </a>
             )}
@@ -149,12 +147,33 @@ function MatchPage({ id }: { id: string }) {
       </div>
 
       {card.in_short && (
-        <div className="relative rounded-[12px] border border-metatron-accent/40 bg-metatron-accent/[0.07] px-4 pb-4 pt-5">
+        <div className="relative rounded-[12px] border border-metatron-accent/40 bg-metatron-accent/[0.07] px-4 pb-3.5 pt-4">
           <span className="absolute -top-2.5 left-3 bg-[var(--bg)] px-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent-fg)]">
             In short
           </span>
-          <p className="text-[17px] leading-snug">{card.in_short}</p>
+          <p className="text-base leading-snug">{card.in_short}</p>
         </div>
+      )}
+
+      {data.why && (
+        <section className="flex flex-col gap-1.5">
+          <span className={label}>Why it fits · {data.score}%</span>
+          <p className="text-[15px] leading-relaxed">{data.why}</p>
+        </section>
+      )}
+
+      {card.notes.length > 0 && (
+        <section className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
+          <span className={label}>Kevin&apos;s notes</span>
+          <ol className="flex flex-col gap-2">
+            {card.notes.map((n, i) => (
+              <li key={n} className="flex gap-3 text-[15px] leading-snug">
+                <span className="w-3 shrink-0 text-[var(--text-muted)]">{i + 1}</span>
+                <span>{n}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
 
       {card.details.length > 0 && (
@@ -165,86 +184,70 @@ function MatchPage({ id }: { id: string }) {
         </div>
       )}
 
-      {card.notes.length > 0 && (
-        <section className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
-          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Kevin&apos;s notes</span>
-          <ol className="flex flex-col gap-2">
-            {card.notes.map((n, i) => (
-              <li key={n} className="flex gap-3 text-[15px] leading-snug">
-                <span className="text-[var(--text-muted)]">{i + 1}</span>
-                <span>{n}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
+      {(error || STATUS_TEXT[data.status]) && (
+        <div className="border-t border-[var(--border)] pt-4 text-sm">
+          {error && <p className="text-[var(--danger)]">{error}</p>}
+          {STATUS_TEXT[data.status] && <p className="text-[var(--text-muted)]">{STATUS_TEXT[data.status]}</p>}
+        </div>
       )}
 
-      {data.why && (
-        <section className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
-          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-            Why it fits · {data.score}%
-          </span>
-          <p className="text-[15px] leading-relaxed">{data.why}</p>
-        </section>
-      )}
-
-      <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-5">
-        {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
-        {STATUS_TEXT[data.status] && <p className="text-sm text-[var(--text-muted)]">{STATUS_TEXT[data.status]}</p>}
-
-        {asking ? (
-          <div className="flex flex-col gap-3">
-            <span className="text-sm">What was missing?</span>
-            <div className="flex flex-wrap gap-2">
-              {REASONS.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setReason(reason === r ? null : r)}
-                  className={`min-h-10 rounded-full border px-3.5 text-sm ${
-                    reason === r ? "border-metatron-accent bg-metatron-accent/15" : "border-[var(--border)]"
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(asking, reason)}>
-                {asking === "pass" ? "Pass" : "Decline"}
-              </button>
-              <button type="button" className={btn} onClick={() => setAsking(null)}>
-                Back
-              </button>
-            </div>
+      {hasActions && (
+        // On phones the buttons stay at the bottom of the screen.
+        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-[var(--border)] bg-[var(--bg)] px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:border-t sm:px-0 sm:pb-0 sm:pt-5">
+          <div className="mx-auto flex max-w-xl flex-col gap-3">
+            {asking ? (
+              <>
+                <span className="text-sm">What was missing?</span>
+                <div className="flex flex-wrap gap-2">
+                  {REASONS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setReason(reason === r ? null : r)}
+                      className={`min-h-9 rounded-full border px-3 text-sm ${
+                        reason === r ? "border-metatron-accent bg-metatron-accent/15" : "border-[var(--border)]"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className={btn} onClick={() => setAsking(null)}>
+                    Back
+                  </button>
+                  <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(asking, reason)}>
+                    {asking === "pass" ? "Pass" : "Decline"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {data.actions.includes("pass") && (
+                  <button type="button" className={btn} onClick={() => setAsking("pass")}>
+                    Pass
+                  </button>
+                )}
+                {data.actions.includes("decline") && (
+                  <button type="button" className={btn} onClick={() => setAsking("decline")}>
+                    Decline
+                  </button>
+                )}
+                {data.actions.includes("intro") && (
+                  <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act("intro")}>
+                    Introduce us
+                  </button>
+                )}
+                {data.actions.includes("accept") && (
+                  <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act("accept")}>
+                    Accept intro
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        ) : (
-          data.actions.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {data.actions.includes("intro") && (
-                <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act("intro")}>
-                  Introduce us
-                </button>
-              )}
-              {data.actions.includes("accept") && (
-                <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act("accept")}>
-                  Accept intro
-                </button>
-              )}
-              {data.actions.includes("pass") && (
-                <button type="button" className={btn} onClick={() => setAsking("pass")}>
-                  Pass
-                </button>
-              )}
-              {data.actions.includes("decline") && (
-                <button type="button" className={btn} onClick={() => setAsking("decline")}>
-                  Decline
-                </button>
-              )}
-            </div>
-          )
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -253,11 +256,11 @@ export default function MatchPageRoute({ params }: { params: Promise<{ id: strin
   const { id } = use(params);
   return (
     <main className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <div className="mx-auto flex max-w-xl flex-col gap-6 px-5 py-8">
-        <header className="flex items-center justify-between border-b border-[var(--border)] pb-4">
+      <div className="mx-auto flex max-w-xl flex-col gap-5 px-5 py-5 sm:py-8">
+        <header className="flex items-center gap-2.5 border-b border-[var(--border)] pb-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="https://metatron.id/metatron-logo.png" alt="metatron" className="h-[42px] w-auto" />
-          <span className="text-sm text-[var(--text-muted)]">Kevin&apos;s match</span>
+          <span className="ml-auto text-sm text-[var(--text-muted)]">Kevin&apos;s match</span>
         </header>
         <Suspense fallback={null}>
           <MatchPage id={id} />

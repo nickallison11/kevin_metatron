@@ -129,6 +129,8 @@ struct Card {
     logo_url: Option<String>,
     website: Option<String>,
     linkedin_url: Option<String>,
+    /// Short facts shown in one line under the name (stage, sector).
+    tags: Vec<String>,
     details: Vec<String>,
     in_short: Option<String>,
     notes: Vec<String>,
@@ -230,13 +232,11 @@ fn card_for(p: &Person) -> Card {
             ..Default::default()
         }
     } else {
-        let mut details = Vec::new();
-        if let Some(s) = clean(&p.stage) {
-            details.push(format!("Stage: {s}"));
-        }
-        if let Some(s) = clean(&p.sector) {
-            details.push(format!("Sector: {s}"));
-        }
+        let cap = |s: String| {
+            let mut c = s.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        };
+        let tags: Vec<String> = [clean(&p.stage).map(cap), clean(&p.sector)].into_iter().flatten().collect();
         Card {
             kind: "startup".into(),
             name: clean(&p.company_name).unwrap_or_else(|| "Startup".into()),
@@ -246,7 +246,7 @@ fn card_for(p: &Person) -> Card {
             logo_url: clean(&p.logo_url),
             website: clean(&p.p_website),
             linkedin_url: clean(&p.company_linkedin_url).or_else(|| clean(&p.linkedin_url)),
-            details,
+            tags,
             ..Default::default()
         }
     }

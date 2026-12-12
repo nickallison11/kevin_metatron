@@ -20,6 +20,9 @@ type Card = {
   details: string[];
   in_short: string | null;
   notes: string[];
+  person_headline: string | null;
+  person_photo: string | null;
+  career: string[];
 };
 
 type Data = {
@@ -49,9 +52,18 @@ const btnPrimary =
   "inline-flex min-h-11 items-center justify-center rounded-[12px] bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-50";
 
 function Logo({ card }: { card: Card }) {
-  if (card.logo_url) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={card.logo_url} alt="" className="h-14 w-14 shrink-0 rounded-[14px] object-cover sm:h-20 sm:w-20" />;
+  // LinkedIn image links expire: fall back to initials.
+  const [broken, setBroken] = useState(false);
+  if (card.logo_url && !broken) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={card.logo_url}
+        alt=""
+        onError={() => setBroken(true)}
+        className="h-14 w-14 shrink-0 rounded-[14px] object-cover sm:h-20 sm:w-20"
+      />
+    );
   }
   const initials = card.name
     .split(/\s+/)
@@ -159,6 +171,36 @@ function MatchPage({ id }: { id: string }) {
         <section className="flex flex-col gap-1.5">
           <span className={label}>Why it fits · {data.score}%</span>
           <p className="text-[15px] leading-relaxed">{data.why}</p>
+        </section>
+      )}
+
+      {(card.person_headline || card.career.length > 0) && card.person && (
+        <section className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
+          <span className={label}>{card.kind === "startup" ? "The founder" : "Who you'd meet"}</span>
+          <div className="flex items-start gap-3">
+            {card.person_photo && card.person_photo !== card.logo_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={card.person_photo}
+                alt=""
+                className="h-10 w-10 shrink-0 rounded-full object-cover"
+                onError={(e) => (e.currentTarget.style.display = "none")}
+              />
+            )}
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[15px] font-medium">{card.person.replace(/^Founder: /, "")}</span>
+              {card.person_headline && <span className="text-sm leading-snug text-[var(--text-muted)]">{card.person_headline}</span>}
+            </div>
+          </div>
+          {card.career.length > 0 && (
+            <ul className="flex flex-col gap-1 text-sm">
+              {card.career.map((c) => (
+                <li key={c} className="text-[var(--text-muted)]">
+                  {c}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

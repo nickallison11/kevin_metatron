@@ -134,6 +134,53 @@ struct Card {
     details: Vec<String>,
     in_short: Option<String>,
     notes: Vec<String>,
+    /// From LinkedIn (via a data provider): the person behind the card.
+    person_headline: Option<String>,
+    person_photo: Option<String>,
+    /// Past roles, "Founder, Phoenix Eleven Capital (2019–2024)".
+    career: Vec<String>,
+}
+
+/// LinkedIn data fills gaps; what the user typed on metatron always wins.
+fn add_linkedin(card: &mut Card, e: &crate::linkedin::Enrichment) {
+    if let Some(c) = &e.company {
+        if card.logo_url.is_none() {
+            card.logo_url = c.logo.clone();
+        }
+        if card.website.is_none() {
+            card.website = c.website.clone();
+        }
+        if card.location.is_none() {
+            card.location = c.hq.clone();
+        }
+        if card.kind == "startup" {
+            if let Some(size) = &c.size {
+                card.tags.push(size.replace(" employees", " staff"));
+            }
+            if let Some(y) = c.founded {
+                card.tags.push(format!("Founded {y}"));
+            }
+        }
+    }
+    if let Some(p) = &e.person {
+        card.person_headline = p.headline.clone();
+        card.person_photo = p.photo.clone();
+        card.career = p
+            .roles
+            .iter()
+            .filter(|r| r.to.is_some())
+            .take(3)
+            .map(|r| format!("{}, {}{}", r.title, r.company, crate::linkedin::years(r)))
+            .collect();
+        if card.kind == "investor" {
+            if card.logo_url.is_none() {
+                card.logo_url = p.photo.clone();
+            }
+            if card.location.is_none() {
+                card.location = p.location.clone();
+            }
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -255,7 +302,12 @@ fn card_for(p: &Person) -> Card {
 /// What Kevin writes about a profile: a one-line summary and up to three
 /// notes, from the profile, thesis and deck only. Made once per profile
 /// version and kept.
-async fn notes_for(state: &AppState, user_id: Uuid, p: &Person) -> (Option<String>, Vec<String>) {
+async fn notes_for(
+    state: &AppState,
+    user_id: Uuid,
+    p: &Person,
+    linkedin: Option<&crate::linkedin::Enrichment>,
+) -> (Option<String>, Vec<String>) {
     let cached: Option<(String, Value, chrono::DateTime<chrono::Utc>)> =
         sqlx::query_as("SELECT in_short, notes, made_at FROM profile_notes WHERE user_id = $1")
             .bind(user_id)
@@ -299,6 +351,21 @@ async fn notes_for(state: &AppState, user_id: Uuid, p: &Person) -> (Option<Strin
         push("Sector", clean(&p.sector));
         push("Country", clean(&p.p_country));
         push("Pitch deck (excerpt)", clean(&p.deck_text).map(|t| t.chars().take(3000).collect()));
+    }
+    if let Some(e) = linkedin {
+        let who = if p.role == "INVESTOR" { "The investor" } else { "The founder" };
+        if let Some(sm) = e.person.as_ref().and_then(crate::linkedin::Person::summary) {
+            push(&format!("{who} on LinkedIn"), Some(sm));
+        }
+        if let Some(c) = &e.company {
+            let bits: Vec<String> = [c.industry.clone(), c.size.clone(), c.founded.map(|y| format!("founded {y}"))]
+                .into_iter()
+                .flatten()
+                .collect();
+            if !bits.is_empty() {
+                push("Company on LinkedIn", Some(bits.join(", ")));
+            }
+        }
     }
     if facts.is_empty() {
         return (None, Vec::new());
@@ -355,7 +422,12 @@ async fn show(
                 return Err((StatusCode::NOT_FOUND, "This account is no longer available.".to_string()));
             };
             let mut card = card_for(&p);
-            let (in_short, notes) = notes_for(&state, uid, &p).await;
+            let linkedin = crate::linkedin::load(&state, uid).await;
+            if let Some(e) = &linkedin {
+                add_linkedin(&mut card, e);
+            }
+            crate::linkedin::spawn_refresh(state.clone(), uid);
+            let (in_short, notes) = notes_for(&state, uid, &p, linkedin.as_ref()).await;
             card.in_short = in_short;
             card.notes = notes;
             if p.role == "STARTUP" {

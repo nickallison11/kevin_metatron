@@ -18,6 +18,7 @@ mod identity;
 mod inbound;
 mod ipfs_snapshot;
 mod kevin_context;
+mod linkedin;
 mod logo;
 mod memory;
 mod net;

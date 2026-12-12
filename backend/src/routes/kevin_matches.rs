@@ -790,12 +790,14 @@ pub(crate) async fn generate_for(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
+                 LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
                  WHERE CASE WHEN $4 THEN ip.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
@@ -877,6 +879,7 @@ pub(crate) async fn generate_for(
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
                 "country": inv.country,
+                "background": inv.background,
             }));
         }
 
@@ -940,14 +943,18 @@ pub(crate) async fn generate_for(
             country: Option<String>,
             angel_score: Option<i32>,
             deck_excerpt: Option<String>,
+            /// The founder's LinkedIn headline and past roles, when fetched.
+            founder_background: Option<String>,
         }
         let founders: Vec<FounderCandidate> = sqlx::query_as(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
                       a.score AS angel_score,
-                      NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt
+                      NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
+                      le.summary AS founder_background
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
+                 LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
                  WHERE CASE WHEN $3 THEN p.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $4 AND matched_user_id IS NOT NULL

@@ -224,6 +224,7 @@ async fn put_own(
     if body.website.as_deref().is_some_and(|w| !w.trim().is_empty()) {
         tokio::spawn(crate::routes::uploads::refresh_logo_from_website(state.clone(), id));
     }
+    crate::linkedin::spawn_refresh(state.clone(), id);
 
     Ok(Json(fetch_dto(&state, id).await?))
 }

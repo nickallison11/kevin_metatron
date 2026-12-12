@@ -783,6 +783,9 @@ async fn signup_verify(
         .execute(&state.db)
         .await;
 
+    if linkedin.is_some() {
+        crate::linkedin::spawn_refresh(state.clone(), user_id);
+    }
     let (token, refresh_token) =
         finish_signup(&state, user_id, &email_addr, db_role, referral_code.as_deref(), true).await?;
 
@@ -2299,6 +2302,7 @@ async fn oauth_setup(
         (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
     })?;
 
+    crate::linkedin::spawn_refresh(state.clone(), authed.id);
     let (token, refresh_token) =
         finish_signup(&state, authed.id, &email_addr, db_role, None, true).await?;
 

@@ -1722,6 +1722,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     // WhatsApp/Telegram users never open the dashboard, which is what
     // regenerates matches: refresh stale ones here (2026-12-12).
     refresh_stale_matches(state, user_id).await;
+    // LinkedIn data: fetched in the background when missing, out of date or
+    // after an upgrade (one quick query when nothing is needed).
+    crate::linkedin::spawn_refresh(std::sync::Arc::new(state.clone()), user_id);
 
     // Current matches — inlined so Kevin can discuss them directly on
     // Telegram/WhatsApp, which have no tool-calling loop to fetch this

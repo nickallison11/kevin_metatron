@@ -88,6 +88,7 @@ export default function SignupFlow({
   const [email, setEmail] = useState("");
   const [country, setCountry] = useState<CountryCode>("ZA");
   const [national, setNational] = useState("");
+  const [linkedin, setLinkedin] = useState("");
   const [channel, setChannel] = useState<Channel>("whatsapp");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -132,7 +133,7 @@ export default function SignupFlow({
   async function submitOAuthSetup() {
     setBusy(true);
     setError(null);
-    const r = await post("/auth/oauth/setup", { phone: phone?.number ?? "", channel, role }, getAccessToken());
+    const r = await post("/auth/oauth/setup", { phone: phone?.number ?? "", channel, role, linkedin_url: linkedin.trim() }, getAccessToken());
     if (!r.ok) {
       setBusy(false);
       setError(r.text || "Something went wrong. Please try again.");
@@ -158,6 +159,7 @@ export default function SignupFlow({
       phone: phone?.number ?? "",
       channel,
       role,
+      linkedin_url: linkedin.trim(),
       ...(referralCode ? { referral_code: referralCode } : {}),
     });
     setBusy(false);
@@ -379,6 +381,20 @@ export default function SignupFlow({
                     />
                   </div>
                 </div>
+                <label className={label}>
+                  <span>
+                    Your LinkedIn <span className="font-normal text-[var(--text-muted)]">· optional</span>
+                  </span>
+                  <input
+                    className={field}
+                    type="url"
+                    inputMode="url"
+                    autoComplete="url"
+                    placeholder="linkedin.com/in/you"
+                    value={linkedin}
+                    onChange={(e) => setLinkedin(e.target.value)}
+                  />
+                </label>
                 <div className="flex flex-col gap-2">
                   <span id="signup-channel-label" className="text-sm font-medium text-[var(--text)]">
                     Where should Kevin message you?

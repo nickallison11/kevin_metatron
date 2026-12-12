@@ -381,6 +381,20 @@ pub struct SignupStartRequest {
     pub role: String,
     #[serde(default)]
     pub referral_code: Option<String>,
+    /// Optional LinkedIn profile URL.
+    #[serde(default)]
+    pub linkedin_url: Option<String>,
+}
+
+/// An optional LinkedIn link from sign-up: empty is fine, anything else must
+/// be a linkedin.com link.
+fn signup_linkedin(raw: Option<&str>) -> Result<Option<String>, (StatusCode, String)> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(v) => crate::routes::founder_extras::normalize_link(v, &["linkedin.com"])
+            .map(Some)
+            .ok_or((StatusCode::BAD_REQUEST, "That isn't a LinkedIn link.".to_string())),
+    }
 }
 
 #[derive(Deserialize)]
@@ -613,14 +627,15 @@ async fn signup_start(
         ));
     }
 
+    let linkedin = signup_linkedin(body.linkedin_url.as_deref())?;
     let code = new_signup_code();
     sqlx::query(
         r#"
-        INSERT INTO signup_pending (email, phone, channel, role, referral_code, code, code_expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '15 minutes')
+        INSERT INTO signup_pending (email, phone, channel, role, referral_code, code, code_expires_at, linkedin_url)
+        VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '15 minutes', $7)
         ON CONFLICT (email) DO UPDATE
         SET phone = EXCLUDED.phone, channel = EXCLUDED.channel, role = EXCLUDED.role,
-            referral_code = EXCLUDED.referral_code, code = EXCLUDED.code,
+            referral_code = EXCLUDED.referral_code, code = EXCLUDED.code, linkedin_url = EXCLUDED.linkedin_url,
             code_expires_at = EXCLUDED.code_expires_at, code_attempts = 0, last_sent_at = NOW()
         "#,
     )
@@ -630,6 +645,7 @@ async fn signup_start(
     .bind(&role)
     .bind(body.referral_code.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .bind(&code)
+    .bind(&linkedin)
     .execute(&state.db)
     .await
     .map_err(|e| {
@@ -695,9 +711,9 @@ async fn signup_verify(
         return Err((StatusCode::BAD_REQUEST, PASSWORD_RULES_MSG.to_string()));
     }
 
-    let row: Option<(String, String, String, Option<String>, String, bool, i32)> = sqlx::query_as(
+    let row: Option<(String, String, String, Option<String>, String, bool, i32, Option<String>)> = sqlx::query_as(
         r#"
-        SELECT phone, channel, role, referral_code, code, code_expires_at > NOW(), code_attempts
+        SELECT phone, channel, role, referral_code, code, code_expires_at > NOW(), code_attempts, linkedin_url
         FROM signup_pending WHERE email = $1
         "#,
     )
@@ -708,7 +724,7 @@ async fn signup_verify(
         tracing::error!("signup_verify: lookup: {e}");
         (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
     })?;
-    let Some((phone, channel, role, referral_code, code, fresh, attempts)) = row else {
+    let Some((phone, channel, role, referral_code, code, fresh, attempts, linkedin)) = row else {
         return Err((StatusCode::NOT_FOUND, "Start again to get a new code.".to_string()));
     };
     if attempts >= SIGNUP_CODE_MAX_ATTEMPTS {
@@ -748,10 +764,11 @@ async fn signup_verify(
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "could not create user".to_string()),
         })?;
 
-    if let Err(e) = sqlx::query("UPDATE users SET phone_number = $2, preferred_channel = $3 WHERE id = $1")
+    if let Err(e) = sqlx::query("UPDATE users SET phone_number = $2, preferred_channel = $3, linkedin_url = $4 WHERE id = $1")
         .bind(user_id)
         .bind(&phone)
         .bind(&channel)
+        .bind(&linkedin)
         .execute(&state.db)
         .await
     {
@@ -2231,6 +2248,9 @@ pub struct OAuthSetupRequest {
     pub channel: String,
     /// `founder` or `investor`.
     pub role: String,
+    /// Optional LinkedIn profile URL.
+    #[serde(default)]
+    pub linkedin_url: Option<String>,
 }
 
 /// Finishes an account created by Google, LinkedIn or GitHub sign-in. The
@@ -2245,6 +2265,7 @@ async fn oauth_setup(
     Json(body): Json<OAuthSetupRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let authed = require_user(&state, bearer.token()).await?;
+    let linkedin = signup_linkedin(body.linkedin_url.as_deref())?;
     let email_addr: Option<String> = sqlx::query_scalar(
         "SELECT email FROM users WHERE id = $1 AND password_hash IS NULL AND preferred_channel IS NULL",
     )
@@ -2263,12 +2284,14 @@ async fn oauth_setup(
     let db_role = auth::signup_role_from_frontend(Some(&role));
 
     sqlx::query(
-        "UPDATE users SET role = $2::user_role, phone_number = $3, preferred_channel = $4 WHERE id = $1",
+        "UPDATE users SET role = $2::user_role, phone_number = $3, preferred_channel = $4,
+                linkedin_url = COALESCE($5, linkedin_url) WHERE id = $1",
     )
     .bind(authed.id)
     .bind(db_role)
     .bind(&phone)
     .bind(&channel)
+    .bind(&linkedin)
     .execute(&state.db)
     .await
     .map_err(|e| {

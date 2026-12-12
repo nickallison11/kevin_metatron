@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { InlineEdit } from "@/components/profile/InlineEdit";
+import { LogoImg } from "@/components/LogoImg";
 
 type Role = { title: string; company: string; from?: string | null; to?: string | null };
 type Data = {
@@ -31,30 +32,26 @@ const year = (s?: string | null) => s?.split(/\s+/).pop();
 function Img({ src, round }: { src: string; round?: boolean }) {
   const [broken, setBroken] = useState(false);
   if (broken) return null;
+  if (!round) {
+    return <LogoImg src={src} onError={() => setBroken(true)} className="h-10 w-10 shrink-0 rounded-[10px] border border-[var(--border)] object-contain" />;
+  }
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      onError={() => setBroken(true)}
-      className={`h-10 w-10 shrink-0 object-cover ${round ? "rounded-full" : "rounded-[10px] border border-[var(--border)]"}`}
-    />
+    <img src={src} alt="" onError={() => setBroken(true)} className="h-10 w-10 shrink-0 rounded-full object-cover" />
   );
 }
 
 /**
  * What metatron found on LinkedIn, with the user's own edits on top. The
- * name changes the account name; the company name is the profile's
- * (`companyName` / `onRenameCompany` keep it in step with the page heading).
+ * name changes the account name. The company name is edited in the page
+ * heading only; `companyName` keeps this card in step with it.
  */
 export function LinkedInFacts({
   token,
   companyName,
-  onRenameCompany,
 }: {
   token: string | null;
   companyName?: string | null;
-  onRenameCompany?: (name: string) => Promise<string | null>;
 }) {
   const [d, setD] = useState<Data | null>(null);
   useEffect(() => {
@@ -81,7 +78,6 @@ export function LinkedInFacts({
   if (!c && !p) return null;
   const facts = [c?.industry, c?.size?.replace(" employees", " staff"), c?.founded ? `Founded ${c.founded}` : null, c?.hq].filter(Boolean);
   const past = (p?.roles ?? []).filter((r) => r.to).slice(0, 3);
-  const link = "text-sm text-[var(--accent-fg)] hover:underline";
 
   return (
     <section className="flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5">
@@ -100,12 +96,7 @@ export function LinkedInFacts({
               ))}
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center gap-2">
-                <InlineEdit value={d?.name} placeholder="Your name" className="text-sm font-medium" onSave={(v) => update({ name: v })} />
-                {d?.person_url && (
-                  <a href={d.person_url} target="_blank" rel="noreferrer" className={link} aria-label="LinkedIn profile">
-                    ↗
-                  </a>
-                )}
+                <InlineEdit value={d?.name} href={d?.person_url} placeholder="Your name" className="text-sm font-medium" onSave={(v) => update({ name: v })} />
               </div>
               <InlineEdit value={d?.headline} placeholder="Your headline" multiline className="text-sm text-[var(--text-muted)]" onSave={(v) => update({ headline: v })} />
             </div>
@@ -135,27 +126,16 @@ export function LinkedInFacts({
             ))}
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex items-center gap-2">
-              {onRenameCompany ? (
-                <InlineEdit
-                  value={companyName ?? d?.company_name}
-                  placeholder="Company name"
-                  className="text-sm font-medium"
-                  onSave={async (v) => {
-                    const e = await onRenameCompany(v);
-                    if (!e) setD((x) => (x ? { ...x, company_name: v } : x));
-                    return e;
-                  }}
-                />
+              {d?.company_url ? (
+                <a href={d.company_url} target="_blank" rel="noreferrer" className="text-sm font-medium hover:underline">
+                  {companyName ?? d?.company_name}
+                </a>
               ) : (
                 <span className="text-sm font-medium">{companyName ?? d?.company_name}</span>
               )}
-              {d?.company_url && (
-                <a href={d.company_url} target="_blank" rel="noreferrer" className={link} aria-label="Company page">
-                  ↗
-                </a>
-              )}
+
             </div>
-            <InlineEdit value={d?.company_tagline} placeholder="Company tagline" multiline className="text-sm text-[var(--text-muted)]" onSave={(v) => update({ company_tagline: v })} />
+            {d?.company_tagline && <p className="text-sm text-[var(--text-muted)]">{d.company_tagline}</p>}
             {facts.length > 0 && <span className="mt-1 text-sm text-[var(--text-muted)]">{facts.join(" · ")}</span>}
           </div>
         </div>

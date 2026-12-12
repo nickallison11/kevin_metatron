@@ -11,12 +11,15 @@ export function InlineEdit({
   placeholder,
   className,
   multiline,
+  href,
   onSave,
 }: {
   value: string | null | undefined;
   placeholder: string;
   className?: string;
   multiline?: boolean;
+  /** Makes the text a link; an "Edit" label on hover opens the text box. */
+  href?: string | null;
   onSave: (v: string) => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -66,16 +69,37 @@ export function InlineEdit({
       />
     );
   }
+  const open = () => {
+    setDraft(value ?? "");
+    setEditing(true);
+  };
+  if (href && value) {
+    return (
+      <span className="group flex flex-col">
+        <span className="flex items-baseline gap-2">
+          <a href={href} target="_blank" rel="noreferrer" className={`hover:underline ${className ?? ""}`}>
+            {value}
+          </a>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={open}
+            className="text-xs text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text)] focus:opacity-100 group-hover:opacity-100"
+          >
+            Edit
+          </button>
+        </span>
+        {err && <span className="text-xs text-[var(--danger)]">{err}</span>}
+      </span>
+    );
+  }
   return (
     <span className="flex flex-col">
       <button
         type="button"
         disabled={busy}
         title="Edit"
-        onClick={() => {
-          setDraft(value ?? "");
-          setEditing(true);
-        }}
+        onClick={open}
         className={`-mx-1.5 rounded-[8px] px-1.5 py-0.5 text-left hover:bg-[var(--overlay-4)] disabled:opacity-60 ${className ?? ""} ${value ? "" : "text-[var(--text-muted)] italic"}`}
       >
         {value || placeholder}

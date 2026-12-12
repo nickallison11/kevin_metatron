@@ -58,6 +58,9 @@ pub struct ProfileDto {
     /// 'website' (found automatically) or 'upload'.
     #[serde(default)]
     pub logo_source: Option<String>,
+    /// Square icon for cards when the logo is wide; read-only here, set via /uploads/icon.
+    #[serde(default)]
+    pub icon_url: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -86,6 +89,7 @@ impl Default for ProfileDto {
             is_publicly_listed: true,
             logo_url: None,
             logo_source: None,
+            icon_url: None,
         }
     }
 }
@@ -111,7 +115,7 @@ async fn fetch_profile(
                p.deck_expires_at::text as deck_expires_at,
                COALESCE(p.deck_upload_count, 0)::int as deck_upload_count,
                p.context_ipfs_url, COALESCE(p.is_publicly_listed, TRUE) as is_publicly_listed,
-               u.logo_url, u.logo_source
+               u.logo_url, u.logo_source, u.icon_url
         FROM users u LEFT JOIN profiles p ON p.user_id = u.id
         WHERE u.id = $1
         "#,
@@ -147,6 +151,7 @@ struct ProfileRow {
     is_publicly_listed: bool,
     logo_url: Option<String>,
     logo_source: Option<String>,
+    icon_url: Option<String>,
 }
 
 impl From<ProfileRow> for ProfileDto {
@@ -168,6 +173,7 @@ impl From<ProfileRow> for ProfileDto {
             is_publicly_listed: r.is_publicly_listed,
             logo_url: r.logo_url,
             logo_source: r.logo_source,
+            icon_url: r.icon_url,
         }
     }
 }

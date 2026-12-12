@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoImg } from "@/components/LogoImg";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
@@ -188,44 +189,44 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
               const chips = [...(p.stages ?? []), ...(p.sectors ?? []), p.country, ticket].filter(Boolean) as string[];
               const isFounder = role === "STARTUP";
               return (
-                <div className={`${card} flex flex-wrap items-center gap-5 p-6`}>
-                  {p.logo_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.logo_url} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] object-contain" />
-                  ) : (
-                    <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-metatron-accent/15 text-xl font-semibold text-metatron-accent">
-                      {initials(name)}
-                    </span>
+                <div className={`${card} flex flex-col gap-4 p-6`}>
+                  {/* Top row: logo and name on the left, fit, score and intro on the right. */}
+                  <div className="flex flex-wrap items-center gap-4">
+                    {p.logo_url ? (
+                      <LogoImg src={p.logo_url} wideHeight={64} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] object-contain" />
+                    ) : (
+                      <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-metatron-accent/15 text-xl font-semibold text-metatron-accent">
+                        {initials(name)}
+                      </span>
+                    )}
+                    <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight">{name}</h1>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {data.fit_score != null && (
+                        <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
+                      )}
+                      <InvestorScoreChip score={data.investor_score} />
+                      {isFounder && (
+                        <button
+                          type="button"
+                          disabled={busy || data.intro_requested}
+                          onClick={() => void requestIntro()}
+                          className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-60"
+                        >
+                          {data.intro_requested ? "Intro requested" : "Request intro"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {(p.investment_thesis || p.bio) && <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">{p.investment_thesis || p.bio}</p>}
+                  {chips.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {chips.map((c) => (
+                        <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
                   )}
-                  <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
-                    <h1 className="text-[26px] font-semibold tracking-tight">{name}</h1>
-                    {(p.investment_thesis || p.bio) && <p className="text-[15px] text-[var(--text-muted)]">{p.investment_thesis || p.bio}</p>}
-                    {chips.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {chips.map((c) => (
-                          <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
-                            {c}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {data.fit_score != null && (
-                      <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
-                    )}
-                    <InvestorScoreChip score={data.investor_score} />
-                    {isFounder && (
-                      <button
-                        type="button"
-                        disabled={busy || data.intro_requested}
-                        onClick={() => void requestIntro()}
-                        className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-60"
-                      >
-                        {data.intro_requested ? "Intro requested" : "Request intro"}
-                      </button>
-                    )}
-                  </div>
                 </div>
               );
             })()}

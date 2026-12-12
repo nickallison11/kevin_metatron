@@ -98,7 +98,7 @@ const FETCH_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url,
+        COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
@@ -129,7 +129,7 @@ const FETCH_TYPED_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url,
+        COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
@@ -199,7 +199,7 @@ async fn get_received_intros(
                     p.company_name, ip_req.firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, u.logo_url
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
              FROM kevin_matches km
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
@@ -213,7 +213,7 @@ async fn get_received_intros(
                     p.company_name, NULL::text AS firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, u.logo_url
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
              FROM kevin_matches km
              JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
              JOIN users u ON u.id = km.for_user_id

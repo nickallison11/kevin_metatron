@@ -32,6 +32,7 @@ type ApiProfile = {
   deck_upload_count?: number;
   logo_url?: string | null;
   logo_source?: string | null;
+  icon_url?: string | null;
 };
 
 /* ---------------- helpers ---------------- */
@@ -275,16 +276,35 @@ export default function StartupProfilePage() {
     return null;
   }
 
-  /** Saves a new company name from the heading, keeping every other field. */
-  async function renameCompany(companyName: string): Promise<string | null> {
+
+  /** Square icon for cards, for a wide logo. */
+  async function uploadIcon(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Icon upload failed.";
+    await load();
+    return null;
+  }
+  async function removeIcon(): Promise<string | null> {
+    if (!token) return null;
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "DELETE", headers: authHeaders(token) }).catch(() => null);
+    if (!res?.ok) return "Could not remove the icon.";
+    await load();
+    return null;
+  }
+
+  /** Saves the name or one-liner from the heading, keeping every other field. */
+  async function saveHeading(patch: { company_name?: string; one_liner?: string }): Promise<string | null> {
     if (!token || !profile) return null;
     const res = await fetch(`${API_BASE}/profile`, {
       method: "PUT",
       headers: authJsonHeaders(token),
       body: JSON.stringify({
-        company_name: companyName,
+        company_name: patch.company_name ?? profile.company_name ?? null,
         legal_name: profile.legal_name ?? null,
-        one_liner: profile.one_liner ?? null,
+        one_liner: patch.one_liner !== undefined ? patch.one_liner || null : profile.one_liner ?? null,
         stage: profile.stage ?? null,
         sector: profile.sector ?? null,
         country: profile.country ?? null,
@@ -292,10 +312,11 @@ export default function StartupProfilePage() {
         pitch_deck_url: profile.pitch_deck_url ?? null,
       }),
     }).catch(() => null);
-    if (!res?.ok) return "Could not save the name.";
+    if (!res?.ok) return "Could not save.";
     setProfile((await res.json()) as ApiProfile);
     return null;
   }
+  const renameCompany = (companyName: string) => saveHeading({ company_name: companyName });
 
   /* ---------- company ---------- */
   function startCompanyEdit() {
@@ -503,9 +524,13 @@ export default function StartupProfilePage() {
           name={profile?.company_name}
           placeholder="Your startup"
           logoUrl={profile?.logo_url}
+          iconUrl={profile?.icon_url}
+          onIconUpload={uploadIcon}
+          onIconRemove={removeIcon}
           sub={profile?.one_liner}
           onUpload={uploadLogo}
           onRename={renameCompany}
+          onSubSave={(v) => saveHeading({ one_liner: v })}
         />
 
         {noticeEl}
@@ -534,7 +559,7 @@ export default function StartupProfilePage() {
         {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
-        <LinkedInFacts token={token} companyName={profile?.company_name} onRenameCompany={renameCompany} />
+        <LinkedInFacts token={token} companyName={profile?.company_name} />
 
         {/* 3. Company — summary; Edit opens the fields */}
         {editing === "company" ? (

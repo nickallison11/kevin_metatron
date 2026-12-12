@@ -68,7 +68,7 @@ export default function InvestorProfilePage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [p, setP] = useState<InvestorProfile>({ sectors: [], stages: [], is_accredited: false });
   const [saved, setSaved] = useState<InvestorProfile>({});
-  const [logo, setLogo] = useState<{ url: string | null; source: string | null }>({ url: null, source: null });
+  const [logo, setLogo] = useState<{ url: string | null; source: string | null; icon: string | null }>({ url: null, source: null, icon: null });
   const [me, setMe] = useState<MeResponse | null>(null);
   const [canEditTemplate, setCanEditTemplate] = useState(false);
 
@@ -76,8 +76,8 @@ export default function InvestorProfilePage() {
     if (!token) return;
     const res = await fetch(`${API_BASE}/profile`, { headers: authHeaders(token) }).catch(() => null);
     if (res?.ok) {
-      const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null };
-      setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null });
+      const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null; icon_url?: string | null };
+      setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null, icon: d.icon_url ?? null });
     }
   }, [token]);
 
@@ -205,6 +205,24 @@ export default function InvestorProfilePage() {
     return null;
   }
 
+  /** Square icon for cards, for a wide logo. */
+  async function uploadIcon(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Icon upload failed.";
+    await loadLogo();
+    return null;
+  }
+  async function removeIcon(): Promise<string | null> {
+    if (!token) return null;
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "DELETE", headers: authHeaders(token) }).catch(() => null);
+    if (!res?.ok) return "Could not remove the icon.";
+    await loadLogo();
+    return null;
+  }
+
   if (authLoading || !token) return null;
   if (loading) {
     return (
@@ -225,6 +243,9 @@ export default function InvestorProfilePage() {
           name={saved.firm_name}
           placeholder={name}
           logoUrl={logo.url}
+          iconUrl={logo.icon}
+          onIconUpload={uploadIcon}
+          onIconRemove={removeIcon}
           onUpload={uploadLogo}
           onRename={renameFirm}
         />
@@ -246,7 +267,7 @@ export default function InvestorProfilePage() {
           </section>
         )}
 
-        <LinkedInFacts token={token} companyName={saved.firm_name} onRenameCompany={renameFirm} />
+        <LinkedInFacts token={token} companyName={saved.firm_name} />
 
 
         <form onSubmit={onSubmit} className="flex flex-col gap-5">

@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoImg } from "@/components/LogoImg";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProBlurOverlay } from "@/components/FounderCard";
@@ -136,8 +137,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
                   <article className="flex h-full flex-col gap-3.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]">
                     <div className="flex items-center gap-3">
                       {inv.logo_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={inv.logo_url} alt="" className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border)] object-contain" />
+                        <LogoImg src={inv.logo_url} className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border)] object-contain" />
                       ) : (
                         <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-metatron-accent/15 text-sm font-semibold text-metatron-accent">
                           {initials(name)}

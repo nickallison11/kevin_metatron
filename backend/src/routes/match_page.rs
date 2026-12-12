@@ -220,7 +220,7 @@ struct Person {
 
 async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, (StatusCode, String)> {
     sqlx::query_as(
-        r#"SELECT u.role::text AS role, u.first_name, u.last_name, u.logo_url, u.linkedin_url, u.headline AS own_headline,
+        r#"SELECT u.role::text AS role, u.first_name, u.last_name, COALESCE(u.icon_url, u.logo_url) AS logo_url, u.linkedin_url, u.headline AS own_headline,
                   GREATEST(p.updated_at, ip.updated_at) AS updated_at,
                   p.company_name, p.one_liner, p.stage, p.sector, p.country AS p_country,
                   p.website AS p_website, p.company_linkedin_url, p.deck_text, p.pitch_deck_url,

@@ -244,7 +244,7 @@ async fn list_all(
             ip.ticket_size_min,
             ip.ticket_size_max,
             ip.country,
-            u.logo_url
+            COALESCE(u.icon_url, u.logo_url) AS logo_url
         FROM users u
         INNER JOIN investor_profiles ip ON ip.user_id = u.id
         WHERE u.role = 'INVESTOR'

@@ -124,7 +124,7 @@ async fn list_startups(
             a.score AS angel_score,
             c.community_score::float8 AS community_score,
             COALESCE(c.rating_count, 0) AS rating_count,
-            u.logo_url,
+            COALESCE(u.icon_url, u.logo_url) AS logo_url,
             le.company->>'size' AS company_size,
             le.company->>'founded' AS founded
         FROM profiles p

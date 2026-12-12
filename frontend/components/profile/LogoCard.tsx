@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoImg } from "@/components/LogoImg";
 import { useRef, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 
@@ -83,8 +84,7 @@ export function LogoCard({
       className="flex flex-wrap items-center gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]"
     >
       {logoUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={logoUrl} alt={`${name} ${label.toLowerCase()}`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] object-contain" />
+        <LogoImg src={logoUrl} alt={`${name} ${label.toLowerCase()}`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] object-contain" />
       ) : (
         <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border-[1.5px] border-dashed border-[var(--overlay-12)] text-lg font-semibold text-[var(--text-muted)]">
           {initials(name)}

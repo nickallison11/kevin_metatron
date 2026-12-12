@@ -1,14 +1,14 @@
+import { LogoImg } from "@/components/LogoImg";
+
 /** A company's logo, or its initials when there's no logo yet. */
-export function LogoTile({ name, url, size = 44, accent = false }: { name: string; url?: string | null; size?: number; accent?: boolean }) {
+/** `wide`: a landscape logo keeps its shape (page headers); otherwise it fits the square. */
+export function LogoTile({ name, url, size = 44, accent = false, wide = false }: { name: string; url?: string | null; size?: number; accent?: boolean; wide?: boolean }) {
   const radius = Math.round(size * 0.27);
   if (url) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
+      <LogoImg
         src={url}
-        alt=""
-        width={size}
-        height={size}
+        wideHeight={wide ? size : undefined}
         style={{ width: size, height: size, borderRadius: radius }}
         className="shrink-0 border border-[var(--border)] object-contain"
       />

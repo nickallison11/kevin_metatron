@@ -35,6 +35,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/file/:cid", get(serve_ipfs_file))
         .route("/logo", post(upload_logo))
         .route("/logo/from-website", post(logo_from_website))
+        .route("/icon", post(upload_icon).delete(delete_icon))
         .route("/ipfs-visibility", put(set_ipfs_visibility))
 }
 
@@ -921,7 +922,7 @@ async fn serve_ipfs_file(
     }
     let known: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM profiles WHERE pitch_deck_url LIKE '%/' || $1 OR deck_cover_url LIKE '%/' || $1) \
-             OR EXISTS(SELECT 1 FROM users WHERE logo_url LIKE '%/' || $1)",
+             OR EXISTS(SELECT 1 FROM users WHERE logo_url LIKE '%/' || $1 OR icon_url LIKE '%/' || $1)",
     )
     .bind(&cid)
     .fetch_one(&state.db)
@@ -1131,13 +1132,8 @@ pub async fn refresh_logo_from_website(state: Arc<AppState>, user_id: Uuid) {
     }
 }
 
-/// POST /uploads/logo — the user's own logo (PNG, JPG, WebP or GIF, up to 2 MB).
-async fn upload_logo(
-    State(state): State<Arc<AppState>>,
-    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
-    mut multipart: Multipart,
-) -> Result<Json<JsonValue>, (StatusCode, String)> {
-    let user = require_user(&state, bearer.token()).await?;
+/// The image in a logo or icon upload: PNG, JPG, WebP or GIF, up to 2 MB.
+async fn read_image_upload(multipart: &mut Multipart) -> Result<(Vec<u8>, &'static str, &'static str), (StatusCode, String)> {
     let mut bytes: Option<Vec<u8>> = None;
     while let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))? {
         if field.name() == Some("file") {
@@ -1153,8 +1149,59 @@ async fn upload_logo(
     let (ext, mime) = crate::net::sniff_image(&bytes)
         .filter(|(ext, _)| *ext != "ico")
         .ok_or((StatusCode::UNSUPPORTED_MEDIA_TYPE, "Upload a PNG, JPG or WebP image.".to_string()))?;
+    Ok((bytes, ext, mime))
+}
+
+/// POST /uploads/logo — the user's own logo (PNG, JPG, WebP or GIF, up to 2 MB).
+async fn upload_logo(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    mut multipart: Multipart,
+) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let (bytes, ext, mime) = read_image_upload(&mut multipart).await?;
     let url = store_logo(&state, user.id, bytes, ext, mime, "upload").await?;
     Ok(Json(json!({ "logo_url": url, "logo_source": "upload" })))
+}
+
+/// POST /uploads/icon — a square icon that cards show instead of a wide logo.
+async fn upload_icon(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    mut multipart: Multipart,
+) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let (bytes, ext, mime) = read_image_upload(&mut multipart).await?;
+    let jwt = state
+        .pinata_jwt
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "File storage isn't configured.".to_string()))?
+        .to_string();
+    let filename = format!("{}.{}", Uuid::new_v4(), ext);
+    let cid = pin_to_ipfs(&state, &jwt, bytes, &filename, &format!("icon-{}.{ext}", user.id), mime, None).await?;
+    let url = format!("{}/media/{cid}", crate::email::frontend_url());
+    sqlx::query("UPDATE users SET icon_url = $1 WHERE id = $2")
+        .bind(&url)
+        .bind(user.id)
+        .execute(&state.db)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    Ok(Json(json!({ "icon_url": url })))
+}
+
+/// DELETE /uploads/icon — cards go back to the main logo.
+async fn delete_icon(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    sqlx::query("UPDATE users SET icon_url = NULL WHERE id = $1")
+        .bind(user.id)
+        .execute(&state.db)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// POST /uploads/logo/from-website — look for the logo on the user's website

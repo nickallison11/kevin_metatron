@@ -58,6 +58,7 @@ export default function ConnectorShell({ children }: { children: ReactNode }) {
     {
       title: "metatron",
       items: [
+        { key: "/connector", href: "/connector", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
         { key: "/connector/startups", href: "/connector/startups", label: "Browse Startups", icon: IconBuilding, kind: "link", matchPrefix: true },
         { key: "/connector/investors", href: "/connector/investors", label: "Browse Investors", icon: IconUsers, kind: "link", matchPrefix: true },
         { key: "/connector/network", href: "/connector/network", label: "My Network", icon: IconNetwork, kind: "link" },

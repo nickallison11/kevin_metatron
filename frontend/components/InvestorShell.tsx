@@ -38,6 +38,7 @@ export default function InvestorShell({ children }: { children: ReactNode }) {
     {
       title: "metatron",
       items: [
+        { key: "/investor", href: "/investor", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
         { key: "/investor/startups", href: "/investor/startups", label: "Browse Startups", icon: IconBuilding, kind: "link", matchPrefix: true },
         { key: "/investor/profile", href: "/investor/profile", label: "Investor Profile", icon: IconUserCircle, kind: "link" },
         { key: "/investor/kevin", href: "/investor/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },

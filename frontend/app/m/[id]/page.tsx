@@ -6,6 +6,7 @@
 import { Suspense, use, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
+import { LogoImg } from "@/components/LogoImg";
 
 type Card = {
   kind: "startup" | "investor";
@@ -56,8 +57,7 @@ function Logo({ card }: { card: Card }) {
   const [broken, setBroken] = useState(false);
   if (card.logo_url && !broken) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
+      <LogoImg
         src={card.logo_url}
         alt=""
         onError={() => setBroken(true)}

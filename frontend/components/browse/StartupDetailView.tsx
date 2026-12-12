@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { API_BASE } from "@/lib/api";
 import { RatingForm } from "@/components/RatingForm";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
+import { LogoTile } from "@/components/LogoTile";
 
 type AngelScore = {
   score: number;
@@ -45,6 +46,7 @@ export type StartupDetail = {
     website: string | null;
     pitch_deck_url: string | null;
     deck_public?: boolean | null;
+    logo_url?: string | null;
   };
   angel_score: AngelScore | null;
   community_score: CommunityScoreSummary | null;
@@ -108,44 +110,46 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
           ← Browse Startups
         </Link>
 
-        <div className={`${card} flex flex-wrap items-center gap-5 p-6`}>
-          <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
-            <h1 className="text-[26px] font-semibold tracking-tight text-[var(--text)]">
+        <div className={`${card} flex flex-col gap-4 p-6`}>
+          {/* Top row: logo and name on the left, website and deck on the right. */}
+          <div className="flex flex-wrap items-center gap-4">
+            <LogoTile name={profile.company_name || "Unnamed company"} url={profile.logo_url} size={64} wide />
+            <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight text-[var(--text)]">
               {profile.company_name || "Unnamed company"}
             </h1>
-            {profile.one_liner && <p className="text-[15px] text-[var(--text-muted)]">{profile.one_liner}</p>}
-            {chips.length > 0 && (
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {chips.map((c) => (
-                  <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
-                    {c}
-                  </span>
-                ))}
-              </div>
-            )}
+            <div className="flex flex-wrap gap-2.5">
+              {profile.website && (
+                <a
+                  href={profile.website}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"
+                >
+                  Website
+                </a>
+              )}
+              {profile.pitch_deck_url && (
+                <TrackedDeckLink
+                  startupUserId={profile.user_id}
+                  href={profile.pitch_deck_url}
+                  deckPublic={profile.deck_public ?? undefined}
+                  className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover"
+                >
+                  View deck
+                </TrackedDeckLink>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2.5">
-            {profile.website && (
-              <a
-                href={profile.website}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"
-              >
-                Website
-              </a>
-            )}
-            {profile.pitch_deck_url && (
-              <TrackedDeckLink
-                startupUserId={profile.user_id}
-                href={profile.pitch_deck_url}
-                deckPublic={profile.deck_public ?? undefined}
-                className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover"
-              >
-                View deck
-              </TrackedDeckLink>
-            )}
-          </div>
+          {profile.one_liner && <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">{profile.one_liner}</p>}
+          {chips.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {chips.map((c) => (
+                <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
+                  {c}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">

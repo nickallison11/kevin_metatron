@@ -222,6 +222,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
     let Some(l) = l else { return Ok(()) };
+    apply_name(state, user_id).await;
     let person_slug = l.person_url.as_deref().and_then(|u| slug(u, "in"));
     let company_slug = l.company_url.as_deref().and_then(|u| slug(u, "company"));
     // Without a company LinkedIn link, the company is looked up by website.
@@ -375,6 +376,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
             }
         }
     }
+    apply_name(state, user_id).await;
     // The match card's notes are rewritten with the new facts.
     let _ = sqlx::query("DELETE FROM profile_notes WHERE user_id = $1").bind(user_id).execute(&state.db).await;
     tracing::info!(
@@ -384,6 +386,36 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         site.is_some()
     );
     Ok(())
+}
+
+/// The company name as LinkedIn writes it ("metatron Labs") becomes the
+/// profile's name, once: a name the user types afterwards stays.
+async fn apply_name(state: &AppState, user_id: Uuid) {
+    let name: Option<String> = sqlx::query_scalar(
+        r#"SELECT NULLIF(TRIM(company->>'name'), '') FROM linkedin_enrichment
+            WHERE user_id = $1 AND name_applied_at IS NULL AND company IS NOT NULL"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .flatten();
+    let Some(name) = name else { return };
+    let _ = sqlx::query("UPDATE profiles SET company_name = $2, updated_at = NOW() WHERE user_id = $1 AND company_name IS DISTINCT FROM $2")
+        .bind(user_id)
+        .bind(&name)
+        .execute(&state.db)
+        .await;
+    let _ = sqlx::query("UPDATE investor_profiles SET firm_name = $2, updated_at = NOW() WHERE user_id = $1 AND firm_name IS DISTINCT FROM $2")
+        .bind(user_id)
+        .bind(&name)
+        .execute(&state.db)
+        .await;
+    let _ = sqlx::query("UPDATE linkedin_enrichment SET name_applied_at = NOW() WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&state.db)
+        .await;
 }
 
 async fn download(state: &AppState, url: &str) -> Option<Vec<u8>> {

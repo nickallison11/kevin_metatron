@@ -10,8 +10,8 @@ import { STAGES } from "@/lib/stages";
 import { SECTOR_OPTIONS } from "@/lib/sectorOptions";
 import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
-import { LogoCard } from "@/components/profile/LogoCard";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
 
@@ -136,20 +136,7 @@ export default function InvestorProfilePage() {
       const res = await fetch(`${API_BASE}/investor-profile`, {
         method: "PUT",
         headers: authJsonHeaders(token),
-        body: JSON.stringify({
-          firm_name: p.firm_name ?? null,
-          bio: p.bio ?? null,
-          investment_thesis: p.investment_thesis ?? null,
-          sectors: (p.sectors?.length ?? 0) > 0 ? p.sectors : null,
-          stages: (p.stages?.length ?? 0) > 0 ? p.stages : null,
-          ticket_size_min: p.ticket_size_min ?? null,
-          ticket_size_max: p.ticket_size_max ?? null,
-          country: p.country ?? null,
-          is_accredited: p.is_accredited ?? false,
-          pass_message_template: p.pass_message_template ?? null,
-          website: p.website?.trim() || null,
-          linkedin_url: p.linkedin_url?.trim() || null,
-        }),
+        body: JSON.stringify(bodyFrom(p)),
       });
       if (!res.ok) {
         const text = await res.text();
@@ -174,6 +161,50 @@ export default function InvestorProfilePage() {
     }
   }
 
+  function bodyFrom(p: InvestorProfile) {
+    return {
+          firm_name: p.firm_name ?? null,
+          bio: p.bio ?? null,
+          investment_thesis: p.investment_thesis ?? null,
+          sectors: (p.sectors?.length ?? 0) > 0 ? p.sectors : null,
+          stages: (p.stages?.length ?? 0) > 0 ? p.stages : null,
+          ticket_size_min: p.ticket_size_min ?? null,
+          ticket_size_max: p.ticket_size_max ?? null,
+          country: p.country ?? null,
+          is_accredited: p.is_accredited ?? false,
+          pass_message_template: p.pass_message_template ?? null,
+          website: p.website?.trim() || null,
+          linkedin_url: p.linkedin_url?.trim() || null,
+    };
+  }
+
+  /** Saves a new firm name from the heading, keeping the saved profile. */
+  async function renameFirm(firmName: string): Promise<string | null> {
+    if (!token) return null;
+    const res = await fetch(`${API_BASE}/investor-profile`, {
+      method: "PUT",
+      headers: authJsonHeaders(token),
+      body: JSON.stringify(bodyFrom({ ...saved, firm_name: firmName })),
+    }).catch(() => null);
+    if (!res?.ok) return "Could not save the name.";
+    const data = (await res.json()) as InvestorProfile;
+    const next = { ...data, sectors: data.sectors ?? [], stages: data.stages ?? [], is_accredited: Boolean(data.is_accredited) };
+    setSaved(next);
+    setP((x) => ({ ...x, firm_name: next.firm_name }));
+    return null;
+  }
+
+  async function uploadLogo(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Logo upload failed.";
+    await loadLogo();
+    await loadScore();
+    return null;
+  }
+
   if (authLoading || !token) return null;
   if (loading) {
     return (
@@ -189,11 +220,14 @@ export default function InvestorProfilePage() {
   return (
     <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
-        <header className="flex flex-col gap-1.5">
-          <span className={eyebrow}>Investor Profile</span>
-          <h1 className="text-[28px] font-semibold tracking-tight">{name}</h1>
-          <p className="text-sm text-[var(--text-muted)]">This is what founders see on Browse Investors and in their matches.</p>
-        </header>
+        <ProfileHeading
+          label="Investor Profile"
+          name={saved.firm_name}
+          placeholder={name}
+          logoUrl={logo.url}
+          onUpload={uploadLogo}
+          onRename={renameFirm}
+        />
 
         {score && (
           <section className={card}>
@@ -213,19 +247,12 @@ export default function InvestorProfilePage() {
         )}
 
         <LinkedInFacts token={token} />
-        <LogoCard token={token} name={name} logoUrl={logo.url} logoSource={logo.source} website={saved.website} onChanged={() => {
-            void loadLogo();
-            void loadScore();
-          }}
-        />
+
 
         <form onSubmit={onSubmit} className="flex flex-col gap-5">
           <section className={card}>
             <span className={eyebrow}>Firm</span>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Firm name">
-                <input className={input} value={p.firm_name ?? ""} onChange={(e) => setP((x) => ({ ...x, firm_name: e.target.value }))} autoComplete="organization" />
-              </Field>
               <Field label="Website" hint="We look for your logo here.">
                 <input className={input} type="url" inputMode="url" placeholder="https://yourfirm.com" value={p.website ?? ""} onChange={(e) => setP((x) => ({ ...x, website: e.target.value }))} />
               </Field>

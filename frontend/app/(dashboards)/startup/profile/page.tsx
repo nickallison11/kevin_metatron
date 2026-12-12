@@ -12,6 +12,7 @@ import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
 
 /* ---------------- types ---------------- */
@@ -99,8 +100,6 @@ export default function StartupProfilePage() {
   const [company, setCompany] = useState({ company_name: "", legal_name: "", one_liner: "", website: "", stage: "", country: "", sectors: "" });
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [logoBusy, setLogoBusy] = useState(false);
-  const [logoMsg, setLogoMsg] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
@@ -108,7 +107,6 @@ export default function StartupProfilePage() {
   const [views30, setViews30] = useState<number | null>(null);
   const coverTried = useRef(false);
   const deckInput = useRef<HTMLInputElement | null>(null);
-  const logoInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -267,38 +265,36 @@ export default function StartupProfilePage() {
   }
 
   /* ---------- logo ---------- */
-  async function uploadLogo(file: File) {
-    if (!token) return;
-    setLogoBusy(true);
-    setLogoMsg(null);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch(`${API_BASE}/uploads/logo`, { method: "POST", headers: authHeaders(token), body: fd });
-      if (!res.ok) {
-        setLogoMsg((await res.text()) || "Logo upload failed.");
-        return;
-      }
-      await load();
-    } finally {
-      setLogoBusy(false);
-    }
+  async function uploadLogo(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Logo upload failed.";
+    await load();
+    return null;
   }
 
-  async function logoFromWebsite() {
-    if (!token) return;
-    setLogoBusy(true);
-    setLogoMsg(null);
-    try {
-      const res = await fetch(`${API_BASE}/uploads/logo/from-website`, { method: "POST", headers: authHeaders(token) });
-      if (!res.ok) {
-        setLogoMsg((await res.text()) || "We couldn't find a logo on your website.");
-        return;
-      }
-      await load();
-    } finally {
-      setLogoBusy(false);
-    }
+  /** Saves a new company name from the heading, keeping every other field. */
+  async function renameCompany(companyName: string): Promise<string | null> {
+    if (!token || !profile) return null;
+    const res = await fetch(`${API_BASE}/profile`, {
+      method: "PUT",
+      headers: authJsonHeaders(token),
+      body: JSON.stringify({
+        company_name: companyName,
+        legal_name: profile.legal_name ?? null,
+        one_liner: profile.one_liner ?? null,
+        stage: profile.stage ?? null,
+        sector: profile.sector ?? null,
+        country: profile.country ?? null,
+        website: profile.website ?? null,
+        pitch_deck_url: profile.pitch_deck_url ?? null,
+      }),
+    }).catch(() => null);
+    if (!res?.ok) return "Could not save the name.";
+    setProfile((await res.json()) as ApiProfile);
+    return null;
   }
 
   /* ---------- company ---------- */
@@ -502,11 +498,15 @@ export default function StartupProfilePage() {
   return (
     <main className="min-w-0">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
-        <header className="flex flex-col gap-1.5">
-          <span className={eyebrow}>Startup Profile</span>
-          <h1 className="text-[28px] font-semibold tracking-tight">{name}</h1>
-          {profile?.one_liner && <p className="text-[15px] text-[var(--text-muted)]">{profile.one_liner}</p>}
-        </header>
+        <ProfileHeading
+          label="Startup Profile"
+          name={profile?.company_name}
+          placeholder="Your startup"
+          logoUrl={profile?.logo_url}
+          sub={profile?.one_liner}
+          onUpload={uploadLogo}
+          onRename={renameCompany}
+        />
 
         {noticeEl}
 
@@ -535,53 +535,6 @@ export default function StartupProfilePage() {
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
         <LinkedInFacts token={token} />
-
-        {/* 2. Logo — from the company website, or uploaded */}
-        <section className={`${card} flex flex-wrap items-center gap-4 p-5`} aria-label="Logo">
-          {profile?.logo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={profile.logo_url} alt={`${name} logo`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] bg-white object-contain p-1.5" />
-          ) : (
-            <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border-[1.5px] border-dashed border-[var(--overlay-12)] text-lg font-semibold text-[var(--text-muted)]">
-              {initials(name)}
-            </span>
-          )}
-          <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
-            <span className="text-sm font-semibold">Logo</span>
-            <span className={`text-[13px] ${profile?.logo_url ? "text-[var(--text-muted)]" : "text-[var(--warn)]"}`}>
-              {profile?.logo_url
-                ? profile.logo_source === "upload"
-                  ? "Uploaded by you"
-                  : `Found on ${host(profile.website) || "your website"}`
-                : profile?.website
-                  ? `We couldn't find a logo on ${host(profile.website)}`
-                  : "Add your website and we'll look for your logo there, or upload one"}
-            </span>
-            <span className="text-xs text-[var(--text-muted)]">Shown on your cards, matches and public profile. A square PNG works best.</span>
-            {logoMsg && <span className="text-xs text-[var(--danger)]">{logoMsg}</span>}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {!profile?.logo_url && profile?.website && (
-              <button type="button" disabled={logoBusy} onClick={() => void logoFromWebsite()} className={btn}>
-                Look on my website
-              </button>
-            )}
-            <button type="button" disabled={logoBusy} onClick={() => logoInput.current?.click()} className={profile?.logo_url ? btn : btnPrimary}>
-              {logoBusy ? "Working…" : profile?.logo_url ? "Replace" : "Upload logo"}
-            </button>
-            <input
-              ref={logoInput}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void uploadLogo(f);
-              }}
-            />
-          </div>
-        </section>
 
         {/* 3. Company — summary; Edit opens the fields */}
         {editing === "company" ? (

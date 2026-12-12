@@ -374,7 +374,7 @@ export default function InvestorProfilePage() {
                 </>
               ) : (
                 <>
-                  <LinkedInFacts token={token} companyName={saved.firm_name} bare personOnly />
+                  <LinkedInFacts token={token} companyName={saved.firm_name} bare hideTagline />
                   {saved.bio?.trim() ? <p className={prose}>{saved.bio}</p> : <Missing onClick={() => start("bio")}>Add a short bio</Missing>}
                 </>
               )}

@@ -124,7 +124,7 @@ export function LinkedInFacts({
       )}
 
       {c && !personOnly && (
-        <div className="flex items-start gap-3 border-t border-[var(--border)] pt-4">
+        <div className={`flex items-start gap-3 ${p ? "border-t border-[var(--border)] pt-4" : ""}`}>
           {c.logo &&
             (d?.company_url ? (
               <a href={d.company_url} target="_blank" rel="noreferrer" title="Company page">

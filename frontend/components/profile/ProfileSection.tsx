@@ -65,7 +65,7 @@ export function Row({ label, stacked = false, children }: { label: string; stack
 /** A value that isn't filled in yet: one click opens the editor. */
 export function Missing({ onClick, children = "Add" }: { onClick?: () => void; children?: ReactNode }) {
   return onClick ? (
-    <button type="button" onClick={onClick} className="text-sm font-medium text-[var(--warn)] hover:underline">
+    <button type="button" onClick={onClick} className="w-fit self-start text-left text-sm font-medium text-[var(--warn)] hover:underline">
       {children}
     </button>
   ) : (

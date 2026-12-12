@@ -534,7 +534,7 @@ export default function StartupProfilePage() {
         {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
-        <LinkedInFacts token={token} />
+        <LinkedInFacts token={token} companyName={profile?.company_name} onRenameCompany={renameCompany} />
 
         {/* 3. Company — summary; Edit opens the fields */}
         {editing === "company" ? (

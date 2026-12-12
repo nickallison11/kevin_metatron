@@ -193,6 +193,8 @@ struct Person {
     last_name: Option<String>,
     logo_url: Option<String>,
     linkedin_url: Option<String>,
+    /// The user's own headline (wins over LinkedIn's).
+    own_headline: Option<String>,
     updated_at: Option<chrono::DateTime<chrono::Utc>>,
     // startup
     company_name: Option<String>,
@@ -218,7 +220,7 @@ struct Person {
 
 async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, (StatusCode, String)> {
     sqlx::query_as(
-        r#"SELECT u.role::text AS role, u.first_name, u.last_name, u.logo_url, u.linkedin_url,
+        r#"SELECT u.role::text AS role, u.first_name, u.last_name, u.logo_url, u.linkedin_url, u.headline AS own_headline,
                   GREATEST(p.updated_at, ip.updated_at) AS updated_at,
                   p.company_name, p.one_liner, p.stage, p.sector, p.country AS p_country,
                   p.website AS p_website, p.company_linkedin_url, p.deck_text, p.pitch_deck_url,
@@ -428,6 +430,9 @@ async fn show(
             let linkedin = crate::linkedin::load(&state, uid).await;
             if let Some(e) = &linkedin {
                 add_linkedin(&mut card, e);
+            }
+            if let Some(h) = clean(&p.own_headline) {
+                card.person_headline = Some(h);
             }
             crate::linkedin::spawn_refresh(state.clone(), uid);
             let (in_short, notes) = notes_for(&state, uid, &p, linkedin.as_ref()).await;

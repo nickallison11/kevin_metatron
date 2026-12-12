@@ -246,7 +246,7 @@ export default function InvestorProfilePage() {
           </section>
         )}
 
-        <LinkedInFacts token={token} />
+        <LinkedInFacts token={token} companyName={saved.firm_name} onRenameCompany={renameFirm} />
 
 
         <form onSubmit={onSubmit} className="flex flex-col gap-5">

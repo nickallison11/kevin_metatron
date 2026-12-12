@@ -729,7 +729,7 @@ use axum_extra::headers::{authorization::Bearer, Authorization};
 use axum_extra::TypedHeader;
 
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new().route("/me", get(me)).route("/backfill", post(backfill))
+    Router::new().route("/me", get(me).put(update_me)).route("/backfill", post(backfill))
 }
 
 /// GET /linkedin/me — what was found for the signed-in user (profile page).
@@ -739,16 +739,114 @@ async fn me(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = crate::identity::require_user(&state, bearer.token()).await?;
     spawn_refresh(state.clone(), user.id);
-    let e = load(&state, user.id).await.unwrap_or_default();
-    let company_url: Option<String> =
-        sqlx::query_scalar("SELECT company_url FROM linkedin_enrichment WHERE user_id = $1")
+    Ok(Json(me_json(&state, user.id).await))
+}
+
+#[derive(sqlx::FromRow)]
+struct Mine {
+    first_name: Option<String>,
+    last_name: Option<String>,
+    headline: Option<String>,
+    company_tagline: Option<String>,
+    company_name: Option<String>,
+    person_url: Option<String>,
+    company_url: Option<String>,
+}
+
+/// LinkedIn data with the user's own edits on top: their account name,
+/// headline, company name and tagline win over LinkedIn's.
+async fn me_json(state: &AppState, user_id: Uuid) -> Value {
+    let e = load(state, user_id).await.unwrap_or_default();
+    let m: Option<Mine> = sqlx::query_as(
+        r#"SELECT u.first_name, u.last_name, u.headline, u.company_tagline,
+                  NULLIF(TRIM(COALESCE(p.company_name, ip.firm_name, cp.organisation, '')), '') AS company_name,
+                  NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, le.person_url, '')), '') AS person_url,
+                  COALESCE(NULLIF(TRIM(p.company_linkedin_url), ''), le.company_url) AS company_url
+             FROM users u
+             LEFT JOIN profiles p ON p.user_id = u.id
+             LEFT JOIN investor_profiles ip ON ip.user_id = u.id
+             LEFT JOIN connector_profiles cp ON cp.user_id = u.id
+             LEFT JOIN linkedin_enrichment le ON le.user_id = u.id
+            WHERE u.id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(m) = m else { return json!({}) };
+    let full = |f: &Option<String>, l: &Option<String>| {
+        let n = format!("{} {}", f.as_deref().unwrap_or("").trim(), l.as_deref().unwrap_or("").trim());
+        let n = n.trim().to_string();
+        (!n.is_empty()).then_some(n)
+    };
+    let p = e.person.as_ref();
+    let c = e.company.as_ref();
+    json!({
+        "person": p,
+        "company": c,
+        "person_url": m.person_url,
+        "company_url": m.company_url,
+        "name": full(&m.first_name, &m.last_name).or_else(|| p.and_then(|p| p.name.clone())),
+        "headline": m.headline.clone().or_else(|| p.and_then(|p| p.headline.clone())),
+        "company_name": m.company_name.clone().or_else(|| c.and_then(|c| c.name.clone())),
+        "company_tagline": m.company_tagline.clone().or_else(|| c.and_then(|c| c.description.clone())),
+    })
+}
+
+#[derive(Deserialize)]
+struct UpdateMe {
+    name: Option<String>,
+    headline: Option<String>,
+    company_tagline: Option<String>,
+}
+
+/// PUT /linkedin/me — the user's own name, headline or company tagline.
+/// An empty headline or tagline goes back to LinkedIn's.
+async fn update_me(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Json(b): Json<UpdateMe>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    let clip = |v: &str, max: usize| v.trim().chars().take(max).collect::<String>();
+    let err = |e: sqlx::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    if let Some(n) = &b.name {
+        let n = clip(n, 120);
+        if n.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "Enter your name.".into()));
+        }
+        let (first, last) = match n.split_once(' ') {
+            Some((f, l)) => (f.trim().to_string(), l.trim().to_string()),
+            None => (n.clone(), String::new()),
+        };
+        sqlx::query("UPDATE users SET first_name = $2, last_name = NULLIF($3, '') WHERE id = $1")
             .bind(user.id)
-            .fetch_optional(&state.db)
+            .bind(first)
+            .bind(last)
+            .execute(&state.db)
             .await
-            .ok()
-            .flatten()
-            .flatten();
-    Ok(Json(json!({ "person": e.person, "company": e.company, "company_url": company_url })))
+            .map_err(err)?;
+    }
+    if let Some(h) = &b.headline {
+        sqlx::query("UPDATE users SET headline = NULLIF($2, '') WHERE id = $1")
+            .bind(user.id)
+            .bind(clip(h, 220))
+            .execute(&state.db)
+            .await
+            .map_err(err)?;
+    }
+    if let Some(t) = &b.company_tagline {
+        sqlx::query("UPDATE users SET company_tagline = NULLIF($2, '') WHERE id = $1")
+            .bind(user.id)
+            .bind(clip(t, 300))
+            .execute(&state.db)
+            .await
+            .map_err(err)?;
+    }
+    // Kevin's card notes use these.
+    let _ = sqlx::query("DELETE FROM profile_notes WHERE user_id = $1").bind(user.id).execute(&state.db).await;
+    Ok(Json(me_json(&state, user.id).await))
 }
 
 /// POST /linkedin/backfill (x-cron-secret) — enrich every profile that has a

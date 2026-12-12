@@ -119,7 +119,7 @@ export default function StartupDashboardPage() {
 
   return (
     <main className="min-w-0 flex-1">
-      <section className="mx-auto flex max-w-6xl flex-col gap-5 p-6 md:p-10">
+      <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-col gap-1.5">
             <span className={`${eyebrow} text-[var(--text-muted)]`}>Dashboard</span>

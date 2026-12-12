@@ -14,6 +14,8 @@ const LEGACY_BACKEND_PATHS = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // Local dev only: let the dev server on the Mac's network address get live updates.
+  allowedDevOrigins: ["192.168.68.107"],
   // Pitch decks and logos are shown on the metatron domain
   // ({site}/deck/<cid>, {site}/media/<cid>). Both go to the backend's
   // GET /uploads/file/:cid, which serves only files metatron stored, and only

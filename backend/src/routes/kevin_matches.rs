@@ -108,6 +108,7 @@ const FETCH_SQL: &str = r#"
     WHERE km.for_user_id = $1
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
+      AND km.owner_passed_at IS NULL
       -- Only matches for the account's current role (a reset test account
       -- can keep rows from when it had the other role).
       AND km.match_type = CASE (SELECT role::text FROM users WHERE id = $1)
@@ -138,6 +139,7 @@ const FETCH_TYPED_SQL: &str = r#"
     WHERE km.for_user_id = $1 AND km.match_type = $2
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
+      AND km.owner_passed_at IS NULL
     ORDER BY (km.intro_requested_at IS NOT NULL), km.score DESC, km.generated_at DESC
 "#;
 
@@ -1108,6 +1110,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
             && prev_score.map(|p| p < STRONG_MATCH_SCORE).unwrap_or(true);
         if newly_strong && strong.as_ref().map(|s| score > s.score).unwrap_or(true) {
             strong = Some(StrongMatch {
+                candidate: candidate_uuid,
                 score,
                 name: info.display_name.clone().unwrap_or_else(|| "a strong match".to_string()),
                 reasoning: reasoning.clone(),
@@ -1305,6 +1308,7 @@ pub(crate) const WEEKLY_RUN_HEADER: &str = "x-kevin-weekly-run";
 const STRONG_MATCH_SCORE: i32 = 90;
 
 struct StrongMatch {
+    candidate: Uuid,
     score: i32,
     name: String,
     reasoning: Option<String>,
@@ -1381,8 +1385,22 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         .filter(|s| !s.trim().is_empty())
         .map(|s| format!("\n\n{s}"))
         .unwrap_or_default();
+    // The match page: see the card, ask for the intro or pass, no sign-in.
+    let page: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM kevin_matches WHERE for_user_id = $1 AND (matched_user_id = $2 OR contact_id = $2) AND match_type = $3",
+    )
+    .bind(user_id)
+    .bind(m.candidate)
+    .bind(match_type)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let link = page
+        .map(|id| crate::routes::match_page::url(state, id, user_id))
+        .unwrap_or_else(|| matches_href.clone());
     let text = format!(
-        "Kevin found a strong match for you: {} ({}% fit){detail}\n\nSee it on metatron: {matches_href}",
+        "Kevin found a strong match for you: {} ({}% fit){detail}\n\nAsk for the intro or pass: {link}",
         m.name, m.score
     );
 
@@ -1443,7 +1461,20 @@ async fn request_intro(
     Path(match_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
-    let role = user.role.as_str();
+    request_intro_for(&state, user.id, &user.role, match_id).await.map(Json)
+}
+
+/// The owner of a match asks for the intro: from the Matches page or the
+/// match page Kevin links to.
+pub(crate) async fn request_intro_for(
+    state: &Arc<AppState>,
+    user_id: Uuid,
+    role: &str,
+    match_id: Uuid,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let state = state.clone();
+    struct Me { id: Uuid }
+    let user = Me { id: user_id };
 
     if role != "STARTUP" && role != "INVESTOR" {
         return Err((StatusCode::FORBIDDEN, "founders and investors only".to_string()));
@@ -1503,8 +1534,10 @@ async fn request_intro(
             let subject = format!("{} wants to connect with {}", investor_name, company);
             let html = email::deck_viewed_html(&investor_name, &company);
             let msg = format!(
-                "🎉 {} is interested in connecting with {}! Log in to metatron to accept or pass.",
-                investor_name, company
+                "🎉 {} is interested in connecting with {}! Accept or decline here: {}",
+                investor_name,
+                company,
+                crate::routes::match_page::url(&state, match_id, founder_id)
             );
             email::send_email(
                 &state.http_client,
@@ -1546,7 +1579,7 @@ async fn request_intro(
 
         let _ = connections::upsert_connect_request(&state.db, user.id, founder_id).await;
 
-        return Ok(Json(serde_json::json!({"ok": true})));
+        return Ok(serde_json::json!({"ok": true}));
     }
 
     // ── STARTUP PATH (original logic) ──────────────────────────────
@@ -1967,7 +2000,7 @@ async fn request_intro(
                     founder_stage,
                     founder_sector,
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                );
+                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
                 let _ = state
                     .http_client
                     .post(format!(
@@ -2007,7 +2040,7 @@ async fn request_intro(
                     founder_stage,
                     founder_sector,
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                );
+                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
                 let _ = state
                     .http_client
                     .post(format!(
@@ -2154,7 +2187,7 @@ async fn request_intro(
         }
     }
 
-    Ok(Json(serde_json::json!({"ok": true})))
+    Ok(serde_json::json!({"ok": true}))
 }
 
 

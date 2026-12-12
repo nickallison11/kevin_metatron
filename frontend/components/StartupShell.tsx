@@ -11,14 +11,12 @@ import {
   IconUsers,
 } from "@tabler/icons-react";
 import { useAuth } from "@/lib/auth";
-import { useIntroRequestCount } from "@/lib/useIntroRequestCount";
 import DashboardChrome, { type ChromeNavGroup, type ChromeNavItem } from "@/components/DashboardChrome";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 
 export default function StartupShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { token, isProTier, loading } = useAuth();
-  const requests = useIntroRequestCount(token);
   const { openUpgrade } = useUpgrade();
 
   if (loading) {
@@ -31,26 +29,15 @@ export default function StartupShell({ children }: { children: ReactNode }) {
 
   if (!token) return null;
 
-  // Call Intelligence is Pro only.
-  const calls: ChromeNavItem = isProTier
-    ? { key: "/startup/calls", href: "/startup/calls", label: "Call Intelligence", icon: IconHeadset, kind: "link" }
-    : { key: "calls-locked", label: "Call Intelligence", icon: IconHeadset, kind: "locked", onClick: openUpgrade };
-
+  // The web app is browse + settings (2026-12-12); matches, intros and call
+  // notes happen with Kevin on WhatsApp/Telegram and match pages.
   const groups: ChromeNavGroup[] = [
     {
-      title: "Home",
+      title: "metatron",
       items: [
-        { key: "/startup", href: "/startup", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
-        { key: "/startup/kevin", href: "/startup/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
-        { key: "/startup/profile", href: "/startup/profile", label: "Startup Profile", icon: IconUserCircle, kind: "link" },
-      ],
-    },
-    {
-      title: "Fundraise",
-      items: [
-        { key: "/startup/matches", href: "/startup/matches", label: "Matches", icon: IconArrowsExchange, kind: "link", badge: requests },
         { key: "/startup/investors", href: "/startup/investors", label: "Browse Investors", icon: IconUsers, kind: "link", matchPrefix: true },
-        calls,
+        { key: "/startup/profile", href: "/startup/profile", label: "Startup Profile", icon: IconUserCircle, kind: "link" },
+        { key: "/startup/kevin", href: "/startup/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
       ],
     },
   ];

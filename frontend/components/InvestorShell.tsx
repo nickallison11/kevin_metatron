@@ -12,7 +12,6 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useAuth } from "@/lib/auth";
-import { useIntroRequestCount } from "@/lib/useIntroRequestCount";
 import DashboardChrome, { type ChromeNavGroup, type ChromeNavItem } from "@/components/DashboardChrome";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 
@@ -21,7 +20,6 @@ import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 export default function InvestorShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { token, isProTier, loading } = useAuth("INVESTOR");
-  const requests = useIntroRequestCount(token);
   const { openUpgrade } = useUpgrade();
 
   if (loading) {
@@ -34,27 +32,15 @@ export default function InvestorShell({ children }: { children: ReactNode }) {
 
   if (!token) return null;
 
-  // Call Intelligence is Pro only.
-  const calls: ChromeNavItem = isProTier
-    ? { key: "/investor/calls", href: "/investor/calls", label: "Call Intelligence", icon: IconHeadset, kind: "link" }
-    : { key: "calls-locked", label: "Call Intelligence", icon: IconHeadset, kind: "locked", onClick: openUpgrade };
-
+  // The web app is browse + settings (2026-12-12); matches, intros, memos
+  // and call notes happen with Kevin on WhatsApp/Telegram and match pages.
   const groups: ChromeNavGroup[] = [
     {
-      title: "Home",
+      title: "metatron",
       items: [
-        { key: "/investor", href: "/investor", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
-        { key: "/investor/kevin", href: "/investor/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
-        { key: "/investor/profile", href: "/investor/profile", label: "Investor Profile", icon: IconUserCircle, kind: "link" },
-      ],
-    },
-    {
-      title: "Deal flow",
-      items: [
-        { key: "/investor/matches", href: "/investor/matches", label: "Matches", icon: IconArrowsExchange, kind: "link", badge: requests },
         { key: "/investor/startups", href: "/investor/startups", label: "Browse Startups", icon: IconBuilding, kind: "link", matchPrefix: true },
-        { key: "/investor/memos", href: "/investor/memos", label: "Memos", icon: IconFileText, kind: "link" },
-        calls,
+        { key: "/investor/profile", href: "/investor/profile", label: "Investor Profile", icon: IconUserCircle, kind: "link" },
+        { key: "/investor/kevin", href: "/investor/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
       ],
     },
   ];

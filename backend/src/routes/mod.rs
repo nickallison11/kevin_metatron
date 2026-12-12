@@ -22,6 +22,7 @@ pub mod profile_tools;
 pub mod readiness;
 pub mod kevin_learning;
 pub mod kevin_matches;
+pub mod match_page;
 pub mod matches;
 pub mod mcp;
 pub mod mcp_auth;

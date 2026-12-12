@@ -53,34 +53,16 @@ export default function ConnectorShell({ children }: { children: ReactNode }) {
 
   if (!token) return null;
 
-  // Introductions needs a paid connector plan.
-  const introductions: ChromeNavItem = isPaid
-    ? { key: "/connector/introductions", href: "/connector/introductions", label: "Introductions", icon: IconUsersPlus, kind: "link" }
-    : {
-        key: "introductions-locked",
-        label: "Introductions",
-        icon: IconUsersPlus,
-        kind: "locked",
-        onClick: openUpgrade,
-      };
-
+  // The web app is browse + their network + settings (2026-12-12).
   const groups: ChromeNavGroup[] = [
     {
-      title: "Home",
+      title: "metatron",
       items: [
-        { key: "/connector", href: "/connector", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
-        { key: "/connector/kevin", href: "/connector/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
-        { key: "/connector/profile", href: "/connector/profile", label: "Connector Profile", icon: IconUserCircle, kind: "link" },
-      ],
-    },
-    {
-      title: "Network",
-      items: [
-        { key: "/connector/network", href: "/connector/network", label: "My Network", icon: IconNetwork, kind: "link" },
-        introductions,
-        { key: "/connector/referrals", href: "/connector/referrals", label: "Referrals", icon: IconGift, kind: "link" },
         { key: "/connector/startups", href: "/connector/startups", label: "Browse Startups", icon: IconBuilding, kind: "link", matchPrefix: true },
         { key: "/connector/investors", href: "/connector/investors", label: "Browse Investors", icon: IconUsers, kind: "link", matchPrefix: true },
+        { key: "/connector/network", href: "/connector/network", label: "My Network", icon: IconNetwork, kind: "link" },
+        { key: "/connector/profile", href: "/connector/profile", label: "Connector Profile", icon: IconUserCircle, kind: "link" },
+        { key: "/connector/kevin", href: "/connector/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
       ],
     },
   ];

@@ -1765,11 +1765,12 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     if let Some(v) = m.deck_url {
                         s.push_str(&format!("\n  Deck: {v}"));
                     }
+                    s.push_str(&format!("\n  Match page: {}", crate::routes::match_page::url(state, m.id, user_id)));
                     s
                 })
                 .collect();
             parts.push(format!(
-                "Current top matches (share these details directly when asked — no need to send the user to the platform to see them):\n{}",
+                "Current top matches (share these details directly when asked — no need to send the user to the platform to see them). When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in:\n{}",
                 lines.join("\n\n")
             ));
         }

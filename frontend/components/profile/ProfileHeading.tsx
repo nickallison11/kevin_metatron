@@ -77,7 +77,7 @@ export function ProfileHeading({
               src={logoUrl}
               alt=""
               onError={() => setBroken(true)}
-              className="h-full w-full border border-[var(--border)] bg-white object-contain p-1.5"
+              className="h-full w-full border border-[var(--border)] object-contain"
               style={{ borderRadius: 14 }}
             />
           ) : (

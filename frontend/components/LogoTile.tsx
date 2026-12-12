@@ -10,7 +10,7 @@ export function LogoTile({ name, url, size = 44, accent = false }: { name: strin
         width={size}
         height={size}
         style={{ width: size, height: size, borderRadius: radius }}
-        className="shrink-0 border border-[var(--border)] bg-white object-contain p-1"
+        className="shrink-0 border border-[var(--border)] object-contain"
       />
     );
   }

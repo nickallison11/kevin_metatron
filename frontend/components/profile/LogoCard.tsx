@@ -84,7 +84,7 @@ export function LogoCard({
     >
       {logoUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={logoUrl} alt={`${name} ${label.toLowerCase()}`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] bg-white object-contain p-1.5" />
+        <img src={logoUrl} alt={`${name} ${label.toLowerCase()}`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] object-contain" />
       ) : (
         <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border-[1.5px] border-dashed border-[var(--overlay-12)] text-lg font-semibold text-[var(--text-muted)]">
           {initials(name)}

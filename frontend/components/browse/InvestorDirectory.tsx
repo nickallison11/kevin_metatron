@@ -137,7 +137,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
                     <div className="flex items-center gap-3">
                       {inv.logo_url ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={inv.logo_url} alt="" className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border)] bg-white object-contain p-1.5" />
+                        <img src={inv.logo_url} alt="" className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border)] object-contain" />
                       ) : (
                         <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-metatron-accent/15 text-sm font-semibold text-metatron-accent">
                           {initials(name)}

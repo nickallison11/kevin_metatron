@@ -191,7 +191,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                 <div className={`${card} flex flex-wrap items-center gap-5 p-6`}>
                   {p.logo_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.logo_url} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] bg-white object-contain p-2" />
+                    <img src={p.logo_url} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] object-contain" />
                   ) : (
                     <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-metatron-accent/15 text-xl font-semibold text-metatron-accent">
                       {initials(name)}

@@ -30,7 +30,7 @@ function Img({ src, round }: { src: string; round?: boolean }) {
       src={src}
       alt=""
       onError={() => setBroken(true)}
-      className={`h-10 w-10 shrink-0 object-cover ${round ? "rounded-full" : "rounded-[10px] border border-[var(--border)] bg-white"}`}
+      className={`h-10 w-10 shrink-0 object-cover ${round ? "rounded-full" : "rounded-[10px] border border-[var(--border)]"}`}
     />
   );
 }

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { MatchSpotlight } from "@/components/dashboard/MatchSpotlight";
-import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
+import { MatchDialog } from "@/components/match/MatchDialog";
+import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { LogoTile } from "@/components/LogoTile";
@@ -85,8 +86,6 @@ type InvestorProfile = {
 
 const card = "flex flex-col gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]";
 const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
-const btn =
-  "inline-flex min-h-10 items-center justify-center rounded-[10px] border border-[var(--overlay-12)] px-4 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50";
 const btnPrimary =
   "inline-flex min-h-10 items-center justify-center rounded-[10px] bg-metatron-accent px-4 text-[13px] font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-50";
 
@@ -113,7 +112,7 @@ export default function InvestorDashboardPage() {
   const [requests, setRequests] = useState<Request[] | null>(null);
   const [newMatches, setNewMatches] = useState<number | null>(null);
   const [rating, setRating] = useState<{ avg: number; n: number } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [openMatch, setOpenMatch] = useState<string | null>(null);
 
   const loadDeals = useCallback(async () => {
     if (!token) return;
@@ -146,30 +145,6 @@ export default function InvestorDashboardPage() {
     void load();
     void loadDeals();
   }, [load, loadDeals]);
-
-  async function answer(r: Request, accept: boolean) {
-    if (!token) return;
-    setBusy(r.id);
-    try {
-      const res = await fetch(`${API_BASE}/kevin-matches/${r.id}/${accept ? "accept-intro" : "pass-intro"}`, {
-        method: "POST",
-        headers: authJsonHeaders(token),
-      });
-      if (res.ok) {
-        setRequests((prev) => (prev ?? []).filter((x) => x.id !== r.id));
-        void loadDeals();
-      }
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  function viewDeck(r: Request) {
-    if (!token || !r.deck_url) return;
-    // Open first so the browser doesn't block the tab, then log the view.
-    window.open(r.deck_url, "_blank", "noopener");
-    void fetch(`${API_BASE}/kevin-matches/${r.id}/view-deck`, { method: "POST", headers: authJsonHeaders(token) }).catch(() => {});
-  }
 
   if (loading || !token) return null;
 
@@ -281,26 +256,16 @@ export default function InvestorDashboardPage() {
                     </span>
                     {r.one_liner && <span className="text-sm text-[var(--text-muted)]">{r.one_liner}</span>}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {r.deck_url && (
-                      <button type="button" onClick={() => viewDeck(r)} className={btn}>
-                        View deck
-                      </button>
-                    )}
-                    <button type="button" disabled={busy === r.id} onClick={() => void answer(r, false)} className={btn}>
-                      Decline
-                    </button>
-                    <button type="button" disabled={busy === r.id} onClick={() => void answer(r, true)} className={btnPrimary}>
-                      Accept
-                    </button>
-                  </div>
+                  <button type="button" onClick={() => setOpenMatch(r.id)} className={btnPrimary}>
+                    Review
+                  </button>
                 </article>
               );
             })}
         </section>
         )}
 
-        <MatchSpotlight token={token} detailBase="/investor/startups" onIntroRequested={loadDeals} onCount={setNewMatches} />
+        <MatchSpotlight token={token} allHref="/investor/matches" onIntroRequested={loadDeals} onCount={setNewMatches} emptyText="Kevin brings new founders every week. Sharpen your thesis to get better picks." />
 
         <section className="flex flex-col gap-3">
           <h2 className="text-base font-semibold">Your deals</h2>
@@ -344,6 +309,17 @@ export default function InvestorDashboardPage() {
           )}
         </section>
       </section>
+      <MatchDialog
+        matchId={openMatch}
+        token={token}
+        onClose={() => setOpenMatch(null)}
+        onChange={(status) => {
+          if (status === "accepted" || status === "declined") {
+            setRequests((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
+            void loadDeals();
+          }
+        }}
+      />
     </main>
   );
 }

@@ -4,6 +4,7 @@ import { API_BASE } from "@/lib/api";
 import { RatingForm } from "@/components/RatingForm";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 import { LogoTile } from "@/components/LogoTile";
+import { MatchBar } from "@/components/match/MatchBar";
 
 type AngelScore = {
   score: number;
@@ -151,6 +152,8 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
             </div>
           )}
         </div>
+
+        <MatchBar otherUserId={profile.user_id} />
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5 rounded-[var(--radius)] border border-metatron-accent/30 bg-metatron-accent/10 p-5">

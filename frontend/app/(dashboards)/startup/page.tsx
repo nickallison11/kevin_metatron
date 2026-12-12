@@ -15,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
+import { MatchDialog } from "@/components/match/MatchDialog";
 import { PUBLIC_URL } from "@/lib/site";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
@@ -54,7 +55,7 @@ export default function StartupDashboardPage() {
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
   const [reviews, setReviews] = useState<MyReview[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [openMatch, setOpenMatch] = useState<string | null>(null);
   const { openUpgrade } = useUpgrade();
 
   const load = useCallback(async () => {
@@ -88,20 +89,6 @@ export default function StartupDashboardPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function answer(r: Request, accept: boolean) {
-    if (!token) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`${API_BASE}/kevin-matches/${r.id}/${accept ? "accept-intro" : "pass-intro"}`, {
-        method: "POST",
-        headers: authJsonHeaders(token),
-      });
-      if (res.ok) setRequests((prev) => prev.filter((x) => x.id !== r.id));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (loading || !token) return null;
 
@@ -178,11 +165,8 @@ export default function StartupDashboardPage() {
               </span>
             </div>
             <div className="flex flex-wrap gap-2.5">
-              <button type="button" disabled={busy} onClick={() => void answer(req, false)} className={btn}>
-                Decline
-              </button>
-              <button type="button" disabled={busy} onClick={() => void answer(req, true)} className={btnPrimary}>
-                Accept
+              <button type="button" onClick={() => setOpenMatch(req.id)} className={btnPrimary}>
+                Review
               </button>
             </div>
           </section>
@@ -278,12 +262,10 @@ export default function StartupDashboardPage() {
               investorMatches.slice(0, 5).map((m) => {
                 const firm = m.firm_name || "Investor";
                 const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
-                const title = m.matched_user_id ? (
-                  <Link href={`/startup/investors/${m.matched_user_id}`} className="font-semibold text-[var(--text)] hover:underline">
+                const title = (
+                  <button type="button" onClick={() => setOpenMatch(m.id)} className="font-semibold text-[var(--text)] hover:underline">
                     {firm}
-                  </Link>
-                ) : (
-                  <span className="font-semibold">{firm}</span>
+                  </button>
                 );
                 return (
                   <div key={m.id} className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
@@ -309,6 +291,15 @@ export default function StartupDashboardPage() {
         </div>
         </div>
       </section>
+      <MatchDialog
+        matchId={openMatch}
+        token={token}
+        onClose={() => setOpenMatch(null)}
+        onChange={(status) => {
+          if (status === "accepted" || status === "declined") setRequests((prev) => prev.filter((x) => x.id !== openMatch));
+          if (status === "passed") setMatches((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
+        }}
+      />
     </main>
   );
 }

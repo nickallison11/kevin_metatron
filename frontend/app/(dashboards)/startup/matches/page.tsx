@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
+import { MatchDialog } from "@/components/match/MatchDialog";
 import { LogoTile } from "@/components/LogoTile";
-import { InvestorScoreBreakdown, InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
+import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type KevinMatch = {
   id: string;
@@ -89,7 +89,8 @@ function StartupMatchesPageInner() {
   const [shown, setShown] = useState(PAGE_SIZE);
   // Weekly match emails link to ?focus=<match id>: open that match and scroll to it.
   const focus = searchParams.get("focus");
-  const [open, setOpen] = useState<string | null>(focus);
+  // Weekly match emails link to ?focus=<match id>: that match opens in the card.
+  const [openMatch, setOpenMatch] = useState<string | null>(focus);
   const focused = useRef(false);
   const [received, setReceived] = useState<ReceivedConnect[]>([]);
   const [suggestions, setSuggestions] = useState<IntroSuggestion[]>([]);
@@ -177,26 +178,6 @@ function StartupMatchesPageInner() {
     }
   }
 
-  async function requestIntro(m: KevinMatch) {
-    const res = await post(`/kevin-matches/${m.id}/request-intro`, m.id);
-    if (!res?.ok) {
-      setMsg((await res?.text())?.trim() || "Request failed.");
-      return;
-    }
-    setMsg(`Connect request sent to ${m.firm_name ?? "the investor"}.`);
-    setMatches((prev) => prev.map((x) => (x.id === m.id ? { ...x, intro_requested_at: new Date().toISOString() } : x)));
-    void loadConnections();
-  }
-
-  async function answer(r: ReceivedConnect, accept: boolean) {
-    const res = await post(`/kevin-matches/${r.id}/${accept ? "accept-intro" : "pass-intro"}`, r.id);
-    if (!res?.ok) return;
-    const ts = new Date().toISOString();
-    setReceived((prev) => prev.map((x) => (x.id === r.id ? (accept ? { ...x, intro_accepted_at: ts } : { ...x, intro_passed_at: ts }) : x)));
-    void loadConnections();
-    if (accept) void load();
-  }
-
   async function suggestion(s: IntroSuggestion, approve: boolean) {
     const res = await post(`/kevin-matches/suggestions/${s.id}/${approve ? "approve" : "decline"}`, s.id);
     if (!res?.ok) {
@@ -218,19 +199,14 @@ function StartupMatchesPageInner() {
     const connected = Boolean(m.matched_user_id && acceptedPeerIds.has(m.matched_user_id));
     const rating = m.matched_user_id ? ratings[m.matched_user_id] : undefined;
     const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
-    const expanded = open === m.id;
     return (
       <article key={m.id} id={`match-${m.id}`} className={`${card} flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center ${focus === m.id ? "border-metatron-accent/50" : ""}`}>
         <LogoTile name={firm} url={m.logo_url} />
         <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            {m.matched_user_id ? (
-              <Link href={`/startup/investors/${m.matched_user_id}`} className="text-base font-semibold text-[var(--text)] hover:underline">
-                {firm}
-              </Link>
-            ) : (
-              <span className="text-base font-semibold">{firm}</span>
-            )}
+            <button type="button" onClick={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+              {firm}
+            </button>
             <Fit score={m.score} />
             <InvestorScoreChip score={m.investor_score} />
             <span className="text-[13px] text-[var(--text-muted)]">
@@ -247,36 +223,18 @@ function StartupMatchesPageInner() {
           </div>
           {meta && <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>}
           {m.one_liner && <span className="text-sm text-[var(--text-muted)]">{m.one_liner}</span>}
-          {expanded && m.reasoning && (
-            <div className="mt-1 rounded-[10px] bg-metatron-accent/[0.07] p-3">
-              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent-fg)]">Why Kevin matched you</span>
-              <p className="mt-1 text-sm leading-relaxed">{m.reasoning}</p>
-            </div>
-          )}
-          {expanded && m.investor_score?.parts && (
-            <div className="mt-1 flex flex-col gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investor Score {m.investor_score.score}/100</span>
-              <InvestorScoreBreakdown score={m.investor_score} />
-            </div>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {m.reasoning && (
-            <button type="button" className={btn} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : m.id)}>
-              {expanded ? "Hide why" : "Why this match"}
-            </button>
-          )}
           {connected ? (
-            <button type="button" className={btnPrimary} onClick={() => message(m.matched_user_id!, firm)}>
+            <button type="button" className={btn} onClick={() => message(m.matched_user_id!, firm)}>
               Message
             </button>
           ) : m.intro_requested_at ? (
             <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--warn-bg)] px-3 text-[13px] text-[var(--warn)]">Requested</span>
-          ) : (
-            <button type="button" className={btnPrimary} disabled={busy === m.id} onClick={() => void requestIntro(m)}>
-              {busy === m.id ? "Sending…" : "Connect"}
-            </button>
-          )}
+          ) : null}
+          <button type="button" className={btnPrimary} onClick={() => setOpenMatch(m.id)}>
+            Open
+          </button>
         </div>
       </article>
     );
@@ -372,22 +330,16 @@ function StartupMatchesPageInner() {
                     <LogoTile name={name} url={r.logo_url} accent />
                     <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <Link href={`/startup/investors/${r.for_user_id}`} className="text-base font-semibold text-[var(--text)] hover:underline">
+                        <button type="button" onClick={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
                           {name} wants to connect
-                        </Link>
+                        </button>
                         <Fit score={r.score} />
                       </div>
                       {meta && <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>}
-                      {r.reasoning && <span className="text-sm text-[var(--text-muted)]">{r.reasoning}</span>}
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" className={btn} disabled={busy === r.id} onClick={() => void answer(r, false)}>
-                        Decline
-                      </button>
-                      <button type="button" className={btnPrimary} disabled={busy === r.id} onClick={() => void answer(r, true)}>
-                        Accept
-                      </button>
-                    </div>
+                    <button type="button" className={btnPrimary} onClick={() => setOpenMatch(r.id)}>
+                      Review
+                    </button>
                   </article>
                 );
               })
@@ -435,6 +387,21 @@ function StartupMatchesPageInner() {
           </div>
         )}
       </section>
+      <MatchDialog
+        matchId={openMatch}
+        token={token}
+        onClose={() => setOpenMatch(null)}
+        onChange={(status) => {
+          const id = openMatch;
+          const ts = new Date().toISOString();
+          if (status === "requested") setMatches((prev) => prev.map((x) => (x.id === id ? { ...x, intro_requested_at: ts } : x)));
+          if (status === "passed") setMatches((prev) => prev.filter((x) => x.id !== id));
+          if (status === "accepted" || status === "declined") {
+            setReceived((prev) => prev.map((x) => (x.id === id ? (status === "accepted" ? { ...x, intro_accepted_at: ts } : { ...x, intro_passed_at: ts }) : x)));
+            void loadConnections();
+          }
+        }}
+      />
     </main>
   );
 }

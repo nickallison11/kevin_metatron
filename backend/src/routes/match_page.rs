@@ -7,6 +7,10 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
+use axum_extra::{
+    headers::{authorization::Bearer, Authorization},
+    TypedHeader,
+};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -26,6 +30,9 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/:match_id", get(show))
         .route("/:match_id/act", post(act))
+        // The same card inside the web app, for the signed-in user.
+        .route("/:match_id/me", get(show_me))
+        .route("/:match_id/me/act", post(act_me))
 }
 
 fn mac(state: &AppState, match_id: Uuid, viewer: Uuid, expires: i64) -> String {
@@ -413,6 +420,22 @@ async fn show(
     Query(s): Query<Signed>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     verify(&state, match_id, &s)?;
+    view(&state, match_id, s.v).await.map(Json)
+}
+
+/// GET /match-page/:match_id/me — the card for the signed-in user.
+async fn show_me(
+    State(state): State<Arc<AppState>>,
+    Path(match_id): Path<Uuid>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    view(&state, match_id, user.id).await.map(Json)
+}
+
+async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Value, (StatusCode, String)> {
+    let state = state.clone();
+    let s = Signed { v: viewer, t: String::new() };
     let m = load_match(&state, match_id).await?;
     let side = side(&m, s.v)?;
     let other = match side {
@@ -487,16 +510,18 @@ async fn show(
         (Side::Recipient, "requested") => vec!["accept", "decline"],
         _ => vec![],
     };
-    let viewer_name: Option<String> = sqlx::query_scalar("SELECT first_name FROM users WHERE id = $1")
+    let viewer_row: Option<(Option<String>, String)> = sqlx::query_as("SELECT first_name, role::text FROM users WHERE id = $1")
         .bind(s.v)
         .fetch_optional(&state.db)
         .await
         .ok()
-        .flatten()
         .flatten();
+    let (viewer_name, viewer_role) = viewer_row.map_or((None, None), |(n, r)| (n, Some(r)));
 
-    Ok(Json(json!({
+    Ok(json!({
         "viewer_name": viewer_name,
+        "viewer_role": viewer_role,
+        "other_user_id": other,
         "side": if side == Side::Owner { "owner" } else { "recipient" },
         "card": card,
         "score": m.score,
@@ -504,7 +529,7 @@ async fn show(
         "deck_url": deck_url,
         "status": status,
         "actions": actions,
-    })))
+    }))
 }
 
 #[derive(Deserialize)]
@@ -521,6 +546,23 @@ async fn act(
     Json(body): Json<Act>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     verify(&state, match_id, &s)?;
+    do_act(&state, match_id, s.v, body).await.map(Json)
+}
+
+/// POST /match-page/:match_id/me/act — the same actions, signed in.
+async fn act_me(
+    State(state): State<Arc<AppState>>,
+    Path(match_id): Path<Uuid>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Json(body): Json<Act>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    do_act(&state, match_id, user.id, body).await.map(Json)
+}
+
+async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) -> Result<Value, (StatusCode, String)> {
+    let state = state.clone();
+    let s = Signed { v: viewer, t: String::new() };
     let m = load_match(&state, match_id).await?;
     let side = side(&m, s.v)?;
     let reason = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
@@ -559,7 +601,7 @@ async fn act(
                 .await
                 .map_err(internal)?;
             crate::routes::kevin_matches::request_intro_for(&state, s.v, &role, match_id).await?;
-            Ok(Json(json!({ "status": "requested" })))
+            Ok(json!({ "status": "requested" }))
         }
         (Side::Owner, "pass") => {
             sqlx::query("UPDATE kevin_matches SET owner_passed_at = NOW() WHERE id = $1")
@@ -569,7 +611,7 @@ async fn act(
                 .map_err(internal)?;
             let name = clean(&m.display_name).unwrap_or_else(|| "this match".into());
             crate::routes::kevin_feedback::record(&state, s.v, &note(&format!("Passed on {name}"))).await;
-            Ok(Json(json!({ "status": "passed" })))
+            Ok(json!({ "status": "passed" }))
         }
         (Side::Recipient, "accept" | "decline") => {
             let accept = body.action == "accept";
@@ -577,7 +619,7 @@ async fn act(
             if !accept {
                 crate::routes::kevin_feedback::record(&state, s.v, &note("Declined an intro request")).await;
             }
-            Ok(Json(json!({ "status": if accept { "accepted" } else { "declined" } })))
+            Ok(json!({ "status": if accept { "accepted" } else { "declined" } }))
         }
         _ => Err((StatusCode::BAD_REQUEST, "That isn't possible for this match any more.".to_string())),
     }

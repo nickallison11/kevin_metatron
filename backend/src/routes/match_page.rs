@@ -451,10 +451,22 @@ async fn act(
             Some(r) => format!("{what} (from the match page). What was missing: {r}"),
             None => format!("{what} (from the match page)."),
         };
+        // The page's chips, as matching's reason codes.
+        let code = match r.as_deref() {
+            Some("Sector") => Some("sector"),
+            Some("Stage") => Some("too_early"),
+            Some("Cheque size") => Some("ticket_size"),
+            Some("Region") => Some("geography"),
+            Some("Traction") => Some("traction"),
+            Some("Not now") => Some("not_now"),
+            Some(_) => Some("other"),
+            None => None,
+        };
         json!({
             "kind": "intro_outcome",
             "detail": detail,
             "outcome": "passed",
+            "reason": code,
             "about_user_id": if side == Side::Owner { m.matched_user_id.map(|u| u.to_string()) } else { Some(m.for_user_id.to_string()) },
         })
     };

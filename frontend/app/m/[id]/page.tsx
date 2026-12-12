@@ -104,6 +104,11 @@ function MatchPage({ id }: { id: string }) {
   }
 
   const { card } = data;
+  // "NG" -> "Nigeria"; anything longer is already a place name.
+  const place =
+    card.location && /^[A-Za-z]{2}$/.test(card.location)
+      ? new Intl.DisplayNames(["en"], { type: "region" }).of(card.location.toUpperCase()) ?? card.location
+      : card.location;
   const sub = [card.headline, card.person].filter(Boolean);
 
   return (
@@ -117,7 +122,7 @@ function MatchPage({ id }: { id: string }) {
               {s}
             </span>
           ))}
-          {card.location && <span className="text-sm text-[var(--text-muted)]">{card.location}</span>}
+          {place && <span className="text-sm text-[var(--text-muted)]">{place}</span>}
           <div className="mt-1 flex flex-wrap gap-3 text-sm">
             {card.linkedin_url && (
               <a href={card.linkedin_url} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">

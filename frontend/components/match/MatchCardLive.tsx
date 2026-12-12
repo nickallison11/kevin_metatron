@@ -9,7 +9,11 @@ export function MatchCardLive({
   matchId,
   token,
   onChange,
+  layout = "web",
+  showProfile = true,
 }: {
+  layout?: "web" | "phone";
+  showProfile?: boolean;
   matchId: string;
   token: string;
   /** Called after an action, with the new status. */
@@ -33,7 +37,8 @@ export function MatchCardLive({
     <MatchCard
       key={matchId}
       data={data}
-      onCard
+      layout={layout}
+      showProfile={showProfile}
       onDeckOpen={() => {
         // Feeds the founder's deck activity; the intro path also sends their one-time email.
         const url =

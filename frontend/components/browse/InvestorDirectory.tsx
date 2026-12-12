@@ -100,7 +100,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
   if (loading || !token) return null;
 
   return (
-    <main className="min-w-0">
+    <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
         <header className="flex flex-col gap-1.5">
           <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Browse Investors</span>

@@ -24,7 +24,6 @@ use crate::state::AppState;
 
 /// How long a match link keeps working.
 const LINK_DAYS: i64 = 30;
-const NOTES_MODEL: &str = "gemini-3.5-flash-lite";
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -139,8 +138,10 @@ struct Card {
     /// Short facts shown in one line under the name (stage, sector).
     tags: Vec<String>,
     details: Vec<String>,
-    in_short: Option<String>,
-    notes: Vec<String>,
+    /// Angel Score (startup) or Investor Score (investor).
+    score: Option<i32>,
+    /// Key figures on the card: ("Seed", "stage").
+    facts: Vec<(String, String)>,
     /// From LinkedIn (via a data provider): the person behind the card.
     person_headline: Option<String>,
     person_photo: Option<String>,
@@ -161,11 +162,11 @@ fn add_linkedin(card: &mut Card, e: &crate::linkedin::Enrichment) {
             card.location = c.hq.clone();
         }
         if card.kind == "startup" {
-            if let Some(size) = &c.size {
-                card.tags.push(size.replace(" employees", " staff"));
-            }
             if let Some(y) = c.founded {
-                card.tags.push(format!("Founded {y}"));
+                card.facts.push((y.to_string(), "founded".into()));
+            }
+            if let Some(size) = &c.size {
+                card.facts.push((size.replace(" employees", ""), "team".into()));
             }
         }
     }
@@ -202,7 +203,6 @@ struct Person {
     linkedin_url: Option<String>,
     /// The user's own headline (wins over LinkedIn's).
     own_headline: Option<String>,
-    updated_at: Option<chrono::DateTime<chrono::Utc>>,
     // startup
     company_name: Option<String>,
     one_liner: Option<String>,
@@ -211,7 +211,6 @@ struct Person {
     p_country: Option<String>,
     p_website: Option<String>,
     company_linkedin_url: Option<String>,
-    deck_text: Option<String>,
     pitch_deck_url: Option<String>,
     // investor
     firm_name: Option<String>,
@@ -228,9 +227,8 @@ struct Person {
 async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, (StatusCode, String)> {
     sqlx::query_as(
         r#"SELECT u.role::text AS role, u.first_name, u.last_name, COALESCE(u.icon_url, u.logo_url) AS logo_url, u.linkedin_url, u.headline AS own_headline,
-                  GREATEST(p.updated_at, ip.updated_at) AS updated_at,
                   p.company_name, p.one_liner, p.stage, p.sector, p.country AS p_country,
-                  p.website AS p_website, p.company_linkedin_url, p.deck_text, p.pitch_deck_url,
+                  p.website AS p_website, p.company_linkedin_url, p.pitch_deck_url,
                   ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
                   ip.ticket_size_min, ip.ticket_size_max, ip.country AS i_country, ip.website AS i_website
              FROM users u
@@ -255,6 +253,16 @@ fn money(n: i64) -> String {
     }
 }
 
+/// Cuts text at a word boundary, adding "…" when it was longer.
+fn short(t: &str, max: usize) -> String {
+    if t.chars().count() <= max {
+        return t.to_string();
+    }
+    let cut: String = t.chars().take(max).collect();
+    let end = cut.rfind(' ').unwrap_or(cut.len());
+    format!("{}…", cut[..end].trim_end_matches([',', '.', ';', ':']))
+}
+
 fn clean(s: &Option<String>) -> Option<String> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
@@ -273,21 +281,37 @@ fn card_for(p: &Person) -> Card {
         if let Some(s) = p.stages.as_ref().filter(|s| !s.is_empty()) {
             details.push(format!("Stages: {}", s.join(", ")));
         }
+        let mut facts = Vec::new();
         match (p.ticket_size_min, p.ticket_size_max) {
-            (Some(a), Some(b)) if b > 0 => details.push(format!("Cheque size: {} to {}", money(a), money(b))),
-            (Some(a), None) if a > 0 => details.push(format!("Cheque size: from {}", money(a))),
+            (Some(a), Some(b)) if b > 0 => {
+                details.push(format!("Cheque size: {} to {}", money(a), money(b)));
+                facts.push((format!("{}–{}", money(a), money(b)), "cheque".to_string()));
+            }
+            (Some(a), None) if a > 0 => {
+                details.push(format!("Cheque size: from {}", money(a)));
+                facts.push((format!("{}+", money(a)), "cheque".to_string()));
+            }
             _ => {}
+        }
+        if let Some(st) = p.stages.as_ref().filter(|s| !s.is_empty()) {
+            let n = st.len();
+            facts.push((if n == 1 { st[0].clone() } else { format!("{} stages", n) }, "stages".to_string()));
+        }
+        if let Some(c) = clean(&p.i_country) {
+            facts.push((c, "based in".to_string()));
         }
         Card {
             kind: "investor".into(),
             name: clean(&p.firm_name).or_else(|| person.clone()).unwrap_or_else(|| "Investor".into()),
-            headline: person.as_ref().and(clean(&p.firm_name)).map(|f| format!("Investor at {f}")),
+            // Their thesis is the investor's one-liner, kept to two lines or so.
+            headline: clean(&p.investment_thesis).or_else(|| clean(&p.bio)).map(|t| short(&t, 220)),
             person,
             location: clean(&p.i_country),
             logo_url: clean(&p.logo_url),
             website: clean(&p.i_website),
             linkedin_url: clean(&p.linkedin_url),
             details,
+            facts,
             ..Default::default()
         }
     } else {
@@ -296,6 +320,13 @@ fn card_for(p: &Person) -> Card {
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
         };
         let tags: Vec<String> = [clean(&p.stage).map(cap), clean(&p.sector)].into_iter().flatten().collect();
+        let facts: Vec<(String, String)> = [
+            clean(&p.stage).map(|s| (cap(s), "stage".to_string())),
+            clean(&p.p_country).map(|c| (c, "country".to_string())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         Card {
             kind: "startup".into(),
             name: clean(&p.company_name).unwrap_or_else(|| "Startup".into()),
@@ -306,108 +337,8 @@ fn card_for(p: &Person) -> Card {
             website: clean(&p.p_website),
             linkedin_url: clean(&p.company_linkedin_url).or_else(|| clean(&p.linkedin_url)),
             tags,
+            facts,
             ..Default::default()
-        }
-    }
-}
-
-/// What Kevin writes about a profile: a one-line summary and up to three
-/// notes, from the profile, thesis and deck only. Made once per profile
-/// version and kept.
-async fn notes_for(
-    state: &AppState,
-    user_id: Uuid,
-    p: &Person,
-    linkedin: Option<&crate::linkedin::Enrichment>,
-) -> (Option<String>, Vec<String>) {
-    let cached: Option<(String, Value, chrono::DateTime<chrono::Utc>)> =
-        sqlx::query_as("SELECT in_short, notes, made_at FROM profile_notes WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-    let as_list = |v: &Value| -> Vec<String> {
-        v.as_array()
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(3).collect())
-            .unwrap_or_default()
-    };
-    if let Some((in_short, notes, made_at)) = &cached {
-        if p.updated_at.map_or(true, |u| u <= *made_at) {
-            return (Some(in_short.clone()), as_list(notes));
-        }
-    }
-    let Some(api_key) = state.ai_api_key.as_deref() else {
-        return cached.map(|(s, n, _)| (Some(s), as_list(&n))).unwrap_or_default();
-    };
-
-    let mut facts = Vec::new();
-    let mut push = |label: &str, v: Option<String>| {
-        if let Some(v) = v {
-            facts.push(format!("{label}: {v}"));
-        }
-    };
-    if p.role == "INVESTOR" {
-        push("Firm", clean(&p.firm_name));
-        push("About", clean(&p.bio));
-        push("Thesis", clean(&p.investment_thesis));
-        push("Sectors", p.sectors.as_ref().map(|s| s.join(", ")));
-        push("Stages", p.stages.as_ref().map(|s| s.join(", ")));
-        push("Cheque min (USD)", p.ticket_size_min.map(|n| n.to_string()));
-        push("Cheque max (USD)", p.ticket_size_max.map(|n| n.to_string()));
-        push("Country", clean(&p.i_country));
-    } else {
-        push("Company", clean(&p.company_name));
-        push("One-liner", clean(&p.one_liner));
-        push("Stage", clean(&p.stage));
-        push("Sector", clean(&p.sector));
-        push("Country", clean(&p.p_country));
-        push("Pitch deck (excerpt)", clean(&p.deck_text).map(|t| t.chars().take(3000).collect()));
-    }
-    if let Some(e) = linkedin {
-        let who = if p.role == "INVESTOR" { "The investor" } else { "The founder" };
-        if let Some(sm) = e.person.as_ref().and_then(crate::linkedin::Person::summary) {
-            push(&format!("{who} on LinkedIn"), Some(sm));
-        }
-        if let Some(c) = &e.company {
-            let bits: Vec<String> = [c.industry.clone(), c.size.clone(), c.founded.map(|y| format!("founded {y}"))]
-                .into_iter()
-                .flatten()
-                .collect();
-            if !bits.is_empty() {
-                push("Company on LinkedIn", Some(bits.join(", ")));
-            }
-        }
-    }
-    if facts.is_empty() {
-        return (None, Vec::new());
-    }
-    let system = "You write the short summary on a match card that a founder or investor reads before deciding to meet. \
-Use only the facts given; never add anything that isn't there. Plain text, no markdown. \
-in_short: one line, at most 14 words, what they do (an investor: what and where they back; a startup: what they build and for whom). \
-notes: up to 3 short, specific facts (amounts with currency symbols, stage, market, traction, team), at most 25 words each; leave out anything vague.";
-    let prompt = format!("{}\n\nReturn {{\"in_short\": \"...\", \"notes\": [\"...\"]}}", facts.join("\n"));
-    match crate::ai::complete_json_object(&state.http_client, "gemini", api_key, NOTES_MODEL, system, &prompt).await {
-        Ok((v, usage)) => {
-            crate::cost::record_llm_usage(&state.db, None, None, None, "match_card_notes", "gemini", NOTES_MODEL, usage.input_tokens, usage.output_tokens).await;
-            let in_short = v["in_short"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-            let notes = as_list(&v["notes"]);
-            if let Some(s) = &in_short {
-                let _ = sqlx::query(
-                    r#"INSERT INTO profile_notes (user_id, in_short, notes, made_at) VALUES ($1, $2, $3, NOW())
-                       ON CONFLICT (user_id) DO UPDATE SET in_short = EXCLUDED.in_short, notes = EXCLUDED.notes, made_at = NOW()"#,
-                )
-                .bind(user_id)
-                .bind(s)
-                .bind(json!(notes))
-                .execute(&state.db)
-                .await;
-            }
-            (in_short, notes)
-        }
-        Err(e) => {
-            tracing::warn!("match card notes: {e}");
-            cached.map(|(s, n, _)| (Some(s), as_list(&n))).unwrap_or_default()
         }
     }
 }
@@ -458,9 +389,16 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
                 card.person_headline = Some(h);
             }
             crate::linkedin::spawn_refresh(state.clone(), uid);
-            let (in_short, notes) = notes_for(&state, uid, &p, linkedin.as_ref()).await;
-            card.in_short = in_short;
-            card.notes = notes;
+            card.score = if p.role == "STARTUP" {
+                sqlx::query_scalar("SELECT score FROM angel_scores WHERE founder_user_id = $1")
+                    .bind(uid)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                crate::investor_score::for_user(&state.db, uid).await.map(|x| x.score)
+            };
             if p.role == "STARTUP" {
                 if let Some(url) = clean(&p.pitch_deck_url) {
                     let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
@@ -634,5 +572,11 @@ mod tests {
         assert_eq!(money(1_000_000), "$1M");
         assert_eq!(money(2_500_000), "$2.5M");
         assert_eq!(money(250_000), "$250K");
+    }
+
+    #[test]
+    fn short_text() {
+        assert_eq!(super::short("We back founders", 50), "We back founders");
+        assert_eq!(super::short("We back early founders in Africa", 20), "We back early…");
     }
 }

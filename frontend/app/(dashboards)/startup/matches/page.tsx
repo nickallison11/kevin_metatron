@@ -6,6 +6,7 @@ import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
 import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { LogoTile } from "@/components/LogoTile";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
@@ -204,9 +205,9 @@ function StartupMatchesPageInner() {
         <LogoTile name={firm} url={m.logo_url} />
         <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <button type="button" onClick={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+            <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
               {firm}
-            </button>
+            </MatchLink>
             <Fit score={m.score} />
             <InvestorScoreChip score={m.investor_score} />
             <span className="text-[13px] text-[var(--text-muted)]">
@@ -232,9 +233,9 @@ function StartupMatchesPageInner() {
           ) : m.intro_requested_at ? (
             <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--warn-bg)] px-3 text-[13px] text-[var(--warn)]">Requested</span>
           ) : null}
-          <button type="button" className={btnPrimary} onClick={() => setOpenMatch(m.id)}>
+          <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className={btnPrimary}>
             Open
-          </button>
+          </MatchLink>
         </div>
       </article>
     );
@@ -330,16 +331,16 @@ function StartupMatchesPageInner() {
                     <LogoTile name={name} url={r.logo_url} accent />
                     <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <button type="button" onClick={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+                        <MatchLink href={`/startup/investors/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
                           {name} wants to connect
-                        </button>
+                        </MatchLink>
                         <Fit score={r.score} />
                       </div>
                       {meta && <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>}
                     </div>
-                    <button type="button" className={btnPrimary} onClick={() => setOpenMatch(r.id)}>
+                    <MatchLink href={`/startup/investors/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className={btnPrimary}>
                       Review
-                    </button>
+                    </MatchLink>
                   </article>
                 );
               })

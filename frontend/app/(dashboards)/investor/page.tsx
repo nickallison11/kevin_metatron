@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { MatchSpotlight } from "@/components/dashboard/MatchSpotlight";
 import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
@@ -256,9 +257,9 @@ export default function InvestorDashboardPage() {
                     </span>
                     {r.one_liner && <span className="text-sm text-[var(--text-muted)]">{r.one_liner}</span>}
                   </div>
-                  <button type="button" onClick={() => setOpenMatch(r.id)} className={btnPrimary}>
+                  <MatchLink href={`/investor/startups/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className={btnPrimary}>
                     Review
-                  </button>
+                  </MatchLink>
                 </article>
               );
             })}

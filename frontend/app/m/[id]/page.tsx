@@ -26,7 +26,7 @@ function MatchPage({ id }: { id: string }) {
   return (
     <MatchCard
       data={data}
-      sticky
+      layout="phone"
       onAct={async (action, reason) => {
         const r = await fetch(`${API_BASE}/match-page/${id}/act?${query}`, {
           method: "POST",

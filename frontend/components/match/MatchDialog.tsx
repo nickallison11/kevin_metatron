@@ -38,7 +38,7 @@ export function MatchDialog({
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
         </button>
-        <MatchCardLive matchId={matchId} token={token} onChange={onChange} />
+        <MatchCardLive matchId={matchId} token={token} onChange={onChange} layout="phone" />
       </div>
     </div>
   );

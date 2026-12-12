@@ -16,6 +16,7 @@ import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
 import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { PUBLIC_URL } from "@/lib/site";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
@@ -34,6 +35,7 @@ type Match = {
 };
 type Request = {
   id: string;
+  for_user_id: string;
   firm_name: string | null;
   company_name: string | null;
   intro_requested_at: string;
@@ -165,9 +167,9 @@ export default function StartupDashboardPage() {
               </span>
             </div>
             <div className="flex flex-wrap gap-2.5">
-              <button type="button" onClick={() => setOpenMatch(req.id)} className={btnPrimary}>
+              <MatchLink href={`/startup/investors/${req.for_user_id}`} onOpen={() => setOpenMatch(req.id)} className={btnPrimary}>
                 Review
-              </button>
+              </MatchLink>
             </div>
           </section>
         ) : checklist ? null : missing.length > 0 ? (
@@ -263,9 +265,9 @@ export default function StartupDashboardPage() {
                 const firm = m.firm_name || "Investor";
                 const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
                 const title = (
-                  <button type="button" onClick={() => setOpenMatch(m.id)} className="font-semibold text-[var(--text)] hover:underline">
+                  <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="font-semibold text-[var(--text)] hover:underline">
                     {firm}
-                  </button>
+                  </MatchLink>
                 );
                 return (
                   <div key={m.id} className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">

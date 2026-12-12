@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { MatchBar } from "@/components/match/MatchBar";
+import { MatchHeader } from "@/components/match/MatchHeader";
 import { InvestorScoreBreakdown, InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type Profile = {
@@ -90,8 +90,6 @@ function Stars({ n }: { n: number }) {
  */
 export function InvestorDetailView({ investorId, backHref }: { investorId: string; backHref: string }) {
   const { token, loading } = useAuth();
-  // With a match, the match card handles the intro; the page doesn't repeat it.
-  const [hasMatch, setHasMatch] = useState(false);
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stars, setStars] = useState(0);
@@ -173,7 +171,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
   if (loading || !token) return null;
 
   return (
-    <main className="min-w-0">
+    <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
         <Link href={backHref} className="text-sm text-metatron-accent hover:underline">
           ← Browse Investors
@@ -192,6 +190,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
               const chips = [...(p.stages ?? []), ...(p.sectors ?? []), p.country, ticket].filter(Boolean) as string[];
               const isFounder = role === "STARTUP";
               return (
+                <MatchHeader otherUserId={investorId}>
                 <div className={`${card} flex flex-col gap-4 p-6`}>
                   {/* Top row: logo and name on the left, fit, score and intro on the right. */}
                   <div className="flex flex-wrap items-center gap-4">
@@ -204,11 +203,11 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                     )}
                     <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight">{name}</h1>
                     <div className="flex flex-wrap items-center gap-2.5">
-                      {data.fit_score != null && !hasMatch && (
+                      {data.fit_score != null && (
                         <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
                       )}
                       <InvestorScoreChip score={data.investor_score} />
-                      {isFounder && !hasMatch && (
+                      {isFounder && (
                         <button
                           type="button"
                           disabled={busy || data.intro_requested}
@@ -231,10 +230,9 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                     </div>
                   )}
                 </div>
+                </MatchHeader>
               );
             })()}
-
-            <MatchBar otherUserId={investorId} onFound={setHasMatch} />
 
             {data.investor_score?.parts && (
               <section className={`${card} flex flex-col gap-3 p-5`}>

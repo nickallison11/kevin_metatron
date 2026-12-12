@@ -447,7 +447,7 @@ export default function StartupProfilePage() {
 
   if (reading && isPro) {
     return (
-      <main className="min-w-0">
+      <main className="min-w-0 flex-1">
         <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
           <header className="flex flex-col gap-1.5">
             <span className={eyebrow}>Startup Profile</span>
@@ -472,7 +472,7 @@ export default function StartupProfilePage() {
 
   if (!hasDeck && !manual && !pitch) {
     return (
-      <main className="min-w-0">
+      <main className="min-w-0 flex-1">
         <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
           <header className="flex flex-col gap-1.5">
             <span className={eyebrow}>Startup Profile</span>
@@ -517,7 +517,7 @@ export default function StartupProfilePage() {
     .filter(Boolean);
 
   return (
-    <main className="min-w-0">
+    <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
         <ProfileHeading
           label="Startup Profile"

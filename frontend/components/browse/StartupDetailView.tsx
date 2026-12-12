@@ -4,7 +4,7 @@ import { API_BASE } from "@/lib/api";
 import { RatingForm } from "@/components/RatingForm";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 import { LogoTile } from "@/components/LogoTile";
-import { MatchBar } from "@/components/match/MatchBar";
+import { MatchHeader } from "@/components/match/MatchHeader";
 
 type AngelScore = {
   score: number;
@@ -105,55 +105,55 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
     : [];
 
   return (
-    <main className="min-w-0">
+    <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
         <Link href={backHref} className="text-sm text-metatron-accent hover:underline">
           ← Browse Startups
         </Link>
 
-        <div className={`${card} flex flex-col gap-4 p-6`}>
-          {/* Top row: logo and name on the left, website and deck on the right. */}
-          <div className="flex flex-wrap items-center gap-4">
-            <LogoTile name={profile.company_name || "Unnamed company"} url={profile.logo_url} size={64} wide />
-            <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight text-[var(--text)]">
-              {profile.company_name || "Unnamed company"}
-            </h1>
-            <div className="flex flex-wrap gap-2.5">
-              {profile.website && (
-                <a
-                  href={profile.website}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"
-                >
-                  Website
-                </a>
-              )}
-              {profile.pitch_deck_url && (
-                <TrackedDeckLink
-                  startupUserId={profile.user_id}
-                  href={profile.pitch_deck_url}
-                  deckPublic={profile.deck_public ?? undefined}
-                  className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover"
-                >
-                  View deck
-                </TrackedDeckLink>
-              )}
+        <MatchHeader otherUserId={profile.user_id}>
+          <div className={`${card} flex flex-col gap-4 p-6`}>
+            {/* Top row: logo and name on the left, website and deck on the right. */}
+            <div className="flex flex-wrap items-center gap-4">
+              <LogoTile name={profile.company_name || "Unnamed company"} url={profile.logo_url} size={64} wide />
+              <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight text-[var(--text)]">
+                {profile.company_name || "Unnamed company"}
+              </h1>
+              <div className="flex flex-wrap gap-2.5">
+                {profile.website && (
+                  <a
+                    href={profile.website}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"
+                  >
+                    Website
+                  </a>
+                )}
+                {profile.pitch_deck_url && (
+                  <TrackedDeckLink
+                    startupUserId={profile.user_id}
+                    href={profile.pitch_deck_url}
+                    deckPublic={profile.deck_public ?? undefined}
+                    className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover"
+                  >
+                    View deck
+                  </TrackedDeckLink>
+                )}
+              </div>
             </div>
+            {profile.one_liner && <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">{profile.one_liner}</p>}
+            {chips.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {chips.map((c) => (
+                  <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
+                    {c}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-          {profile.one_liner && <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">{profile.one_liner}</p>}
-          {chips.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {chips.map((c) => (
-                <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
-                  {c}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <MatchBar otherUserId={profile.user_id} />
+        </MatchHeader>
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5 rounded-[var(--radius)] border border-metatron-accent/30 bg-metatron-accent/10 p-5">

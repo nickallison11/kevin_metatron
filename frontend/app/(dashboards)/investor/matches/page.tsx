@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
 import { LogoTile } from "@/components/LogoTile";
@@ -202,9 +203,9 @@ function InvestorMatchesPageInner() {
         <Tile name={company} url={m.logo_url} />
         <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <button type="button" onClick={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+            <MatchLink href={m.matched_user_id ? `/investor/startups/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
               {company}
-            </button>
+            </MatchLink>
             <Fit score={m.score} />
             {m.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {m.angel_score}</span>}
           </div>
@@ -224,9 +225,9 @@ function InvestorMatchesPageInner() {
           ) : m.intro_requested_at ? (
             <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--warn-bg)] px-3 text-[13px] text-[var(--warn)]">Requested</span>
           ) : null}
-          <button type="button" className={btnPrimary} onClick={() => setOpenMatch(m.id)}>
+          <MatchLink href={m.matched_user_id ? `/investor/startups/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className={btnPrimary}>
             Open
-          </button>
+          </MatchLink>
         </div>
       </article>
     );
@@ -313,9 +314,9 @@ function InvestorMatchesPageInner() {
                     <Tile name={company} url={r.logo_url} />
                     <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <button type="button" onClick={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+                        <MatchLink href={`/investor/startups/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
                           {company}
-                        </button>
+                        </MatchLink>
                         <Fit score={r.score} />
                         {r.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {r.angel_score}</span>}
                       </div>
@@ -323,9 +324,9 @@ function InvestorMatchesPageInner() {
                       {r.one_liner && <span className="text-sm text-[var(--text-muted)]">{r.one_liner}</span>}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" className={btnPrimary} onClick={() => setOpenMatch(r.id)}>
+                      <MatchLink href={`/investor/startups/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className={btnPrimary}>
                         Review
-                      </button>
+                      </MatchLink>
                     </div>
                   </article>
                 );

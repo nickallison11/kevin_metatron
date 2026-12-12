@@ -1023,7 +1023,7 @@ pub(crate) async fn generate_for(
 Score each candidate on four parts:
 - Sector (0-30): 30 = the founder's sector is a stated focus of the investor; 15 = adjacent; 0 = outside their focus.
 - Stage (0-25): 25 = the investor invests at the founder's stage; 10 = one stage either side; 0 = otherwise.
-- Region (0-25): 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
+- Region (0-25): the founder's region is where their customers and market are, not only where the company is registered (a US-registered company serving Africa counts as Africa). 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
 - Ticket size (0-20): 20 = the founder's raise fits the investor's ticket range; 10 = unknown; 0 = clearly outside it.
 Missing information never counts as a strong fit. Use only the values listed for each part.
 
@@ -1246,7 +1246,9 @@ async fn rank_with_gemini(
     // level instead of a token budget.
     let payload = serde_json::json!({
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"maxOutputTokens": 8192, "thinkingConfig": {"thinkingLevel": "minimal"}}
+        // A fixed seed and a little thinking keep the same pair's score
+        // steady between runs (Sendar went 90 -> 65 with nothing changed).
+        "generationConfig": {"maxOutputTokens": 8192, "seed": 7, "thinkingConfig": {"thinkingLevel": "low"}}
     });
 
     let client = reqwest::Client::new();

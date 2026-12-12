@@ -54,7 +54,7 @@ const investorFreeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
   "Kevin on fast AI models · daily limit",
   "Browse founder profiles + decks",
-  "Pipeline + 3 investment memos/month",
+  "3 investment memos/month",
   "1 founder match/week",
 ];
 

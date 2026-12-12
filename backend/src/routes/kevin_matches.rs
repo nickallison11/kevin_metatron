@@ -27,6 +27,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/suggestions/:id/approve", post(approve_suggestion))
         .route("/suggestions/:id/decline", post(decline_suggestion))
         .route("/received-intros", get(get_received_intros))
+        .route("/deals", get(get_deals))
         .route("/:id/view-deck", post(view_deck))
         .route("/:id/accept-intro", post(accept_intro))
         .route("/:id/pass-intro", post(pass_intro))
@@ -80,6 +81,29 @@ pub struct ReceivedIntro {
     pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
     pub intro_passed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub logo_url: Option<String>,
+}
+
+/// One intro on the viewer's "Your deals" board: an intro they asked for, or
+/// one they were asked for and answered. `status` is requested | connected |
+/// declined (the other side said no) | passed (the viewer said no); `outcome`
+/// is what the viewer last told Kevin about it (kevin_feedback).
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Deal {
+    pub id: Uuid,
+    pub other_user_id: Uuid,
+    pub direction: String,
+    pub status: String,
+    pub requested_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub name: Option<String>,
+    pub one_liner: Option<String>,
+    pub stage: Option<String>,
+    pub sector: Option<String>,
+    pub country: Option<String>,
+    pub angel_score: Option<i32>,
+    pub logo_url: Option<String>,
+    pub outcome: Option<String>,
+    pub outcome_reason: Option<String>,
 }
 
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
@@ -181,6 +205,64 @@ async fn get_matches(
 ) -> Result<Json<Vec<KevinMatch>>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
     let rows = fetch_kevin_matches_for_user(&state, user.id, None).await?;
+    Ok(Json(rows))
+}
+
+async fn get_deals(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Vec<Deal>>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let rows = sqlx::query_as::<_, Deal>(
+        r#"WITH d AS (
+               -- Intros the viewer asked for.
+               SELECT km.id, km.matched_user_id AS other_user_id, 'sent' AS direction,
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'declined'
+                           WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
+                           ELSE 'requested' END AS status,
+                      km.intro_requested_at AS requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at
+                 FROM kevin_matches km
+                WHERE km.for_user_id = $1 AND km.matched_user_id IS NOT NULL AND km.intro_requested_at IS NOT NULL
+               UNION ALL
+               -- Intros the viewer was asked for and has answered.
+               SELECT km.id, km.for_user_id, 'received',
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'passed' ELSE 'connected' END,
+                      km.intro_requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at)
+                 FROM kevin_matches km
+                WHERE km.matched_user_id = $1 AND km.intro_requested_at IS NOT NULL
+                  AND (km.intro_accepted_at IS NOT NULL OR km.intro_passed_at IS NOT NULL)
+           ),
+           -- One row per person: the intro that got furthest, then the latest.
+           one AS (
+               SELECT DISTINCT ON (other_user_id) * FROM d
+                ORDER BY other_user_id,
+                         CASE status WHEN 'connected' THEN 0 WHEN 'requested' THEN 2 ELSE 1 END,
+                         updated_at DESC
+           )
+           SELECT d.id, d.other_user_id, d.direction, d.status, d.requested_at, d.updated_at,
+                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name) AS name,
+                  p.one_liner, p.stage, p.sector, p.country,
+                  a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
+                  f.outcome, f.reason AS outcome_reason
+             FROM one d
+             JOIN users u ON u.id = d.other_user_id
+             LEFT JOIN profiles p ON p.user_id = d.other_user_id
+             LEFT JOIN investor_profiles ip ON ip.user_id = d.other_user_id
+             LEFT JOIN angel_scores a ON a.founder_user_id = d.other_user_id
+             LEFT JOIN LATERAL (
+                 SELECT kf.outcome, kf.reason FROM kevin_feedback kf
+                  WHERE kf.user_id = $1 AND kf.about_user_id = d.other_user_id
+                    AND kf.kind = 'intro_outcome' AND kf.outcome IS NOT NULL
+                  ORDER BY kf.created_at DESC LIMIT 1
+             ) f ON TRUE
+            ORDER BY d.updated_at DESC"#,
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal)?;
     Ok(Json(rows))
 }
 

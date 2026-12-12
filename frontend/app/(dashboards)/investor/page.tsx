@@ -2,30 +2,58 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import KevinMatchFeed from "@/components/KevinMatchFeed";
+import { MatchSpotlight } from "@/components/dashboard/MatchSpotlight";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { LogoTile } from "@/components/LogoTile";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
 
-const PIPELINE_STAGES = ["watching", "considering", "due_diligence", "invested", "passed"];
-const STAGE_LABELS: Record<string, string> = {
-  watching: "Watching",
-  considering: "Considering",
-  due_diligence: "Due diligence",
-  passed: "Passed",
-  invested: "Invested",
+type Deal = {
+  id: string;
+  other_user_id: string;
+  direction: "sent" | "received";
+  status: "requested" | "connected" | "declined" | "passed";
+  requested_at: string;
+  updated_at: string;
+  name: string | null;
+  one_liner: string | null;
+  stage: string | null;
+  sector: string | null;
+  country: string | null;
+  angel_score: number | null;
+  logo_url: string | null;
+  outcome: string | null;
+  outcome_reason: string | null;
 };
 
-type PipelineRow = {
-  id: string;
-  founder_user_id: string;
-  stage: string;
-  company_name: string | null;
-  one_liner: string | null;
-  angel_score: number | null;
+// What the investor told Kevin that closes a deal, and how each reads.
+const CLOSING: Record<string, string> = { investing: "Invested", passed: "Passed", declined: "Passed", poor_match: "Passed", no_meeting: "No meeting" };
+const OPEN_OUTCOME: Record<string, string> = { met: "Met", good_match: "Good fit", follow_up: "Following up", not_met_yet: "Not met yet" };
+const REASON: Record<string, string> = {
+  too_early: "too early",
+  too_late: "too late",
+  sector: "sector",
+  ticket_size: "cheque size",
+  traction: "traction",
+  team: "team",
+  geography: "geography",
+  not_now: "not now",
 };
+
+function column(d: Deal): "requested" | "connected" | "closed" {
+  if (d.status === "declined" || d.status === "passed" || (d.outcome && CLOSING[d.outcome])) return "closed";
+  return d.status === "connected" ? "connected" : "requested";
+}
+
+function dealNote(d: Deal): string {
+  const col = column(d);
+  if (col === "requested") return `Requested ${ago(d.requested_at)}`;
+  if (col === "connected") return d.outcome && OPEN_OUTCOME[d.outcome] ? OPEN_OUTCOME[d.outcome] : `Connected ${ago(d.updated_at)}`;
+  const label = d.outcome && CLOSING[d.outcome] ? CLOSING[d.outcome] : d.status === "declined" ? "Founder declined" : "You passed";
+  const why = d.outcome_reason && REASON[d.outcome_reason];
+  return why ? `${label} · ${why}` : label;
+}
 
 type Request = {
   id: string;
@@ -74,51 +102,39 @@ function ago(iso: string): string {
   return `${days} days ago`;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-[var(--card-shadow)]">
-      <span className="text-[13px] text-[var(--text-muted)]">{label}</span>
-      <b className="text-2xl font-semibold">{value}</b>
-    </div>
-  );
-}
+const chip = "rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1.5 text-[13px] text-[var(--text-muted)]";
 
 export default function InvestorDashboardPage() {
   const { token, loading } = useAuth("INVESTOR");
   const [me, setMe] = useState<MeResponse | null>(null);
   const [profile, setProfile] = useState<InvestorProfile | null>(null);
   const [logo, setLogo] = useState<string | null>(null);
-  const [pipeline, setPipeline] = useState<PipelineRow[]>([]);
-  const [pipelineLoaded, setPipelineLoaded] = useState(false);
+  const [deals, setDeals] = useState<Deal[] | null>(null);
   const [requests, setRequests] = useState<Request[] | null>(null);
   const [newMatches, setNewMatches] = useState<number | null>(null);
   const [rating, setRating] = useState<{ avg: number; n: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const loadPipeline = useCallback(async () => {
+  const loadDeals = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/investor-pipeline`, { headers: authJsonHeaders(token) }).catch(() => null);
-    setPipeline(res?.ok ? ((await res.json()) as PipelineRow[]) : []);
-    setPipelineLoaded(true);
+    const res = await fetch(`${API_BASE}/kevin-matches/deals`, { headers: authHeaders(token) }).catch(() => null);
+    setDeals(res?.ok ? ((await res.json()) as Deal[]) : []);
   }, [token]);
 
   const load = useCallback(async () => {
     if (!token) return;
     const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [m, ip, prof, reqs, ms] = await Promise.all([
+    const [m, ip, prof, reqs] = await Promise.all([
       get("/auth/me"),
       get("/investor-profile"),
       get("/profile"),
       get("/kevin-matches/received-intros"),
-      get("/kevin-matches"),
     ]);
     const meRow = m as MeResponse | null;
     setMe(meRow);
     setProfile(ip as InvestorProfile | null);
     setLogo((prof as { logo_url?: string | null } | null)?.logo_url ?? null);
     setRequests(((reqs as Request[] | null) ?? []).filter((r) => !r.intro_accepted_at && !r.intro_passed_at));
-    const weekAgo = Date.now() - 7 * 86400000;
-    setNewMatches(((ms as { generated_at: string }[] | null) ?? []).filter((x) => new Date(x.generated_at).getTime() >= weekAgo).length);
     if (meRow?.id) {
       const sums = (await get("/investor-profile/review-summaries")) as { investor_user_id: string; review_count: number; avg_stars: number | null }[] | null;
       const mine = (sums ?? []).find((s) => s.investor_user_id === meRow.id);
@@ -128,33 +144,8 @@ export default function InvestorDashboardPage() {
 
   useEffect(() => {
     void load();
-    void loadPipeline();
-  }, [load, loadPipeline]);
-
-  const addToPipeline = useCallback(
-    async (founderId: string) => {
-      if (!token) return;
-      await fetch(`${API_BASE}/investor-pipeline`, {
-        method: "POST",
-        headers: authJsonHeaders(token),
-        body: JSON.stringify({ founder_user_id: founderId, stage: "watching" }),
-      });
-      await loadPipeline();
-    },
-    [token, loadPipeline],
-  );
-
-  async function updateStage(id: string, stage: string) {
-    if (!token) return;
-    await fetch(`${API_BASE}/investor-pipeline/${id}`, { method: "PATCH", headers: authJsonHeaders(token), body: JSON.stringify({ stage }) });
-    await loadPipeline();
-  }
-
-  async function removeFromPipeline(id: string) {
-    if (!token) return;
-    await fetch(`${API_BASE}/investor-pipeline/${id}`, { method: "DELETE", headers: authJsonHeaders(token) });
-    await loadPipeline();
-  }
+    void loadDeals();
+  }, [load, loadDeals]);
 
   async function answer(r: Request, accept: boolean) {
     if (!token) return;
@@ -164,7 +155,10 @@ export default function InvestorDashboardPage() {
         method: "POST",
         headers: authJsonHeaders(token),
       });
-      if (res.ok) setRequests((prev) => (prev ?? []).filter((x) => x.id !== r.id));
+      if (res.ok) {
+        setRequests((prev) => (prev ?? []).filter((x) => x.id !== r.id));
+        void loadDeals();
+      }
     } finally {
       setBusy(null);
     }
@@ -190,19 +184,52 @@ export default function InvestorDashboardPage() {
   ];
   const done = items.filter((i) => i[1]).length;
   const name = p.firm_name?.trim() || me?.first_name?.trim() || "";
-  const active = pipeline.filter((r) => r.stage !== "passed").length;
+  const openIntros = (deals ?? []).filter((d) => column(d) !== "closed").length;
   const thesisDone = Boolean((p.investment_thesis || p.bio)?.trim() && p.stages?.length && p.sectors?.length);
   const checklist = showGetStarted(me, thesisDone);
 
   return (
     <main className="min-w-0 flex-1">
-      <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
-        <header className="flex flex-col gap-1.5">
-          <span className={eyebrow}>Dashboard</span>
-          <h1 className="text-[28px] font-semibold tracking-tight">
-            {greeting()}
-            {name ? `, ${name}` : ""}
-          </h1>
+      <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <span className={eyebrow}>{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</span>
+            <h1 className="text-[30px] font-semibold tracking-tight">
+              {greeting()}
+              {name ? `, ${name}` : ""}
+            </h1>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/investor/matches?tab=requests" className={`${chip} hover:text-[var(--text)]`}>
+              <b className="text-[var(--text)]">{requests?.length ?? 0}</b> waiting on you
+            </Link>
+            <span className={chip}>
+              <b className="text-[var(--text)]">{deals ? openIntros : "…"}</b> open intros
+            </span>
+            {newMatches != null && (
+              <span className={chip}>
+                <b className="text-[var(--text)]">{newMatches}</b> new this week
+              </span>
+            )}
+            {rating && (
+              <span className={chip}>
+                <b className="text-[var(--star)]">★ {rating.avg.toFixed(1)}</b> founder rating
+              </span>
+            )}
+            {!checklist && profile && done < items.length && (
+              <Link href="/investor/profile" className={`${chip} text-[var(--text)] hover:border-metatron-accent/50`}>
+                Profile {done} of {items.length}
+                <span className="text-[var(--text-muted)]">
+                  {" "}
+                  · add{" "}
+                  {items
+                    .filter((it) => !it[1])
+                    .map((it) => it[0].toLowerCase())
+                    .join(", ")}
+                </span>
+              </Link>
+            )}
+          </div>
         </header>
 
         {checklist && me && (
@@ -223,33 +250,7 @@ export default function InvestorDashboardPage() {
           />
         )}
 
-        {!checklist && profile && done < items.length && (
-          <section className={`${card} md:flex-row md:flex-wrap md:items-center`}>
-            <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
-              <div className="flex justify-between gap-2">
-                <strong>Complete your profile</strong>
-                <span className="text-sm text-[var(--text-muted)]">
-                  {done} of {items.length}
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded bg-[var(--overlay-8)]">
-                <div className="h-full rounded bg-metatron-accent" style={{ width: `${Math.round((done / items.length) * 100)}%` }} />
-              </div>
-              <span className="text-[13px] text-[var(--text-muted)]">
-                Missing:{" "}
-                {items
-                  .filter((i) => !i[1])
-                  .map((i) => i[0].toLowerCase())
-                  .join(", ")}
-                . Complete profiles get better matches.
-              </span>
-            </div>
-            <Link href="/investor/profile" className={btnPrimary}>
-              Finish profile
-            </Link>
-          </section>
-        )}
-
+        {requests && requests.length > 0 && (
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold">
@@ -262,12 +263,7 @@ export default function InvestorDashboardPage() {
               All requests
             </Link>
           </div>
-          {requests === null ? (
-            <p className="text-sm text-[var(--text-muted)]">Loading…</p>
-          ) : requests.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)]">Nothing waiting. Kevin will tell you when a founder requests an intro.</p>
-          ) : (
-            requests.slice(0, 3).map((r) => {
+          {requests.slice(0, 3).map((r) => {
               const company = r.company_name || "A founder";
               return (
                 <article key={r.id} className={`${card} border-metatron-accent/40 md:flex-row md:flex-wrap md:items-center`}>
@@ -300,72 +296,53 @@ export default function InvestorDashboardPage() {
                   </div>
                 </article>
               );
-            })
-          )}
+            })}
         </section>
+        )}
 
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Stat label="New matches this week" value={newMatches === null ? "…" : String(newMatches)} />
-          <Stat label="In your pipeline" value={pipelineLoaded ? String(active) : "…"} />
-          <Stat label="Your founder rating" value={rating ? `★ ${rating.avg.toFixed(1)}` : "—"} />
-        </section>
+        <MatchSpotlight token={token} detailBase="/investor/startups" onIntroRequested={loadDeals} onCount={setNewMatches} />
 
         <section className="flex flex-col gap-3">
-          <h2 className="text-base font-semibold">Pipeline</h2>
-          {!pipelineLoaded ? (
+          <h2 className="text-base font-semibold">Your deals</h2>
+          {!deals ? (
             <p className="text-sm text-[var(--text-muted)]">Loading…</p>
-          ) : pipeline.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)]">No startups in your pipeline yet. Add them from your matches below.</p>
+          ) : deals.length === 0 ? (
+            <p className="text-sm text-[var(--text-muted)]">No intros yet.</p>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {PIPELINE_STAGES.map((stage) => {
-                const rows = pipeline.filter((r) => r.stage === stage);
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {(
+                [
+                  ["requested", "Intro requested"],
+                  ["connected", "Connected"],
+                  ["closed", "Closed"],
+                ] as const
+              ).map(([col, title]) => {
+                const rows = deals.filter((d) => column(d) === col);
                 return (
-                  <div key={stage} className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--overlay-3)] p-3">
+                  <div key={col} className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--overlay-3)] p-3">
                     <span className={eyebrow}>
-                      {STAGE_LABELS[stage]} · {rows.length}
+                      {title} · {rows.length}
                     </span>
-                    {rows.map((row) => (
-                      <div key={row.id} className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
-                        <Link href={`/investor/startups/${row.founder_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
-                          {row.company_name ?? "Founder"}
-                        </Link>
-                        {row.angel_score != null && <span className="text-xs text-[var(--text-muted)]">Angel Score {row.angel_score}</span>}
-                        <div className="flex items-center gap-2">
-                          <label className="sr-only" htmlFor={`stage-${row.id}`}>
-                            Stage for {row.company_name ?? "founder"}
-                          </label>
-                          <select
-                            id={`stage-${row.id}`}
-                            value={row.stage}
-                            onChange={(e) => void updateStage(row.id, e.target.value)}
-                            className="min-w-0 flex-1 rounded-lg border border-[var(--overlay-12)] bg-[var(--bg)] px-1.5 py-1 text-xs text-[var(--text)]"
-                          >
-                            {PIPELINE_STAGES.map((s) => (
-                              <option key={s} value={s}>
-                                {STAGE_LABELS[s]}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => void removeFromPipeline(row.id)}
-                            aria-label={`Remove ${row.company_name ?? "founder"} from pipeline`}
-                            className="text-xs text-[var(--text-muted)] hover:text-[var(--danger)]"
-                          >
-                            ✕
-                          </button>
+                    {rows.map((d) => {
+                      const nm = d.name || "Startup";
+                      return (
+                        <div key={d.id} className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
+                          <LogoTile name={nm} url={d.logo_url} size={36} />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <Link href={`/investor/startups/${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
+                              {nm}
+                            </Link>
+                            <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{dealNote(d)}</span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })}
             </div>
           )}
         </section>
-
-        <KevinMatchFeed token={token} role="investor" onAddToPipeline={(id) => void addToPipeline(id)} />
       </section>
     </main>
   );

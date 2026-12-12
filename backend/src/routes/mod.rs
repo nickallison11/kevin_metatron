@@ -12,7 +12,6 @@ pub mod email_ignore;
 pub mod founder_extras;
 pub mod investments;
 pub mod investment_memos;
-pub mod investor_pipeline;
 pub mod investor_profile;
 pub mod investor_ratings;
 pub mod introductions;

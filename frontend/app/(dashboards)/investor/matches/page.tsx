@@ -60,7 +60,7 @@ type Followed = {
   pitch_deck_url?: string | null;
 };
 
-type Tab = "foryou" | "requests" | "following";
+type Tab = "foryou" | "requests" | "sent" | "following";
 const PAGE_SIZE = 10;
 
 const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--card-shadow)]";
@@ -88,7 +88,7 @@ function InvestorMatchesPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { token, loading } = useAuth("INVESTOR");
-  const initialTab = (["foryou", "requests", "following"] as const).find((t) => t === searchParams.get("tab")) ??
+  const initialTab = (["foryou", "requests", "sent", "following"] as const).find((t) => t === searchParams.get("tab")) ??
     // Old links used ?tab=intros for requests and ?tab=matches for matches.
     (searchParams.get("tab") === "intros" ? "requests" : "foryou");
   const [tab, setTabRaw] = useState<Tab>(initialTab);
@@ -143,6 +143,10 @@ function InvestorMatchesPageInner() {
     void loadFollowing();
   }, [loading, token, loadConnections, loadFollowing]);
 
+  // Matches you already asked to connect with have their own tab (as on the
+  // founder page), so a strong match you requested on WhatsApp isn't buried.
+  const forYou = useMemo(() => matches.filter((m) => !m.intro_requested_at), [matches]);
+  const sent = useMemo(() => matches.filter((m) => m.intro_requested_at), [matches]);
   const openRequests = useMemo(() => intros.filter((r) => !r.intro_accepted_at && !r.intro_passed_at), [intros]);
   const answered = useMemo(() => intros.filter((r) => r.intro_accepted_at || r.intro_passed_at), [intros]);
   const followedIds = useMemo(() => new Set((following ?? []).map((f) => f.user_id)), [following]);
@@ -290,8 +294,9 @@ function InvestorMatchesPageInner() {
   }
 
   const tabs: [Tab, string, number, boolean][] = [
-    ["foryou", "For you", matches.length, false],
+    ["foryou", "For you", forYou.length, false],
     ["requests", "Requests", openRequests.length, openRequests.length > 0],
+    ["sent", "Sent", sent.length, false],
     ["following", "Following", following?.length ?? 0, false],
   ];
 
@@ -328,24 +333,33 @@ function InvestorMatchesPageInner() {
           </p>
         )}
 
-        {tab === "foryou" && (
-          <div className="flex flex-col gap-3">
-            {fetching && matches.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">Kevin is finding your matches…</p>
-            ) : matches.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">No matches yet. Add your stages, sectors and cheque size on Investor Profile so Kevin can match you.</p>
-            ) : (
-              <>
-                {matches.slice(0, shown).map(matchRow)}
-                {matches.length > shown && (
-                  <button type="button" className={`${btn} self-center`} onClick={() => setShown((n) => n + PAGE_SIZE)}>
-                    Show more ({matches.length - shown} left)
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        {(tab === "foryou" || tab === "sent") && (() => {
+          const list = tab === "sent" ? sent : forYou;
+          return (
+            <div className="flex flex-col gap-3">
+              {fetching && matches.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)]">Kevin is finding your matches…</p>
+              ) : list.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)]">
+                  {tab === "sent"
+                    ? "You haven't sent any connect requests yet. Connect with a match on the For you tab."
+                    : matches.length === 0
+                      ? "No matches yet. Add your stages, sectors and cheque size on Investor Profile so Kevin can match you."
+                      : "You've reached out to every match. Kevin sends new ones as your matches refresh."}
+                </p>
+              ) : (
+                <>
+                  {list.slice(0, shown).map(matchRow)}
+                  {list.length > shown && (
+                    <button type="button" className={`${btn} self-center`} onClick={() => setShown((n) => n + PAGE_SIZE)}>
+                      Show more ({list.length - shown} left)
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         {tab === "requests" && (
           <div className="flex flex-col gap-3">

@@ -159,6 +159,8 @@ pub async fn refresh(state: &AppState, user_id: Uuid) {
 #[derive(sqlx::FromRow)]
 struct Links {
     role: String,
+    name: Option<String>,
+    country: Option<String>,
     person_url: Option<String>,
     company_url: Option<String>,
     website: Option<String>,
@@ -193,6 +195,8 @@ struct Found {
 async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     let l: Option<Links> = sqlx::query_as(
         r#"SELECT u.role::text AS role,
+                  NULLIF(TRIM(COALESCE(p.company_name, ip.firm_name, cp.organisation, '')), '') AS name,
+                  NULLIF(TRIM(COALESCE(p.country::text, ip.country, cp.country, '')), '') AS country,
                   NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, '')), '') AS person_url,
                   NULLIF(TRIM(COALESCE(p.company_linkedin_url, '')), '') AS company_url,
                   NULLIF(TRIM(COALESCE(p.website, ip.website, cp.website, '')), '') AS website,
@@ -219,7 +223,17 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     let company_slug = l.company_url.as_deref().and_then(|u| slug(u, "company"));
     // Without a company LinkedIn link, the company is looked up by website.
     let site = if company_slug.is_none() { l.website.as_deref().and_then(domain) } else { None };
-    if person_slug.is_none() && company_slug.is_none() && site.is_none() {
+    // Last resort: the company's exact name in its country, when exactly one
+    // company matches.
+    let by_name = if company_slug.is_none() && site.is_none() {
+        match (&l.name, l.country.as_deref().and_then(crate::countries::resolve)) {
+            (Some(n), Some((_, country))) if n.chars().count() >= 3 => Some((n.clone(), country.to_string())),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if person_slug.is_none() && company_slug.is_none() && site.is_none() && by_name.is_none() {
         return Ok(());
     }
 
@@ -230,7 +244,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         "coresignal"
     } else if bd_key.is_some() {
         "brightdata"
-    } else if cs_ok && site.is_some() {
+    } else if cs_ok && (site.is_some() || by_name.is_some()) {
         "coresignal"
     } else {
         return Ok(());
@@ -269,6 +283,12 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
             found = f;
         }
     }
+    if let (Some((name, country)), true) = (&by_name, cs_ok) {
+        if let Some((c, f)) = coresignal_by_name(state, cs_key.as_deref().unwrap_or_default(), name, country).await {
+            company = Some(c);
+            found = f;
+        }
+    }
     if provider == "coresignal" {
         let key = cs_key.as_deref().unwrap_or_default();
         if let Some(s) = &person_slug {
@@ -290,7 +310,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
             company = brightdata(state, key, BD_COMPANY, u).await.map(|v| bd_company(&v));
         }
     }
-    if company.is_some() && site.is_some() && person.is_none() && provider == "brightdata" {
+    if company.is_some() && (site.is_some() || by_name.is_some()) && person.is_none() && provider == "brightdata" {
         // Only the website lookup found anything: that came from Coresignal.
         provider = "coresignal";
     }
@@ -374,6 +394,43 @@ async fn download(state: &AppState, url: &str) -> Option<Vec<u8>> {
 /// its LinkedIn and X links and the logo image.
 async fn coresignal_by_website(state: &AppState, key: &str, site: &str) -> Option<(Company, Found)> {
     let d = coresignal_get(state, key, &format!("/company_multi_source/enrich?website={}", urlencoding::encode(site))).await?;
+    Some(parse_multi(&d))
+}
+
+/// Company by exact name in a country: free search, then one record (20
+/// credits) only when exactly one company matches.
+async fn coresignal_by_name(state: &AppState, key: &str, name: &str, country: &str) -> Option<(Company, Found)> {
+    let body = json!({"query": {"bool": {"must": [
+        {"match_phrase": {"company_name": name}},
+        {"match_phrase": {"hq_country": country}}
+    ]}}});
+    let resp = state
+        .http_client
+        .post(format!("{CORESIGNAL}/company_multi_source/search/es_dsl"))
+        .header("apikey", key)
+        .header("user-agent", USER_AGENT)
+        .json(&body)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .ok()?;
+    let ids: Vec<i64> = resp.json().await.ok()?;
+    let [id] = ids.as_slice() else {
+        tracing::info!("coresignal name search {name} / {country}: {} matches", ids.len());
+        return None;
+    };
+    let d = coresignal_get(state, key, &format!("/company_multi_source/collect/{id}")).await?;
+    // match_phrase also matches longer names ("EDiA Solutions"): keep exact names only.
+    let got = d["company_name"].as_str().unwrap_or_default();
+    let norm = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    if norm(got) != norm(name) && !d["company_name_alias"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str().is_some_and(|v| norm(v) == norm(name)))) {
+        tracing::info!("coresignal name search {name}: found {got}, not the same name");
+        return None;
+    }
+    Some(parse_multi(&d))
+}
+
+fn parse_multi(d: &Value) -> (Company, Found) {
     use base64::Engine;
     let logo = d["company_logo"]
         .as_str()
@@ -395,7 +452,7 @@ async fn coresignal_by_website(state: &AppState, key: &str, site: &str) -> Optio
         x_url: s(&d["twitter_url"]),
         logo,
     };
-    Some((company, found))
+    (company, found)
 }
 
 fn env_key(name: &str) -> Option<String> {
@@ -675,6 +732,8 @@ async fn backfill(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
               AND COALESCE(NULLIF(TRIM(u.linkedin_url), ''), NULLIF(TRIM(cp.linkedin_url), ''),
                            NULLIF(TRIM(p.company_linkedin_url), ''), NULLIF(TRIM(p.website), ''),
                            NULLIF(TRIM(ip.website), ''), NULLIF(TRIM(cp.website), '')) IS NOT NULL
+               OR (NULLIF(TRIM(COALESCE(p.company_name, ip.firm_name, cp.organisation, '')), '') IS NOT NULL
+                   AND NULLIF(TRIM(COALESCE(p.country::text, ip.country, cp.country, '')), '') IS NOT NULL)
             ORDER BY u.created_at"#,
     )
     .fetch_all(&state.db)

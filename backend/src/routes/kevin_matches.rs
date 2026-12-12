@@ -590,19 +590,19 @@ async fn profile_changed_since_matches(state: &AppState, user_id: Uuid) -> bool 
     .unwrap_or(false)
 }
 
-/// True when the user's saved matches are out of date: older than their
-/// plan's refresh interval, or older than their last profile change.
+/// True when the user's saved matches are out of date: none yet, made
+/// before their last profile change, or older than a week (the Monday run
+/// normally refreshes them; chat doesn't, to keep AI spend down).
 pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
         r#"WITH m AS (SELECT MAX(generated_at) AS at FROM kevin_matches WHERE for_user_id = $1),
-                u AS (SELECT COALESCE(is_basic, false) OR COALESCE(is_pro, false) AS paid FROM users WHERE id = $1),
                 p AS (SELECT GREATEST(
                         (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
                         (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1)) AS at)
            SELECT m.at IS NULL
-               OR m.at < NOW() - CASE WHEN u.paid THEN INTERVAL '6 hours' ELSE INTERVAL '7 days' END
+               OR m.at < NOW() - INTERVAL '8 days'
                OR (p.at IS NOT NULL AND p.at > m.at)
-           FROM m, u, p"#,
+           FROM m, p"#,
     )
     .bind(user_id)
     .fetch_one(&state.db)
@@ -1248,7 +1248,7 @@ async fn rank_with_gemini(
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         // A fixed seed and a little thinking keep the same pair's score
         // steady between runs (Sendar went 90 -> 65 with nothing changed).
-        "generationConfig": {"maxOutputTokens": 8192, "seed": 7, "thinkingConfig": {"thinkingLevel": "low"}}
+        "generationConfig": {"maxOutputTokens": 8192, "temperature": 0, "seed": 7, "thinkingConfig": {"thinkingLevel": "low"}}
     });
 
     let client = reqwest::Client::new();

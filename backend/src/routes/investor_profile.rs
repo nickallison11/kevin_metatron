@@ -46,9 +46,41 @@ pub struct InvestorProfileDto {
     /// The investor's own LinkedIn (users.linkedin_url).
     #[serde(default)]
     pub linkedin_url: Option<String>,
+    /// The investment team: [{name, role, linkedin}]. Left out of a save,
+    /// the stored team is kept.
+    #[serde(default)]
+    pub team_members: Option<Vec<TeamMember>>,
     /// Read-only: their Investor Score with the full breakdown.
     #[serde(default, skip_deserializing)]
     pub investor_score: Option<crate::investor_score::InvestorScore>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
+pub struct TeamMember {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub linkedin: String,
+}
+
+/// Trims each member and drops rows without a name; at most 20.
+pub fn clean_team(team: &[TeamMember]) -> Vec<TeamMember> {
+    team.iter()
+        .map(|m| TeamMember {
+            name: m.name.trim().chars().take(120).collect(),
+            role: m.role.trim().chars().take(120).collect(),
+            linkedin: m.linkedin.trim().chars().take(300).collect(),
+        })
+        .filter(|m| !m.name.is_empty())
+        .take(20)
+        .collect()
+}
+
+/// Reads the stored JSON; anything malformed reads as no team.
+pub fn team_from_json(v: Option<serde_json::Value>) -> Vec<TeamMember> {
+    v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -82,6 +114,7 @@ struct InvestorRow {
     pass_message_template: Option<String>,
     website: Option<String>,
     linkedin_url: Option<String>,
+    team_members: Option<serde_json::Value>,
 }
 
 async fn fetch_dto(
@@ -93,7 +126,7 @@ async fn fetch_dto(
         SELECT ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
                ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.investor_tier,
                COALESCE(ip.is_accredited, false) AS is_accredited, ip.pass_message_template, ip.website,
-               u.linkedin_url
+               u.linkedin_url, ip.team_members
         FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id
         WHERE u.id = $1 AND ip.user_id IS NOT NULL
         "#,
@@ -142,6 +175,7 @@ fn into_dto(r: InvestorRow) -> InvestorProfileDto {
         pass_message_template: r.pass_message_template,
         website: r.website,
         linkedin_url: r.linkedin_url,
+        team_members: Some(team_from_json(r.team_members)),
         investor_score: None,
     }
 }
@@ -171,9 +205,10 @@ async fn put_own(
         r#"
         INSERT INTO investor_profiles (
             user_id, firm_name, bio, investment_thesis, sectors, stages,
-            ticket_size_min, ticket_size_max, country, is_accredited, pass_message_template, website
+            ticket_size_min, ticket_size_max, country, is_accredited, pass_message_template, website,
+            team_members
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (user_id) DO UPDATE SET
             firm_name = EXCLUDED.firm_name,
             bio = EXCLUDED.bio,
@@ -186,6 +221,7 @@ async fn put_own(
             is_accredited = EXCLUDED.is_accredited,
             pass_message_template = EXCLUDED.pass_message_template,
             website = EXCLUDED.website,
+            team_members = COALESCE(EXCLUDED.team_members, investor_profiles.team_members),
             updated_at = now()
         "#,
     )
@@ -201,6 +237,7 @@ async fn put_own(
     .bind(body.is_accredited)
     .bind(&body.pass_message_template)
     .bind(body.website.as_deref().map(str::trim).filter(|w| !w.is_empty()))
+    .bind(body.team_members.as_deref().map(|t| serde_json::json!(clean_team(t))))
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -271,4 +308,16 @@ fn internal<E: std::fmt::Debug>(_e: E) -> (axum::http::StatusCode, String) {
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         "internal error".to_string(),
     )
+}
+
+#[cfg(test)]
+mod team_tests {
+    use super::*;
+
+    #[test]
+    fn team_is_cleaned() {
+        let m = |n: &str, r: &str| TeamMember { name: n.into(), role: r.into(), linkedin: String::new() };
+        assert_eq!(clean_team(&[m("  Ada ", " Partner "), m("  ", "Analyst")]), vec![m("Ada", "Partner")]);
+        assert!(team_from_json(Some(serde_json::json!("bad"))).is_empty());
+    }
 }

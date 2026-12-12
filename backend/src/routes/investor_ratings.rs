@@ -41,6 +41,10 @@ pub struct InvestorPublicProfile {
     pub country: Option<String>,
     pub website: Option<String>,
     pub logo_url: Option<String>,
+    #[serde(skip)]
+    pub team_json: Option<serde_json::Value>,
+    #[sqlx(skip)]
+    pub team_members: Vec<super::investor_profile::TeamMember>,
 }
 
 #[derive(Serialize, sqlx::FromRow, Default)]
@@ -104,9 +108,10 @@ async fn has_connected(state: &AppState, founder: Uuid, investor: Uuid) -> bool 
 }
 
 async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_role: &str) -> Result<InvestorDetail, (StatusCode, String)> {
-    let profile = sqlx::query_as::<_, InvestorPublicProfile>(
+    let mut profile = sqlx::query_as::<_, InvestorPublicProfile>(
         r#"SELECT u.id AS user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                  ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.website, u.logo_url
+                  ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.website, u.logo_url,
+                  ip.team_members AS team_json
            FROM users u JOIN investor_profiles ip ON ip.user_id = u.id
            WHERE u.id = $1 AND u.role = 'INVESTOR'"#,
     )
@@ -115,6 +120,7 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
     .await
     .map_err(internal)?
     .ok_or((StatusCode::NOT_FOUND, "Investor not found".to_string()))?;
+    profile.team_members = super::investor_profile::team_from_json(profile.team_json.take());
 
     let summary = sqlx::query_as::<_, RatingSummary>(
         r#"SELECT COUNT(*) AS review_count,

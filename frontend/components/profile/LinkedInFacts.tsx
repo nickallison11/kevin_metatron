@@ -49,9 +49,18 @@ function Img({ src, round }: { src: string; round?: boolean }) {
 export function LinkedInFacts({
   token,
   companyName,
+  hideTagline = false,
+  bare = false,
+  personOnly = false,
 }: {
+  /** No card or title: the content sits inside another section. */
+  bare?: boolean;
+  /** Only the person (the page shows the company elsewhere). */
+  personOnly?: boolean;
   token: string | null;
   companyName?: string | null;
+  /** The page already shows the company tagline (under the name). */
+  hideTagline?: boolean;
 }) {
   const [d, setD] = useState<Data | null>(null);
   useEffect(() => {
@@ -75,13 +84,13 @@ export function LinkedInFacts({
 
   const c = d?.company;
   const p = d?.person;
-  if (!c && !p) return null;
+  if (!p && (personOnly || !c)) return null;
   const facts = [c?.industry, c?.size?.replace(" employees", " staff"), c?.founded ? `Founded ${c.founded}` : null, c?.hq].filter(Boolean);
   const past = (p?.roles ?? []).filter((r) => r.to).slice(0, 3);
 
   return (
-    <section className="flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5">
-      <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">From LinkedIn</span>
+    <section className={bare ? "flex flex-col gap-4" : "flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-6 shadow-[var(--card-shadow)]"}>
+      {!bare && <h2 className="text-[17px] font-semibold tracking-tight">From LinkedIn</h2>}
 
       {p && (
         <div className="flex flex-col gap-2">
@@ -114,7 +123,7 @@ export function LinkedInFacts({
         </div>
       )}
 
-      {c && (
+      {c && !personOnly && (
         <div className="flex items-start gap-3 border-t border-[var(--border)] pt-4">
           {c.logo &&
             (d?.company_url ? (
@@ -135,7 +144,7 @@ export function LinkedInFacts({
               )}
 
             </div>
-            {d?.company_tagline && <p className="text-sm text-[var(--text-muted)]">{d.company_tagline}</p>}
+            {d?.company_tagline && !hideTagline && <p className="text-sm text-[var(--text-muted)]">{d.company_tagline}</p>}
             {facts.length > 0 && <span className="mt-1 text-sm text-[var(--text-muted)]">{facts.join(" · ")}</span>}
           </div>
         </div>

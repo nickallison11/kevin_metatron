@@ -1,7 +1,6 @@
 "use client";
 
 import { UpgradeButton } from "@/components/upgrade/UpgradeProvider";
-import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState, type ReactNode } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import type { MeResponse } from "@/lib/me";
@@ -12,9 +11,11 @@ import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
-import { LogoTile } from "@/components/LogoTile";
+import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
+
+type TeamMember = { name: string; role: string; linkedin: string };
 
 type InvestorProfile = {
   firm_name?: string | null;
@@ -30,14 +31,18 @@ type InvestorProfile = {
   website?: string | null;
   linkedin_url?: string | null;
   investor_score?: InvestorScore | null;
+  team_members?: TeamMember[] | null;
 };
 
-const card = "flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]";
-const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
 const input =
   "w-full min-h-11 rounded-[10px] border border-[var(--overlay-12)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--text)] outline-none focus:border-metatron-accent disabled:opacity-50";
 const btnPrimary =
   "inline-flex min-h-11 items-center justify-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-50";
+
+type Sec = "firm" | "thesis" | "bio" | "team" | "focus" | "pass";
+
+const btn =
+  "inline-flex items-center justify-center rounded-xl border border-[var(--overlay-12)] text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50";
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -72,7 +77,7 @@ export default function InvestorProfilePage() {
   const [logo, setLogo] = useState<{ url: string | null; source: string | null; icon: string | null }>({ url: null, source: null, icon: null });
   const [me, setMe] = useState<MeResponse | null>(null);
   const [canEditTemplate, setCanEditTemplate] = useState(false);
-  const [editing, setEditing] = useState<null | "thesis" | "focus" | "firm" | "pass">(null);
+  const [editing, setEditing] = useState<null | Sec>(null);
   const [li, setLi] = useState<{ company_tagline?: string | null; company_url?: string | null } | null>(null);
 
   const loadLogo = useCallback(async () => {
@@ -184,6 +189,7 @@ export default function InvestorProfilePage() {
           pass_message_template: p.pass_message_template ?? null,
           website: p.website?.trim() || null,
           linkedin_url: p.linkedin_url?.trim() || null,
+          team_members: (p.team_members ?? []).filter((m) => m.name.trim()),
     };
   }
 
@@ -261,118 +267,231 @@ export default function InvestorProfilePage() {
     STAGES.find((x) => x.v === v)?.label ?? v.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Pre /, "Pre-");
   const money = (n?: number | null) =>
     n == null ? "?" : n >= 1_000_000 ? `$${+(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${+(n / 1_000).toFixed(0)}k` : `$${n}`;
+  const host = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
   const cheque = saved.ticket_size_min != null || saved.ticket_size_max != null ? `${money(saved.ticket_size_min)} – ${money(saved.ticket_size_max)}` : null;
-  const stagesText = (saved.stages ?? []).map(stageLabel);
-  const thesis = (saved.investment_thesis || saved.bio || "").trim();
-  const editBtn = "min-h-9 rounded-[10px] border border-[var(--overlay-12)] px-3 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]";
-  const rowLabel = "w-32 shrink-0 text-[13px] text-[var(--text-muted)]";
-  const empty = <span className="text-[var(--text-muted)] italic">Not set</span>;
-  const cancel = () => {
+
+  const team = saved.team_members ?? [];
+  const setMember = (i: number, patch: Partial<TeamMember>) =>
+    setP((x) => ({ ...x, team_members: (x.team_members ?? []).map((m, j) => (j === i ? { ...m, ...patch } : m)) }));
+  const initials = (n: string) =>
+    n
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join("") || "·";
+
+  const start = (k: Sec) => {
     setP(saved);
-    setEditing(null);
     setMsg(null);
+    setEditing(k);
   };
-  const actions = (
-    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+  const footer = (
+    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
       {msg && !msg.ok && (
         <span role="status" className="mr-auto text-sm text-[var(--danger)]">
           {msg.text}
         </span>
       )}
-      <button type="button" onClick={cancel} className={editBtn}>
+      <button
+        type="button"
+        onClick={() => {
+          setP(saved);
+          setEditing(null);
+          setMsg(null);
+        }}
+        className={`${btn} min-h-11 px-5`}
+      >
         Cancel
       </button>
-      <button type="submit" disabled={saving} className={btnPrimary}>
+      <button type="submit" form="investor-profile" disabled={saving} className={btnPrimary}>
         {saving ? "Saving…" : "Save"}
       </button>
     </div>
   );
-  const sectionHead = (title: string, key: NonNullable<typeof editing>) => (
-    <div className="flex items-center justify-between gap-2">
-      <h2 className="text-base font-semibold">{title}</h2>
-      {editing !== key && (
-        <button
-          type="button"
-          onClick={() => {
-            setP(saved);
-            setMsg(null);
-            setEditing(key);
-          }}
-          className={editBtn}
-        >
-          Edit
-        </button>
-      )}
-    </div>
+  const extLink = (url: string) => (
+    <a href={url.startsWith("http") ? url : `https://${url}`} target="_blank" rel="noreferrer" className="break-all text-[var(--accent-fg)] hover:underline">
+      {host(url)}
+    </a>
   );
 
   return (
     <main className="min-w-0 flex-1">
-      <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
-        <div className="flex flex-wrap items-center gap-6 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-6 shadow-[var(--card-shadow)] md:p-7">
-          <div className="min-w-0 flex-1 basis-96">
-            <ProfileHeading
-              label="Investor Profile"
-              name={saved.firm_name}
-              placeholder={name}
-              logoUrl={logo.url}
-              iconUrl={logo.icon}
-              onIconUpload={uploadIcon}
-              onIconRemove={removeIcon}
-              onUpload={uploadLogo}
-              onRename={renameFirm}
-              sub={li?.company_tagline}
-              subPlaceholder="Add a tagline"
-              onSubSave={saveTagline}
-            />
-            <div className="mt-2 flex flex-wrap gap-4 pl-[88px] text-[13px]">
-              {(li?.company_url || saved.linkedin_url) && (
-                <a href={(li?.company_url || saved.linkedin_url)!} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
-                  LinkedIn
-                </a>
-              )}
-              {saved.website && (
-                <a href={saved.website} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
-                  {saved.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
-                </a>
-              )}
-              {countryName(saved.country) && <span className="text-[var(--text-muted)]">{countryName(saved.country)}</span>}
-            </div>
-          </div>
-          {score && (
-            <div className="flex items-center gap-3">
-              <div className="text-right">
-                <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investor Score</div>
-                <div className={`text-[13px] ${score.score >= 100 ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{score.score >= 100 ? "Complete" : "Founders see this"}</div>
-              </div>
-              <span className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-metatron-accent text-xl font-bold">{score.score}</span>
-            </div>
-          )}
-        </div>
+      <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
+        <ProfileHeading
+          label="Investor Profile"
+          name={saved.firm_name}
+          placeholder={name}
+          logoUrl={logo.url}
+          iconUrl={logo.icon}
+          onIconUpload={uploadIcon}
+          onIconRemove={removeIcon}
+          onUpload={uploadLogo}
+          onRename={renameFirm}
+          sub={li?.company_tagline}
+          subPlaceholder="Add a tagline"
+          onSubSave={saveTagline}
+        />
 
-        <form onSubmit={onSubmit} className="flex flex-wrap items-start gap-6">
-          <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-4">
-            <section className={card}>
-              {sectionHead("Thesis", "thesis")}
+        {/* Saved by the Save buttons in each section (form="investor-profile"). */}
+        <form id="investor-profile" onSubmit={onSubmit} className="hidden" />
+        <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          {/* Left: what founders read. Right: the facts at a glance. */}
+          <div className="flex min-w-0 flex-col gap-5">
+            <ProfileSection id="sec-thesis" title="Thesis" editing={editing === "thesis"} onEdit={() => start("thesis")}>
               {editing === "thesis" ? (
                 <>
-                  <Field label="Investment thesis" hint="Founders see this first. What do you back, and why?">
-                    <textarea className={`${input} min-h-[120px] resize-y`} value={p.investment_thesis ?? ""} onChange={(e) => setP((x) => ({ ...x, investment_thesis: e.target.value }))} />
-                  </Field>
-                  <Field label="About you">
-                    <textarea className={`${input} min-h-[90px] resize-y`} value={p.bio ?? ""} onChange={(e) => setP((x) => ({ ...x, bio: e.target.value }))} />
-                  </Field>
-                  {actions}
+                  <textarea
+                    aria-label="Investment thesis"
+                    rows={6}
+                    autoFocus
+                    placeholder="What do you back, and why?"
+                    className={`${input} resize-y leading-relaxed`}
+                    value={p.investment_thesis ?? ""}
+                    onChange={(e) => setP((x) => ({ ...x, investment_thesis: e.target.value }))}
+                  />
+                  {footer}
                 </>
-              ) : thesis ? (
-                <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--text)] opacity-90">{thesis}</p>
+              ) : saved.investment_thesis?.trim() ? (
+                <p className={prose}>{saved.investment_thesis}</p>
               ) : (
-                <p className="text-sm text-[var(--text-muted)]">What do you back, and why? Founders read this first.</p>
+                <Missing onClick={() => start("thesis")}>Add your thesis</Missing>
               )}
-            </section>
+            </ProfileSection>
+            <ProfileSection id="sec-bio" title="About you" editing={editing === "bio"} onEdit={() => start("bio")}>
+              {editing === "bio" ? (
+                <>
+                  <textarea
+                    aria-label="About you"
+                    rows={4}
+                    autoFocus
+                    placeholder="Who founders would be talking to"
+                    className={`${input} resize-y leading-relaxed`}
+                    value={p.bio ?? ""}
+                    onChange={(e) => setP((x) => ({ ...x, bio: e.target.value }))}
+                  />
+                  {footer}
+                </>
+              ) : (
+                <>
+                  <LinkedInFacts token={token} companyName={saved.firm_name} bare personOnly />
+                  {saved.bio?.trim() ? <p className={prose}>{saved.bio}</p> : <Missing onClick={() => start("bio")}>Add a short bio</Missing>}
+                </>
+              )}
+            </ProfileSection>
 
-            <section className={card}>
-              {sectionHead("What you invest in", "focus")}
+            <ProfileSection
+              id="sec-team"
+              title="Investment team"
+              note={team.length ? `${team.length} ${team.length === 1 ? "person" : "people"}` : undefined}
+              editing={editing === "team"}
+              onEdit={() => start("team")}
+            >
+              {editing === "team" ? (
+                <>
+                  <div className="flex flex-col gap-2.5">
+                    {(p.team_members ?? []).map((m, i) => (
+                      <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_1.2fr_auto]">
+                        <input className={input} placeholder="Name" aria-label={`Member ${i + 1} name`} value={m.name} onChange={(e) => setMember(i, { name: e.target.value })} />
+                        <input className={input} placeholder="Role" aria-label={`Member ${i + 1} role`} value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} />
+                        <input className={input} placeholder="LinkedIn URL" aria-label={`Member ${i + 1} LinkedIn`} value={m.linkedin} onChange={(e) => setMember(i, { linkedin: e.target.value })} />
+                        <button
+                          type="button"
+                          aria-label={`Remove member ${i + 1}`}
+                          onClick={() => setP((x) => ({ ...x, team_members: (x.team_members ?? []).filter((_, j) => j !== i) }))}
+                          className={`${btn} min-h-11 px-4`}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setP((x) => ({ ...x, team_members: [...(x.team_members ?? []), { name: "", role: "", linkedin: "" }] }))}
+                      className={`${btn} min-h-10 w-fit px-4`}
+                    >
+                      + Add member
+                    </button>
+                  </div>
+                  {footer}
+                </>
+              ) : team.length ? (
+                <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))]">
+                  {team.map((m, i) => (
+                    <div key={i} className="flex items-center gap-3 rounded-[10px] bg-[var(--overlay-3)] p-3">
+                      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-metatron-accent/20 text-sm font-semibold text-[var(--accent-fg)]">
+                        {initials(m.name)}
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-semibold">{m.name}</span>
+                        <span className="truncate text-[13px] text-[var(--text-muted)]">{m.role || "—"}</span>
+                      </div>
+                      {m.linkedin && (
+                        <a href={m.linkedin.startsWith("http") ? m.linkedin : `https://${m.linkedin}`} target="_blank" rel="noreferrer" className="text-xs text-[var(--accent-fg)] hover:underline">
+                          LinkedIn
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <Missing
+                  onClick={() => {
+                    start("team");
+                    setP((x) => ({ ...x, team_members: [{ name: "", role: "", linkedin: "" }] }));
+                  }}
+                >
+                  Add your team
+                </Missing>
+              )}
+            </ProfileSection>
+            <ProfileSection id="sec-pass" title="Pass message" note="Sent when you decline" editing={editing === "pass"} onEdit={canEditTemplate ? () => start("pass") : undefined}>
+              {editing === "pass" ? (
+                <>
+                  <textarea
+                    aria-label="Pass message"
+                    rows={5}
+                    autoFocus
+                    className={`${input} resize-y leading-relaxed`}
+                    placeholder={`Thank you for sharing {company} with us. After careful review, this isn't the right fit for our current portfolio focus. We wish you the very best with your raise.\n\n— {firm}`}
+                    value={p.pass_message_template ?? ""}
+                    onChange={(e) => setP((x) => ({ ...x, pass_message_template: e.target.value }))}
+                  />
+                  <span className="text-xs text-[var(--text-muted)]">
+                    <code className="font-mono">{"{company}"}</code> and <code className="font-mono">{"{firm}"}</code> are filled in for you.
+                  </span>
+                  {footer}
+                </>
+              ) : saved.pass_message_template?.trim() ? (
+                <p className={prose}>{saved.pass_message_template}</p>
+              ) : canEditTemplate ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="text-sm text-[var(--text-muted)]">Standard message</span>
+                  <Missing onClick={() => start("pass")}>Write your own</Missing>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm text-[var(--text-muted)]">Standard message. Write your own on Basic or Pro.</span>
+                  <UpgradeButton className={`${btn} min-h-9 px-3.5`}>Upgrade</UpgradeButton>
+                </div>
+              )}
+            </ProfileSection>
+          {me?.id && <InvestorReviewsCard token={token} userId={me.id} />}
+          </div>
+          <div className="flex min-w-0 flex-col gap-5">
+          {score && (
+            <section className="flex flex-col gap-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 md:p-6 shadow-[var(--card-shadow)]">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-4 border-metatron-accent text-lg font-bold">{score.score}</span>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <h2 className="text-[17px] font-semibold tracking-tight">Investor Score</h2>
+                  <span className={`text-sm ${score.score >= 100 ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{score.score >= 100 ? "Complete" : "Founders see this next to your name"}</span>
+                </div>
+              </div>
+              <InvestorScoreBreakdown score={score} own />
+            </section>
+          )}
+            <ProfileSection id="sec-focus" title="What you invest in" editing={editing === "focus"} onEdit={() => start("focus")}>
               {editing === "focus" ? (
                 <>
                   <fieldset className="flex flex-col gap-2">
@@ -395,7 +514,7 @@ export default function InvestorProfilePage() {
                       ))}
                     </div>
                   </fieldset>
-                  <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="grid gap-4">
                     <Field label="Cheque from (USD)">
                       <input className={input} type="number" min={0} value={p.ticket_size_min ?? ""} onChange={(e) => setP((x) => ({ ...x, ticket_size_min: e.target.value ? Number(e.target.value) : null }))} />
                     </Field>
@@ -413,52 +532,53 @@ export default function InvestorProfilePage() {
                       </select>
                     </Field>
                   </div>
-                  {actions}
+                  {footer}
                 </>
               ) : (
-                <div className="flex flex-col">
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] py-3.5">
-                    <span className={rowLabel}>Stages</span>
-                    <div className="flex flex-1 flex-wrap gap-1.5">
-                      {stagesText.length
-                        ? stagesText.map((x) => (
-                            <span key={x} className="rounded-full bg-metatron-accent/15 px-2.5 py-1 text-[13px] text-[var(--accent-fg)]">
-                              {x}
-                            </span>
-                          ))
-                        : empty}
-                    </div>
+                <Rows>
+                  <Row stacked label="Stages">
+                    {(saved.stages ?? []).length ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(saved.stages ?? []).map((x) => (
+                          <Pill key={x} accent>
+                            {stageLabel(x)}
+                          </Pill>
+                        ))}
+                      </div>
+                    ) : (
+                      <Missing onClick={() => start("focus")} />
+                    )}
+                  </Row>
+                  <Row stacked label="Sectors">
+                    {(saved.sectors ?? []).length ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(saved.sectors ?? []).map((x) => (
+                          <Pill key={x}>{x}</Pill>
+                        ))}
+                      </div>
+                    ) : (
+                      <Missing onClick={() => start("focus")} />
+                    )}
+                  </Row>
+                  <div className="grid grid-cols-2 gap-2 pt-3">
+                    {[
+                      ["Cheque size", cheque],
+                      ["Based in", countryName(saved.country)],
+                    ].map(([l, v]) => (
+                      <div key={l} className="flex flex-col gap-0.5 rounded-[10px] bg-[var(--overlay-4)] px-3.5 py-2.5">
+                        <span className="text-xs text-[var(--text-muted)]">{l}</span>
+                        {v ? <span className="text-[15px] font-semibold">{v}</span> : <Missing onClick={() => start("focus")} />}
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] py-3.5">
-                    <span className={rowLabel}>Sectors</span>
-                    <div className="flex flex-1 flex-wrap gap-1.5">
-                      {(saved.sectors ?? []).length
-                        ? (saved.sectors ?? []).map((x) => (
-                            <span key={x} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-[13px]">
-                              {x}
-                            </span>
-                          ))
-                        : empty}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] py-3.5">
-                    <span className={rowLabel}>Cheque size</span>
-                    <span className="flex-1 text-[15px] font-medium">{cheque ?? empty}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 pt-3.5">
-                    <span className={rowLabel}>Based in</span>
-                    <span className="flex-1 text-[15px] font-medium">{countryName(saved.country) ?? empty}</span>
-                  </div>
-                </div>
+                </Rows>
               )}
-            </section>
-
-            <section className={card}>
-              {sectionHead("Firm details", "firm")}
+            </ProfileSection>
+            <ProfileSection id="sec-firm" title="Firm details" editing={editing === "firm"} onEdit={() => start("firm")}>
               {editing === "firm" ? (
                 <>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Website" hint="We look for your logo here.">
+                  <div className="grid gap-4">
+                    <Field label="Website">
                       <input className={input} type="url" inputMode="url" placeholder="https://yourfirm.com" value={p.website ?? ""} onChange={(e) => setP((x) => ({ ...x, website: e.target.value }))} />
                     </Field>
                     <Field label="Your LinkedIn">
@@ -506,109 +626,20 @@ export default function InvestorProfilePage() {
                     <input type="checkbox" checked={p.is_accredited ?? false} onChange={(e) => setP((x) => ({ ...x, is_accredited: e.target.checked }))} className="h-4 w-4 accent-[var(--accent)]" />
                     I confirm I am an accredited investor (jurisdiction-dependent)
                   </label>
-                  {actions}
+                  {footer}
                 </>
               ) : (
-                <div className="flex flex-col">
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] py-3.5">
-                    <span className={rowLabel}>Website</span>
-                    <span className="min-w-0 flex-1 truncate text-[15px]">{saved.website || empty}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] py-3.5">
-                    <span className={rowLabel}>Your LinkedIn</span>
-                    <span className="min-w-0 flex-1 truncate text-[15px]">{saved.linkedin_url || empty}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 pt-3.5">
-                    <span className={rowLabel}>Accredited</span>
-                    <span className="flex-1 text-[15px]">{saved.is_accredited ? "Yes" : "No"}</span>
-                  </div>
-                </div>
+                <Rows>
+                  <Row stacked label="Website">{saved.website ? extLink(saved.website) : <Missing onClick={() => start("firm")} />}</Row>
+                  <Row stacked label="LinkedIn">{saved.linkedin_url ? extLink(saved.linkedin_url) : <Missing onClick={() => start("firm")} />}</Row>
+                  <Row stacked label="Accredited investor">
+                    <span className="font-medium">{saved.is_accredited ? "Yes" : "No"}</span>
+                  </Row>
+                </Rows>
               )}
-            </section>
-
-            <section className={card}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="flex items-center gap-2 text-base font-semibold">
-                  Pass message
-                  {!canEditTemplate && <span className="rounded-full bg-metatron-accent/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-fg)]">Basic and Pro</span>}
-                </h2>
-                {editing !== "pass" &&
-                  (canEditTemplate ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setP(saved);
-                        setEditing("pass");
-                      }}
-                      className={editBtn}
-                    >
-                      Edit
-                    </button>
-                  ) : (
-                    <UpgradeButton className="text-[13px] text-[var(--accent-fg)] hover:underline">Upgrade</UpgradeButton>
-                  ))}
-              </div>
-              {editing === "pass" ? (
-                <>
-                  <Field
-                    label="What founders get when you decline"
-                    hint={
-                      <>
-                        Use <code className="font-mono">{"{company}"}</code> and <code className="font-mono">{"{firm}"}</code> as placeholders.
-                      </>
-                    }
-                  >
-                    <textarea
-                      className={`${input} min-h-[110px] resize-y`}
-                      placeholder={`Thank you for sharing {company} with us. After careful review, this isn't the right fit for our current portfolio focus. We wish you the very best with your raise and hope our paths cross again.\n\n— {firm}`}
-                      value={p.pass_message_template ?? ""}
-                      onChange={(e) => setP((x) => ({ ...x, pass_message_template: e.target.value }))}
-                    />
-                  </Field>
-                  {actions}
-                </>
-              ) : (
-                <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--text-muted)]">{saved.pass_message_template?.trim() || "The standard message: thanks, not the right fit for our current focus, best of luck with the raise."}</p>
-              )}
-            </section>
-
-            {me?.id && <InvestorReviewsCard token={token} userId={me.id} />}
+            </ProfileSection>
           </div>
-
-          <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
-            <section className={card}>
-              <span className={eyebrow}>Founders see</span>
-              <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--overlay-8)] bg-[var(--bg)] p-4">
-                <div className="flex items-center gap-3">
-                  <LogoTile name={name} url={logo.icon || logo.url} size={40} />
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-[15px] font-semibold">{name}</span>
-                    <span className="truncate text-xs text-[var(--text-muted)]">
-                      {[saved.country, stagesText.length ? `${stagesText[0]}${stagesText.length > 1 ? ` to ${stagesText[stagesText.length - 1]}` : ""}` : null, cheque].filter(Boolean).join(" · ")}
-                    </span>
-                  </div>
-                </div>
-                <p className="line-clamp-3 text-[13px] leading-relaxed text-[var(--text-muted)]">{thesis || "No thesis yet."}</p>
-              </div>
-            </section>
-
-            {score && (
-              <section className={card}>
-                <span className={eyebrow}>Investor Score</span>
-                <InvestorScoreBreakdown score={score} own />
-              </section>
-            )}
-
-            <LinkedInFacts token={token} companyName={saved.firm_name} />
-
-            <p className="text-[13px] text-[var(--text-muted)]">
-              WhatsApp or Telegram:{" "}
-              <Link href="/investor/kevin" className="text-[var(--accent-fg)] hover:underline">
-                Connect Kevin
-              </Link>
-            </p>
-          </aside>
-        </form>
+        </div>
       </section>
     </main>
   );

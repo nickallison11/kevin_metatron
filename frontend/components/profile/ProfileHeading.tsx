@@ -195,10 +195,10 @@ export function ProfileHeading({
       </div>
       {onSubSave ? (
         <div className={wide ? "" : "pl-[88px]"}>
-          <InlineEdit value={sub} placeholder={subPlaceholder} multiline className="text-[15px] text-[var(--text-muted)]" onSave={onSubSave} />
+          <InlineEdit value={sub} placeholder={subPlaceholder} multiline className="line-clamp-2 max-w-2xl text-[15px] text-[var(--text-muted)]" onSave={onSubSave} />
         </div>
       ) : (
-        sub && <p className="text-[15px] text-[var(--text-muted)]">{sub}</p>
+        sub && <p className="line-clamp-2 max-w-2xl text-[15px] text-[var(--text-muted)]">{sub}</p>
       )}
       {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
     </header>

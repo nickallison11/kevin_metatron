@@ -20,6 +20,7 @@ type Profile = {
   country: string | null;
   website: string | null;
   logo_url: string | null;
+  team_members?: { name: string; role: string; linkedin: string }[];
 };
 type Summary = {
   review_count: number;
@@ -244,6 +245,30 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                   </span>
                 </div>
                 <InvestorScoreBreakdown score={data.investor_score} />
+              </section>
+            )}
+
+            {(data.profile.team_members?.length ?? 0) > 0 && (
+              <section className={`${card} flex flex-col gap-3 p-5`}>
+                <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investment team</span>
+                <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))]">
+                  {data.profile.team_members!.map((m, i) => (
+                    <div key={i} className="flex items-center gap-3 rounded-[10px] bg-[var(--overlay-3)] p-3">
+                      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-metatron-accent/20 text-sm font-semibold text-[var(--accent-fg)]">
+                        {initials(m.name)}
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-semibold">{m.name}</span>
+                        <span className="truncate text-[13px] text-[var(--text-muted)]">{m.role || "—"}</span>
+                      </div>
+                      {m.linkedin && (
+                        <a href={m.linkedin.startsWith("http") ? m.linkedin : `https://${m.linkedin}`} target="_blank" rel="noreferrer" className="text-xs text-[var(--accent-fg)] hover:underline">
+                          LinkedIn
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </section>
             )}
 

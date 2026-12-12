@@ -1584,6 +1584,9 @@ pub struct MeResponse {
     pub phone_number: Option<String>,
     pub preferred_channel: Option<String>,
     pub channel_connected_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// LinkedIn profile photo, from linkedin_enrichment.
+    #[sqlx(default)]
+    pub photo_url: Option<String>,
 }
 
 async fn update_profile(
@@ -1641,7 +1644,8 @@ async fn get_me(
             whatsapp_number,
             phone_number,
             preferred_channel,
-            channel_connected_at
+            channel_connected_at,
+            (SELECT le.person->>'photo' FROM linkedin_enrichment le WHERE le.user_id = users.id) AS photo_url
         FROM users
         WHERE id = $1
         "#,

@@ -5,7 +5,7 @@ import { API_BASE, authHeaders } from "@/lib/api";
 
 type Role = { title: string; company: string; from?: string | null; to?: string | null };
 type Data = {
-  person: { headline?: string | null; roles: Role[] } | null;
+  person: { name?: string | null; headline?: string | null; photo?: string | null; roles: Role[] } | null;
   company: {
     name?: string | null;
     description?: string | null;
@@ -13,11 +13,27 @@ type Data = {
     size?: string | null;
     founded?: number | null;
     hq?: string | null;
+    logo?: string | null;
   } | null;
   company_url: string | null;
 };
 
 const year = (s?: string | null) => s?.split(/\s+/).pop();
+
+/** LinkedIn image links can expire: hide instead of showing a broken image. */
+function Img({ src, round }: { src: string; round?: boolean }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      onError={() => setBroken(true)}
+      className={`h-10 w-10 shrink-0 object-cover ${round ? "rounded-full" : "rounded-[10px] border border-[var(--border)] bg-white"}`}
+    />
+  );
+}
 
 /** What metatron found on LinkedIn for this account. Read-only; hidden when empty. */
 export function LinkedInFacts({ token }: { token: string | null }) {
@@ -46,7 +62,15 @@ export function LinkedInFacts({ token }: { token: string | null }) {
           </a>
         )}
       </div>
-      {p?.headline && <p className="text-sm">{p.headline}</p>}
+      {(p?.headline || p?.photo) && (
+        <div className="flex items-center gap-3">
+          {p?.photo && <Img src={p.photo} round />}
+          <div className="flex min-w-0 flex-col">
+            {p?.name && <span className="text-sm font-medium">{p.name}</span>}
+            {p?.headline && <span className="text-sm text-[var(--text-muted)]">{p.headline}</span>}
+          </div>
+        </div>
+      )}
       {past.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-sm text-[var(--text-muted)]">
           {past.map((r) => (
@@ -59,7 +83,10 @@ export function LinkedInFacts({ token }: { token: string | null }) {
       )}
       {c && (
         <div className="flex flex-col gap-1.5">
-          {c.name && <span className="text-sm font-medium">{c.name}</span>}
+          <div className="flex items-center gap-3">
+            {c.logo && <Img src={c.logo} />}
+            {c.name && <span className="text-sm font-medium">{c.name}</span>}
+          </div>
           {facts.length > 0 && <span className="text-sm text-[var(--text-muted)]">{facts.join(" · ")}</span>}
           {c.description && <p className="line-clamp-3 text-sm leading-relaxed text-[var(--text-muted)]">{c.description}</p>}
         </div>

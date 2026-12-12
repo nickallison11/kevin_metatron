@@ -12,6 +12,8 @@ export type MeResponse = {
   backup_codes_remaining: number;
   first_name: string | null;
   last_name: string | null;
+  /** LinkedIn profile photo, when found. */
+  photo_url?: string | null;
   telegram_id: string | null;
   whatsapp_number: string | null;
   /** Digits with country code, from sign-up. */

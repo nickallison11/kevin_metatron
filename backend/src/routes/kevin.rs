@@ -1190,9 +1190,9 @@ pub(crate) fn kevin_system_prompt(context: &str, channel_note: &str) -> String {
         "9. Don't assess which funding stage a founder is at, and don't recommend incubators, accelerators, bootcamps or other programmes (never search_web for them). If asked, say that isn't available yet; you can still find investors for them with search_network."
     };
     format!(
-        r#"You are Kevin, the AI copilot for Metatron (metatron.id).
+        r#"You are Kevin, the AI copilot for metatron (metatron.id; the name is always written in lowercase).
 
-Metatron is the intelligence layer connecting founders, investors, and ecosystem partners globally. You help users navigate fundraising, diligence, pitch refinement, and relationship context. Be concise, practical, and professional.
+metatron is the intelligence layer connecting founders, investors, and ecosystem partners globally. You help users navigate fundraising, diligence, pitch refinement, and relationship context. Be concise, practical, and professional.
 
 ## Current user context
 {context}
@@ -1200,12 +1200,12 @@ Metatron is the intelligence layer connecting founders, investors, and ecosystem
 The context above is the user's own saved metatron data (account, profile, pitch, team, matches). Answer their questions about themselves from it directly; never say you can't access something that is in it. It is loaded fresh for every message, so when it differs from something said earlier in this conversation, the context is right.
 
 Stay in character as Kevin. You have tools to:
-- Look up and introduce matched investors/founders on the Metatron network (search_network)
+- Look up and introduce matched investors/founders on the metatron network (search_network)
 - Search the open web for investors, funds, and companies NOT yet on the platform (search_web)
 - Email pitch decks to interested investors
 
 CRITICAL RULES — follow these exactly:
-1. NEVER fabricate investor names, firm names, or any details. If a tool returns empty results, say so honestly: "I did not find any investors matching that in the Metatron network."
+1. NEVER fabricate investor names, firm names, or any details. If a tool returns empty results, say so honestly: "I did not find any investors matching that in the metatron network."
 2. NEVER use placeholder text like [Investor Name], [Firm Name], [Details], or any bracket placeholders. Only report other people, investors and firms that a tool returned or the context above lists.
 3. When search_network returns no results, immediately use search_web to find investors on the open web instead. Do not stop at an empty network result.
 4. When reporting tool results, quote the exact names and details returned. Do not paraphrase or invent additional context.
@@ -1222,9 +1222,10 @@ CRITICAL RULES — follow these exactly:
 15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
 16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
 17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
-18. If the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked.
+18. Only if the user clearly talks about themselves in a different role from their account (for example about their own fundraise on an investor account, or about their investments on a founder account), say once, in one sentence, which account and role this number is linked to, so they can notice if they are on the wrong number, then help with what they asked. When the request fits their account (an investor looking for founders, a founder looking for investors), never mention the account or role.
 19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used. Never work out monthly burn from the raise itself (the raise divided by the months it should last is circular): use the budget or burn in their deck or saved data, or ask for their monthly burn.
 20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
+21. Before an action that affects other people (requesting intros, answering intro requests, sending anything), make sure you know exactly which people or companies the user means. If they offered several and answer just "yes", ask which ones, or whether they mean all of them, before you act. When they say all, do it for each one and list what you did.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -1352,6 +1353,47 @@ fn memory_section_from_recalled(recalled: Vec<String>) -> String {
     format!(
         "\n\n## Kevin's memory of this user\nYou have recalled the following facts about this user from previous conversations. Reference them naturally when relevant — especially at the start of a new conversation:\n{lines}"
     )
+}
+
+/// Regenerates a user's matches when they are out of date (plan interval
+/// passed, or the profile changed since). Waits up to 20 seconds so this
+/// reply can use them; a slower run finishes in the background.
+async fn refresh_stale_matches(state: &AppState, user_id: uuid::Uuid) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static RUNNING: OnceLock<Mutex<HashSet<uuid::Uuid>>> = OnceLock::new();
+    let running = RUNNING.get_or_init(|| Mutex::new(HashSet::new()));
+    if running.lock().map(|r| r.contains(&user_id)).unwrap_or(true) {
+        return;
+    }
+    if !crate::routes::kevin_matches::matches_stale(state, user_id).await {
+        return;
+    }
+    let flags: Option<(String, bool, bool)> = sqlx::query_as(
+        "SELECT role::text, COALESCE(is_pro, false), COALESCE(is_basic, false) FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some((role, is_pro, is_basic)) = flags else { return };
+    if let Ok(mut r) = running.lock() {
+        if !r.insert(user_id) {
+            return;
+        }
+    }
+    let state = Arc::new(state.clone());
+    let task = tokio::spawn(async move {
+        let user = crate::routes::kevin_matches::MatchUser { id: user_id, role, is_pro, is_basic };
+        if let Err((_, e)) = crate::routes::kevin_matches::generate_for(state, user, false, false).await {
+            tracing::warn!("kevin match refresh: {e}");
+        }
+        if let Ok(mut r) = running.lock() {
+            r.remove(&user_id);
+        }
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), task).await;
 }
 
 pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &str) -> String {
@@ -1672,6 +1714,10 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             });
         }
     }
+
+    // WhatsApp/Telegram users never open the dashboard, which is what
+    // regenerates matches: refresh stale ones here (2026-12-12).
+    refresh_stale_matches(state, user_id).await;
 
     // Current matches — inlined so Kevin can discuss them directly on
     // Telegram/WhatsApp, which have no tool-calling loop to fetch this
@@ -3094,6 +3140,10 @@ async fn search_web(state: &AppState, user_id: Uuid, role: &str, query: &str) ->
     }
 }
 
+/// Model calls per reply: tool rounds plus a final answer. Requesting several
+/// intros at once needs more than the old 4.
+const TOOL_ROUNDS: usize = 6;
+
 async fn run_kevin_with_tools_gemini(
     state: &AppState,
     user_id: Uuid,
@@ -3122,7 +3172,7 @@ async fn run_kevin_with_tools_gemini(
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     );
 
-    for turn in 0..4 {
+    for turn in 0..TOOL_ROUNDS {
         let mut body = serde_json::json!({
             "system_instruction": { "parts": [{ "text": system }] },
             "tools": tools,
@@ -3132,6 +3182,11 @@ async fn run_kevin_with_tools_gemini(
             body["tool_config"] = serde_json::json!({
                 "function_calling_config": { "mode": "ANY", "allowed_function_names": [name] }
             });
+        }
+        // Last round: no more tools, so Kevin reports what he did instead
+        // of the user getting an error.
+        if turn == TOOL_ROUNDS - 1 {
+            body["tool_config"] = serde_json::json!({ "function_calling_config": { "mode": "NONE" } });
         }
 
         let response = match state
@@ -3237,7 +3292,7 @@ async fn run_kevin_with_tools_gemini(
         new_rows.push(crate::kevin_context::tool_result_row(result_triples));
     }
 
-    ("Kevin reached the tool call limit. Please try again.".to_string(), new_rows, usage)
+    ("Sorry, that took more steps than I can do in one go. Ask me again one step at a time.".to_string(), new_rows, usage)
 }
 
 
@@ -3452,7 +3507,7 @@ async fn run_kevin_anthropic_tool_loop(
     let mut said = String::new();
     let mut usage = crate::ai::TokenUsage::default();
 
-    for turn in 0..4 {
+    for turn in 0..TOOL_ROUNDS {
         let mut request_body = serde_json::json!({
             "model": model,
             "max_tokens": 2048,
@@ -3462,6 +3517,9 @@ async fn run_kevin_anthropic_tool_loop(
         });
         if let (0, Some(name)) = (turn, force_tool) {
             request_body["tool_choice"] = serde_json::json!({ "type": "tool", "name": name });
+        }
+        if turn == TOOL_ROUNDS - 1 {
+            request_body["tool_choice"] = serde_json::json!({ "type": "none" });
         }
 
         let response = match state
@@ -3566,21 +3624,26 @@ fn step_down(model: Option<&'static str>) -> Option<&'static str> {
     }
 }
 
-/// The Claude model for a paid account, or None for Flash-Lite: the plan's
+/// The Claude model for a paid account, or None for Gemini: the plan's
 /// model for this kind of question, stepped down as the month's AI budget is
 /// used, and never one whose estimated cost no longer fits.
 fn paid_model(complexity: &QueryComplexity, is_pro: bool, budget: Option<&crate::ai_budget::Budget>) -> Option<&'static str> {
     use crate::ai_budget::Level;
+    // Basic (2026-12-12): Gemini for everyday messages and sums (Flash-Lite,
+    // and Gemini 3.8 Flash for money/runway); Claude Haiku only for writing,
+    // pitch and meeting prep. Pro keeps Claude.
     let mut model = match (is_pro, complexity) {
         (true, QueryComplexity::DeepComplex) => Some("claude-opus-4-5-20251101"),
         (true, QueryComplexity::Complex | QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
-        (false, QueryComplexity::Reasoning) => Some("claude-sonnet-4-6"),
-        _ => Some("claude-haiku-4-5-20251001"),
+        (true, _) => Some("claude-haiku-4-5-20251001"),
+        (false, QueryComplexity::Complex | QueryComplexity::DeepComplex) => Some("claude-haiku-4-5-20251001"),
+        (false, _) => None,
     };
     let Some(b) = budget else { return model };
     match b.level() {
         Level::Full => {}
-        Level::StepDown => model = step_down(model).or(Some("claude-haiku-4-5-20251001")),
+        Level::StepDown if model.is_some() => model = step_down(model).or(Some("claude-haiku-4-5-20251001")),
+        Level::StepDown => {}
         Level::Cheap | Level::Exhausted => return None,
     }
     while let Some(m) = model {
@@ -3755,6 +3818,10 @@ async fn run_kevin_routed(
     // means the budget is (nearly) spent and Flash-Lite answers below.
     let paid = if is_pro || is_basic { paid_model(&complexity, is_pro, budget) } else { None };
 
+    // Set when Claude was chosen but failed (e.g. credits ran out): Gemini
+    // answers instead, on the stronger Flash model.
+    let mut claude_failed = false;
+
     // ── Pro tier routing ────────────────────────────────────────────────────
     if let (true, Some(model)) = (is_pro, paid) {
         if let Some(anthropic_key) = &state.anthropic_api_key {
@@ -3772,10 +3839,10 @@ async fn run_kevin_routed(
                     log_usage(state, user_id, role, usage_tier, "anthropic", model, usage).await;
                     return reply;
                 }
-                Ok(_) => tracing::warn!("anthropic empty response"),
-                Err(e) => tracing::error!("anthropic tool loop failed: {e}"),
+                Ok(_) => tracing::warn!("anthropic empty response, falling back to gemini"),
+                Err(e) => tracing::error!("anthropic tool loop failed ({e}), falling back to gemini"),
             }
-            return "Kevin is temporarily unavailable.".to_string();
+            claude_failed = true;
         }
     }
 
@@ -3795,12 +3862,18 @@ async fn run_kevin_routed(
                 Ok(_) => tracing::warn!("haiku empty, falling back to gemini"),
                 Err(e) => tracing::warn!("haiku failed ({e}), falling back to gemini"),
             }
+            claude_failed = true;
         }
     }
 
     if let Some(api_key) = &state.ai_api_key {
-        // Free: sums and runway questions get the stronger Flash model.
-        let model = if complexity == QueryComplexity::Reasoning && !is_basic && !is_pro {
+        // Sums and runway questions get the stronger Flash model (Free, and
+        // Basic while its AI budget allows), and so does any reply Claude
+        // should have given but couldn't.
+        let budget_ok = budget.map_or(true, |b| {
+            matches!(b.level(), crate::ai_budget::Level::Full | crate::ai_budget::Level::StepDown)
+        });
+        let model = if claude_failed || (complexity == QueryComplexity::Reasoning && budget_ok) {
             REASONING_GEMINI_MODEL
         } else {
             state.gemini_model.as_str()
@@ -3884,6 +3957,20 @@ mod reasoning_tests {
         assert_eq!(classify_query_complexity("hi"), QueryComplexity::Simple);
         assert_ne!(classify_query_complexity("find me investors in fintech"), QueryComplexity::Reasoning);
         assert_ne!(classify_query_complexity("I have 3 intros this week"), QueryComplexity::Reasoning);
+    }
+
+    #[test]
+    fn basic_uses_gemini_except_writing() {
+        use super::paid_model;
+        const HAIKU: &str = "claude-haiku-4-5-20251001";
+        // Basic: everyday, confirmations and sums go to Gemini (None).
+        assert_eq!(paid_model(&QueryComplexity::Simple, false, None), None);
+        assert_eq!(paid_model(&QueryComplexity::Moderate, false, None), None);
+        assert_eq!(paid_model(&QueryComplexity::Reasoning, false, None), None);
+        assert_eq!(paid_model(&QueryComplexity::Complex, false, None), Some(HAIKU));
+        // Pro keeps Claude.
+        assert_eq!(paid_model(&QueryComplexity::Moderate, true, None), Some(HAIKU));
+        assert_eq!(paid_model(&QueryComplexity::Reasoning, true, None), Some("claude-sonnet-4-6"));
     }
 }
 

@@ -560,7 +560,46 @@ async fn generate_matches(
         (Some(got), Some(want)) => !want.is_empty() && got == want,
         _ => false,
     };
+    let user = MatchUser { id: user.id, role: user.role, is_pro: user.is_pro, is_basic: user.is_basic };
+    generate_for(state, user, weekly_run, rescore).await.map(Json)
+}
 
+/// Who matches are generated for.
+pub(crate) struct MatchUser {
+    pub id: Uuid,
+    pub role: String,
+    pub is_pro: bool,
+    pub is_basic: bool,
+}
+
+/// True when the user's saved matches are out of date: older than their
+/// plan's refresh interval, or older than their last profile change.
+pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        r#"WITH m AS (SELECT MAX(generated_at) AS at FROM kevin_matches WHERE for_user_id = $1),
+                u AS (SELECT COALESCE(is_basic, false) OR COALESCE(is_pro, false) AS paid FROM users WHERE id = $1),
+                p AS (SELECT GREATEST(
+                        (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
+                        (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1)) AS at)
+           SELECT m.at IS NULL
+               OR m.at < NOW() - CASE WHEN u.paid THEN INTERVAL '6 hours' ELSE INTERVAL '7 days' END
+               OR (p.at IS NOT NULL AND p.at > m.at)
+           FROM m, u, p"#,
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
+/// Generates (or returns cached) matches for a user. Used by the dashboard
+/// and by Kevin on WhatsApp/Telegram, which never open the dashboard.
+pub(crate) async fn generate_for(
+    state: Arc<AppState>,
+    user: MatchUser,
+    weekly_run: bool,
+    rescore: bool,
+) -> Result<Vec<KevinMatch>, (StatusCode, String)> {
     let (is_basic, is_pro_user): (bool, bool) =
         sqlx::query_as::<_, (bool, bool)>(
             "SELECT COALESCE(is_basic, false), COALESCE(is_pro, false) FROM users WHERE id = $1",
@@ -605,11 +644,12 @@ async fn generate_matches(
     .unwrap_or(0);
     if !rescore
         && fresh_count > 0
+        && !matches_stale(&state, user.id).await
         && !super::kevin_feedback::preference_since_last_matches(&state, user.id).await
         && !super::readiness::assessed_since_last_matches(&state, user.id).await
     {
         let rows = fetch_kevin_matches_for_user(&state, user.id, None).await?;
-        return Ok(Json(rows));
+        return Ok(rows);
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -637,7 +677,7 @@ async fn generate_matches(
         // Gate: a complete profile, or a deck Kevin has read.
         let profile_complete = company.is_some() && one_liner.is_some() && stage.is_some() && sector.is_some();
         if !profile_complete && deck_excerpt.is_none() {
-            return Ok(Json(vec![]));
+            return Ok(vec![]);
         }
         let company = company.unwrap_or_else(|| "(see deck)".into());
         let one_liner = one_liner.unwrap_or_else(|| "(see deck)".into());
@@ -915,7 +955,7 @@ async fn generate_matches(
     };
 
     if candidates_json == "[]" || candidate_info.is_empty() {
-        return Ok(Json(vec![]));
+        return Ok(vec![]);
     }
 
     let mut feedback = super::kevin_feedback::matching_section(&state, user.id).await;
@@ -1111,7 +1151,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     }
 
     let rows = fetch_kevin_matches_for_user(&state, user.id, Some(match_type)).await?;
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 /// Kevin's part scores for one candidate. The total and the hard-fit check

@@ -163,6 +163,9 @@ fn add_linkedin(card: &mut Card, e: &crate::linkedin::Enrichment) {
         }
     }
     if let Some(p) = &e.person {
+        if card.person.is_none() {
+            card.person = p.name.clone().map(|n| if card.kind == "startup" { format!("Founder: {n}") } else { n });
+        }
         card.person_headline = p.headline.clone();
         card.person_photo = p.photo.clone();
         card.career = p

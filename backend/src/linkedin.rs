@@ -172,6 +172,9 @@ struct Links {
     stored_website: Option<String>,
     fresh: Option<bool>,
     tried_recently: Option<bool>,
+    /// The name lookup runs once per profile, so a match the user removed
+    /// isn't filled in again.
+    name_looked_up: bool,
 }
 
 /// "https://www.tlcomcapital.com/about" -> "tlcomcapital.com". None for test
@@ -188,7 +191,6 @@ pub fn domain(website: &str) -> Option<String> {
 #[derive(Default)]
 struct Found {
     linkedin_url: Option<String>,
-    x_url: Option<String>,
     logo: Option<Vec<u8>>,
 }
 
@@ -200,12 +202,13 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
                   NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, '')), '') AS person_url,
                   NULLIF(TRIM(COALESCE(p.company_linkedin_url, '')), '') AS company_url,
                   NULLIF(TRIM(COALESCE(p.website, ip.website, cp.website, '')), '') AS website,
-                  u.logo_url IS NOT NULL AS has_logo,
+                  (u.logo_url IS NOT NULL AND COALESCE(u.logo_source, '') <> 'linkedin') AS has_logo,
                   (COALESCE(u.is_basic, false) OR COALESCE(u.is_pro, false)) AS paid,
                   le.provider AS stored_provider, le.person_url AS stored_person_url,
                   le.company_url AS stored_company_url, le.website AS stored_website,
                   le.fetched_at > NOW() - make_interval(days => $2::int) AS fresh,
-                  le.attempted_at > NOW() - INTERVAL '1 day' AS tried_recently
+                  le.attempted_at > NOW() - INTERVAL '1 day' AS tried_recently,
+                  le.name_lookup_at IS NOT NULL AS name_looked_up
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -225,7 +228,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     let site = if company_slug.is_none() { l.website.as_deref().and_then(domain) } else { None };
     // Last resort: the company's exact name in its country, when exactly one
     // company matches.
-    let by_name = if company_slug.is_none() && site.is_none() {
+    let by_name = if company_slug.is_none() && site.is_none() && !l.name_looked_up {
         match (&l.name, l.country.as_deref().and_then(crate::countries::resolve)) {
             (Some(n), Some((_, country))) if n.chars().count() >= 3 => Some((n.clone(), country.to_string())),
             _ => None,
@@ -284,6 +287,10 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         }
     }
     if let (Some((name, country)), true) = (&by_name, cs_ok) {
+        let _ = sqlx::query("UPDATE linkedin_enrichment SET name_lookup_at = NOW() WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&state.db)
+            .await;
         if let Some((c, f)) = coresignal_by_name(state, cs_key.as_deref().unwrap_or_default(), name, country).await {
             company = Some(c);
             found = f;
@@ -341,18 +348,16 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     if l.role == "STARTUP" {
         let _ = sqlx::query(
             r#"UPDATE profiles
-                  SET company_linkedin_url = COALESCE(NULLIF(TRIM(company_linkedin_url), ''), $2),
-                      company_x_url = COALESCE(NULLIF(TRIM(company_x_url), ''), $3)
+                  SET company_linkedin_url = COALESCE(NULLIF(TRIM(company_linkedin_url), ''), $2)
                 WHERE user_id = $1"#,
         )
         .bind(user_id)
         .bind(&found.linkedin_url)
-        .bind(&found.x_url)
         .execute(&state.db)
         .await;
     }
     // The company logo becomes the profile logo when there is none.
-    if !l.has_logo {
+    if !l.has_logo && company.is_some() {
         let bytes = match found.logo.take() {
             Some(b) => Some(b),
             None => match company.as_ref().and_then(|c| c.logo.clone()) {
@@ -449,7 +454,6 @@ fn parse_multi(d: &Value) -> (Company, Found) {
     };
     let found = Found {
         linkedin_url: s(&d["linkedin_url"]).or_else(|| s(&d["canonical_linkedin_url"])),
-        x_url: s(&d["twitter_url"]),
         logo,
     };
     (company, found)

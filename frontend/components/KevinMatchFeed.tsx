@@ -37,11 +37,9 @@ function ScoreBadge({ score }: { score: number }) {
 export default function KevinMatchFeed({
   token,
   role,
-  onAddToPipeline,
 }: {
   token: string;
   role: "founder" | "investor";
-  onAddToPipeline?: (founderId: string, companyName: string) => void;
 }) {
   const [matches, setMatches] = useState<KevinMatch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -238,18 +236,6 @@ export default function KevinMatchFeed({
                     </p>
                   )}
                 </div>
-                {onAddToPipeline && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onAddToPipeline(m.matched_user_id, m.company_name ?? "Founder");
-                    }}
-                    className="shrink-0 rounded-[8px] border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text)] hover:border-metatron-accent/30"
-                  >
-                    + Pipeline
-                  </button>
-                )}
               </div>
             );
           })}

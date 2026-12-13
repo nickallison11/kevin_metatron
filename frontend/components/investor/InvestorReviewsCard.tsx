@@ -28,9 +28,9 @@ export default function InvestorReviewsCard({ token, userId }: { token: string; 
   const avg = data?.summary.avg_stars;
 
   return (
-    <section className="flex flex-col gap-2.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]">
+    <section className="flex flex-col gap-2.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-6 shadow-[var(--card-shadow)]">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold">What founders say about you</h2>
+        <h2 className="text-[17px] font-semibold tracking-tight">What founders say about you</h2>
         {avg != null && (
           <span className="text-sm text-[var(--star)]">
             ★ {avg.toFixed(1)} <span className="text-xs text-[var(--text-muted)]">({data!.summary.review_count})</span>

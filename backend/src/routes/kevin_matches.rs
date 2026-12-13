@@ -27,6 +27,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/suggestions/:id/approve", post(approve_suggestion))
         .route("/suggestions/:id/decline", post(decline_suggestion))
         .route("/received-intros", get(get_received_intros))
+        .route("/deals", get(get_deals))
         .route("/:id/view-deck", post(view_deck))
         .route("/:id/accept-intro", post(accept_intro))
         .route("/:id/pass-intro", post(pass_intro))
@@ -82,6 +83,29 @@ pub struct ReceivedIntro {
     pub logo_url: Option<String>,
 }
 
+/// One intro on the viewer's "Your deals" board: an intro they asked for, or
+/// one they were asked for and answered. `status` is requested | connected |
+/// declined (the other side said no) | passed (the viewer said no); `outcome`
+/// is what the viewer last told Kevin about it (kevin_feedback).
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Deal {
+    pub id: Uuid,
+    pub other_user_id: Uuid,
+    pub direction: String,
+    pub status: String,
+    pub requested_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub name: Option<String>,
+    pub one_liner: Option<String>,
+    pub stage: Option<String>,
+    pub sector: Option<String>,
+    pub country: Option<String>,
+    pub angel_score: Option<i32>,
+    pub logo_url: Option<String>,
+    pub outcome: Option<String>,
+    pub outcome_reason: Option<String>,
+}
+
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
     tracing::error!("{e}");
     (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
@@ -98,7 +122,7 @@ const FETCH_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url,
+        COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
@@ -106,6 +130,9 @@ const FETCH_SQL: &str = r#"
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
     LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1
+      AND NOT COALESCE(u.is_suspended, false)
+      AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
+      AND km.owner_passed_at IS NULL
       -- Only matches for the account's current role (a reset test account
       -- can keep rows from when it had the other role).
       AND km.match_type = CASE (SELECT role::text FROM users WHERE id = $1)
@@ -126,7 +153,7 @@ const FETCH_TYPED_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-        u.logo_url,
+        COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
     FROM kevin_matches km
     LEFT JOIN users u ON u.id = km.matched_user_id
@@ -134,6 +161,9 @@ const FETCH_TYPED_SQL: &str = r#"
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
     LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1 AND km.match_type = $2
+      AND NOT COALESCE(u.is_suspended, false)
+      AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
+      AND km.owner_passed_at IS NULL
     ORDER BY (km.intro_requested_at IS NOT NULL), km.score DESC, km.generated_at DESC
 "#;
 
@@ -178,6 +208,64 @@ async fn get_matches(
     Ok(Json(rows))
 }
 
+async fn get_deals(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Vec<Deal>>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let rows = sqlx::query_as::<_, Deal>(
+        r#"WITH d AS (
+               -- Intros the viewer asked for.
+               SELECT km.id, km.matched_user_id AS other_user_id, 'sent' AS direction,
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'declined'
+                           WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
+                           ELSE 'requested' END AS status,
+                      km.intro_requested_at AS requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at
+                 FROM kevin_matches km
+                WHERE km.for_user_id = $1 AND km.matched_user_id IS NOT NULL AND km.intro_requested_at IS NOT NULL
+               UNION ALL
+               -- Intros the viewer was asked for and has answered.
+               SELECT km.id, km.for_user_id, 'received',
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'passed' ELSE 'connected' END,
+                      km.intro_requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at)
+                 FROM kevin_matches km
+                WHERE km.matched_user_id = $1 AND km.intro_requested_at IS NOT NULL
+                  AND (km.intro_accepted_at IS NOT NULL OR km.intro_passed_at IS NOT NULL)
+           ),
+           -- One row per person: the intro that got furthest, then the latest.
+           one AS (
+               SELECT DISTINCT ON (other_user_id) * FROM d
+                ORDER BY other_user_id,
+                         CASE status WHEN 'connected' THEN 0 WHEN 'requested' THEN 2 ELSE 1 END,
+                         updated_at DESC
+           )
+           SELECT d.id, d.other_user_id, d.direction, d.status, d.requested_at, d.updated_at,
+                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name) AS name,
+                  p.one_liner, p.stage, p.sector, p.country,
+                  a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
+                  f.outcome, f.reason AS outcome_reason
+             FROM one d
+             JOIN users u ON u.id = d.other_user_id
+             LEFT JOIN profiles p ON p.user_id = d.other_user_id
+             LEFT JOIN investor_profiles ip ON ip.user_id = d.other_user_id
+             LEFT JOIN angel_scores a ON a.founder_user_id = d.other_user_id
+             LEFT JOIN LATERAL (
+                 SELECT kf.outcome, kf.reason FROM kevin_feedback kf
+                  WHERE kf.user_id = $1 AND kf.about_user_id = d.other_user_id
+                    AND kf.kind = 'intro_outcome' AND kf.outcome IS NOT NULL
+                  ORDER BY kf.created_at DESC LIMIT 1
+             ) f ON TRUE
+            ORDER BY d.updated_at DESC"#,
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal)?;
+    Ok(Json(rows))
+}
+
 async fn get_received_intros(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -193,7 +281,7 @@ async fn get_received_intros(
                     p.company_name, ip_req.firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, u.logo_url
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
              FROM kevin_matches km
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
@@ -207,7 +295,7 @@ async fn get_received_intros(
                     p.company_name, NULL::text AS firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, u.logo_url
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
              FROM kevin_matches km
              JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
              JOIN users u ON u.id = km.for_user_id
@@ -560,7 +648,60 @@ async fn generate_matches(
         (Some(got), Some(want)) => !want.is_empty() && got == want,
         _ => false,
     };
+    let user = MatchUser { id: user.id, role: user.role, is_pro: user.is_pro, is_basic: user.is_basic };
+    generate_for(state, user, weekly_run, rescore).await.map(Json)
+}
 
+/// Who matches are generated for.
+pub(crate) struct MatchUser {
+    pub id: Uuid,
+    pub role: String,
+    pub is_pro: bool,
+    pub is_basic: bool,
+}
+
+/// True when the user's profile changed after their matches were last made.
+async fn profile_changed_since_matches(state: &AppState, user_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT COALESCE(GREATEST(
+                    (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
+                    (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1))
+                  > (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1), false)"#,
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
+/// True when the user's saved matches are out of date: none yet, made
+/// before their last profile change, or older than a week (the Monday run
+/// normally refreshes them; chat doesn't, to keep AI spend down).
+pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        r#"WITH m AS (SELECT MAX(generated_at) AS at FROM kevin_matches WHERE for_user_id = $1),
+                p AS (SELECT GREATEST(
+                        (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
+                        (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1)) AS at)
+           SELECT m.at IS NULL
+               OR m.at < NOW() - INTERVAL '8 days'
+               OR (p.at IS NOT NULL AND p.at > m.at)
+           FROM m, p"#,
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
+/// Generates (or returns cached) matches for a user. Used by the dashboard
+/// and by Kevin on WhatsApp/Telegram, which never open the dashboard.
+pub(crate) async fn generate_for(
+    state: Arc<AppState>,
+    user: MatchUser,
+    weekly_run: bool,
+    rescore: bool,
+) -> Result<Vec<KevinMatch>, (StatusCode, String)> {
     let (is_basic, is_pro_user): (bool, bool) =
         sqlx::query_as::<_, (bool, bool)>(
             "SELECT COALESCE(is_basic, false), COALESCE(is_pro, false) FROM users WHERE id = $1",
@@ -605,11 +746,22 @@ async fn generate_matches(
     .unwrap_or(0);
     if !rescore
         && fresh_count > 0
+        && !matches_stale(&state, user.id).await
         && !super::kevin_feedback::preference_since_last_matches(&state, user.id).await
         && !super::readiness::assessed_since_last_matches(&state, user.id).await
     {
         let rows = fetch_kevin_matches_for_user(&state, user.id, None).await?;
-        return Ok(Json(rows));
+        return Ok(rows);
+    }
+
+    // After a profile change every existing match is scored again first, so
+    // none keeps a score or reason written for the old profile (found
+    // 2026-12-12: an investor kept 45% matches scored before their thesis).
+    if !rescore && profile_changed_since_matches(&state, user.id).await {
+        let again = MatchUser { id: user.id, role: user.role.clone(), is_pro: user.is_pro, is_basic: user.is_basic };
+        if let Err((_, e)) = Box::pin(generate_for(state.clone(), again, weekly_run, true)).await {
+            tracing::warn!("rescore after profile change failed for {}: {e}", user.id);
+        }
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -637,7 +789,7 @@ async fn generate_matches(
         // Gate: a complete profile, or a deck Kevin has read.
         let profile_complete = company.is_some() && one_liner.is_some() && stage.is_some() && sector.is_some();
         if !profile_complete && deck_excerpt.is_none() {
-            return Ok(Json(vec![]));
+            return Ok(vec![]);
         }
         let company = company.unwrap_or_else(|| "(see deck)".into());
         let one_liner = one_liner.unwrap_or_else(|| "(see deck)".into());
@@ -720,12 +872,14 @@ async fn generate_matches(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
+                 LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
                  WHERE CASE WHEN $4 THEN ip.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
@@ -739,6 +893,8 @@ async fn generate_matches(
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
                    ) END
+                   AND NOT COALESCE(u.is_suspended, false)
+                   AND u.role::text = 'INVESTOR'
                  ORDER BY RANDOM() LIMIT $5"#,
         )
         .bind(&sector)
@@ -805,6 +961,7 @@ async fn generate_matches(
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
                 "country": inv.country,
+                "background": inv.background,
             }));
         }
 
@@ -868,14 +1025,18 @@ async fn generate_matches(
             country: Option<String>,
             angel_score: Option<i32>,
             deck_excerpt: Option<String>,
+            /// The founder's LinkedIn headline and past roles, when fetched.
+            founder_background: Option<String>,
         }
         let founders: Vec<FounderCandidate> = sqlx::query_as(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
                       a.score AS angel_score,
-                      NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt
+                      NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
+                      le.summary AS founder_background
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
+                 LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
                  WHERE CASE WHEN $3 THEN p.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
@@ -885,6 +1046,9 @@ async fn generate_matches(
                          WHERE TRIM(LOWER(fsec)) = TRIM(LOWER(isec))
                        ))
                    AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s)) END
+                   AND NOT COALESCE(u.is_suspended, false)
+                   AND u.role::text = 'STARTUP'
+                   AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
                  ORDER BY COALESCE(a.score, 0) DESC
                  LIMIT $5"#,
         )
@@ -915,7 +1079,7 @@ async fn generate_matches(
     };
 
     if candidates_json == "[]" || candidate_info.is_empty() {
-        return Ok(Json(vec![]));
+        return Ok(vec![]);
     }
 
     let mut feedback = super::kevin_feedback::matching_section(&state, user.id).await;
@@ -950,7 +1114,7 @@ async fn generate_matches(
 Score each candidate on four parts:
 - Sector (0-30): 30 = the founder's sector is a stated focus of the investor; 15 = adjacent; 0 = outside their focus.
 - Stage (0-25): 25 = the investor invests at the founder's stage; 10 = one stage either side; 0 = otherwise.
-- Region (0-25): 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
+- Region (0-25): the founder's region is where their customers and market are, not only where the company is registered (a US-registered company serving Africa counts as Africa). 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
 - Ticket size (0-20): 20 = the founder's raise fits the investor's ticket range; 10 = unknown; 0 = clearly outside it.
 Missing information never counts as a strong fit. Use only the values listed for each part.
 
@@ -1005,7 +1169,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let id_column = if info.source == "user" { "matched_user_id" } else { "contact_id" };
         if rescore {
             let _ = sqlx::query(&format!(
-                "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4
+                "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4, generated_at = NOW()
                   WHERE for_user_id = $5 AND {id_column} = $6 AND match_type = $7"
             ))
             .bind(score)
@@ -1035,6 +1199,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
             && prev_score.map(|p| p < STRONG_MATCH_SCORE).unwrap_or(true);
         if newly_strong && strong.as_ref().map(|s| score > s.score).unwrap_or(true) {
             strong = Some(StrongMatch {
+                candidate: candidate_uuid,
                 score,
                 name: info.display_name.clone().unwrap_or_else(|| "a strong match".to_string()),
                 reasoning: reasoning.clone(),
@@ -1111,7 +1276,7 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     }
 
     let rows = fetch_kevin_matches_for_user(&state, user.id, Some(match_type)).await?;
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 /// Kevin's part scores for one candidate. The total and the hard-fit check
@@ -1173,7 +1338,9 @@ async fn rank_with_gemini(
     // level instead of a token budget.
     let payload = serde_json::json!({
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"maxOutputTokens": 8192, "thinkingConfig": {"thinkingLevel": "minimal"}}
+        // A fixed seed and a little thinking keep the same pair's score
+        // steady between runs (Sendar went 90 -> 65 with nothing changed).
+        "generationConfig": {"maxOutputTokens": 8192, "temperature": 0, "seed": 7, "thinkingConfig": {"thinkingLevel": "low"}}
     });
 
     let client = reqwest::Client::new();
@@ -1230,6 +1397,7 @@ pub(crate) const WEEKLY_RUN_HEADER: &str = "x-kevin-weekly-run";
 const STRONG_MATCH_SCORE: i32 = 90;
 
 struct StrongMatch {
+    candidate: Uuid,
     score: i32,
     name: String,
     reasoning: Option<String>,
@@ -1306,8 +1474,22 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         .filter(|s| !s.trim().is_empty())
         .map(|s| format!("\n\n{s}"))
         .unwrap_or_default();
+    // The match page: see the card, ask for the intro or pass, no sign-in.
+    let page: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM kevin_matches WHERE for_user_id = $1 AND (matched_user_id = $2 OR contact_id = $2) AND match_type = $3",
+    )
+    .bind(user_id)
+    .bind(m.candidate)
+    .bind(match_type)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let link = page
+        .map(|id| crate::routes::match_page::url(state, id, user_id))
+        .unwrap_or_else(|| matches_href.clone());
     let text = format!(
-        "Kevin found a strong match for you: {} ({}% fit){detail}\n\nSee it on metatron: {matches_href}",
+        "Kevin found a strong match for you: {} ({}% fit){detail}\n\nAsk for the intro or pass: {link}",
         m.name, m.score
     );
 
@@ -1368,7 +1550,20 @@ async fn request_intro(
     Path(match_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
-    let role = user.role.as_str();
+    request_intro_for(&state, user.id, &user.role, match_id).await.map(Json)
+}
+
+/// The owner of a match asks for the intro: from the Matches page or the
+/// match page Kevin links to.
+pub(crate) async fn request_intro_for(
+    state: &Arc<AppState>,
+    user_id: Uuid,
+    role: &str,
+    match_id: Uuid,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let state = state.clone();
+    struct Me { id: Uuid }
+    let user = Me { id: user_id };
 
     if role != "STARTUP" && role != "INVESTOR" {
         return Err((StatusCode::FORBIDDEN, "founders and investors only".to_string()));
@@ -1425,12 +1620,10 @@ async fn request_intro(
 
         if let Some((founder_email, founder_tg, founder_wa, company_name)) = founder {
             let company = company_name.unwrap_or_else(|| "your company".to_string());
-            let subject = format!("{} wants to connect with {}", investor_name, company);
-            let html = email::deck_viewed_html(&investor_name, &company);
-            let msg = format!(
-                "🎉 {} is interested in connecting with {}! Log in to metatron to accept or pass.",
-                investor_name, company
-            );
+            let review_url = crate::routes::match_page::url(&state, match_id, founder_id);
+            let subject = format!("{} would like an intro", investor_name);
+            let html = email::intro_requested_founder_html(&investor_name, &company, &review_url);
+            let msg = format!("{} would like an intro to {}. Accept or decline here: {}", investor_name, company, review_url);
             email::send_email(
                 &state.http_client,
                 state.resend_api_key.as_deref(),
@@ -1471,7 +1664,7 @@ async fn request_intro(
 
         let _ = connections::upsert_connect_request(&state.db, user.id, founder_id).await;
 
-        return Ok(Json(serde_json::json!({"ok": true})));
+        return Ok(serde_json::json!({"ok": true}));
     }
 
     // ── STARTUP PATH (original logic) ──────────────────────────────
@@ -1892,7 +2085,7 @@ async fn request_intro(
                     founder_stage,
                     founder_sector,
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                );
+                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
                 let _ = state
                     .http_client
                     .post(format!(
@@ -1932,7 +2125,7 @@ async fn request_intro(
                     founder_stage,
                     founder_sector,
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                );
+                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
                 let _ = state
                     .http_client
                     .post(format!(
@@ -2079,7 +2272,7 @@ async fn request_intro(
         }
     }
 
-    Ok(Json(serde_json::json!({"ok": true})))
+    Ok(serde_json::json!({"ok": true}))
 }
 
 

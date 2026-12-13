@@ -1,7 +1,17 @@
 import { getAccessToken, refreshAccessToken } from "@/lib/tokenStore";
 
+const CONFIGURED_API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
+
+/**
+ * Where the API is. In `next dev` against a remote API (https), the browser
+ * goes through this server's /dev-api proxy instead, so the sign-in cookie
+ * works on localhost (see app/dev-api/[...path]/route.ts). Server-side code
+ * and production builds always use the configured address.
+ */
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
+  process.env.NODE_ENV === "development" && typeof window !== "undefined" && CONFIGURED_API.startsWith("https://")
+    ? `${window.location.origin}/dev-api`
+    : CONFIGURED_API;
 
 export function authJsonHeaders(token: string | null): HeadersInit {
   const h: Record<string, string> = {

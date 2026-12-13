@@ -15,6 +15,8 @@ import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
+import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { PUBLIC_URL } from "@/lib/site";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
@@ -33,6 +35,7 @@ type Match = {
 };
 type Request = {
   id: string;
+  for_user_id: string;
   firm_name: string | null;
   company_name: string | null;
   intro_requested_at: string;
@@ -54,7 +57,7 @@ export default function StartupDashboardPage() {
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
   const [reviews, setReviews] = useState<MyReview[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [openMatch, setOpenMatch] = useState<string | null>(null);
   const { openUpgrade } = useUpgrade();
 
   const load = useCallback(async () => {
@@ -89,20 +92,6 @@ export default function StartupDashboardPage() {
     void load();
   }, [load]);
 
-  async function answer(r: Request, accept: boolean) {
-    if (!token) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`${API_BASE}/kevin-matches/${r.id}/${accept ? "accept-intro" : "pass-intro"}`, {
-        method: "POST",
-        headers: authJsonHeaders(token),
-      });
-      if (res.ok) setRequests((prev) => prev.filter((x) => x.id !== r.id));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (loading || !token) return null;
 
   const { done, missing } = pitchProgress(pitch);
@@ -119,7 +108,7 @@ export default function StartupDashboardPage() {
 
   return (
     <main className="min-w-0 flex-1">
-      <section className="mx-auto flex max-w-6xl flex-col gap-5 p-6 md:p-10">
+      <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-col gap-1.5">
             <span className={`${eyebrow} text-[var(--text-muted)]`}>Dashboard</span>
@@ -178,12 +167,9 @@ export default function StartupDashboardPage() {
               </span>
             </div>
             <div className="flex flex-wrap gap-2.5">
-              <button type="button" disabled={busy} onClick={() => void answer(req, false)} className={btn}>
-                Decline
-              </button>
-              <button type="button" disabled={busy} onClick={() => void answer(req, true)} className={btnPrimary}>
-                Accept
-              </button>
+              <MatchLink href={`/startup/investors/${req.for_user_id}`} onOpen={() => setOpenMatch(req.id)} className={btnPrimary}>
+                Review
+              </MatchLink>
             </div>
           </section>
         ) : checklist ? null : missing.length > 0 ? (
@@ -278,12 +264,10 @@ export default function StartupDashboardPage() {
               investorMatches.slice(0, 5).map((m) => {
                 const firm = m.firm_name || "Investor";
                 const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
-                const title = m.matched_user_id ? (
-                  <Link href={`/startup/investors/${m.matched_user_id}`} className="font-semibold text-[var(--text)] hover:underline">
+                const title = (
+                  <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="font-semibold text-[var(--text)] hover:underline">
                     {firm}
-                  </Link>
-                ) : (
-                  <span className="font-semibold">{firm}</span>
+                  </MatchLink>
                 );
                 return (
                   <div key={m.id} className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
@@ -309,6 +293,15 @@ export default function StartupDashboardPage() {
         </div>
         </div>
       </section>
+      <MatchDialog
+        matchId={openMatch}
+        token={token}
+        onClose={() => setOpenMatch(null)}
+        onChange={(status) => {
+          if (status === "accepted" || status === "declined") setRequests((prev) => prev.filter((x) => x.id !== openMatch));
+          if (status === "passed") setMatches((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
+        }}
+      />
     </main>
   );
 }

@@ -30,18 +30,18 @@ export default function InvestorMemosPage() {
   const load = useCallback(async () => {
     if (!token) return;
     const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [u, list, pipeline, matches, following] = await Promise.all([
+    const [u, list, deals, matches, following] = await Promise.all([
       get("/investment-memos/usage"),
       get("/investment-memos"),
-      get("/investor-pipeline"),
+      get("/kevin-matches/deals"),
       get("/kevin-matches"),
       get("/connections/following"),
     ]);
     setUsage((u as Usage | null) ?? { used: 0, limit: 3 });
     setMemos(Array.isArray(list) ? (list as Memo[]) : []);
-    // Startups you can write about: your pipeline, Kevin's matches and the ones you follow.
+    // Startups you can write about: your intros, Kevin's matches and the ones you follow.
     const seen = new Map<string, string>();
-    for (const r of (pipeline as { founder_user_id: string; company_name: string | null }[] | null) ?? []) seen.set(r.founder_user_id, r.company_name ?? "Startup");
+    for (const d of (deals as { other_user_id: string; name: string | null }[] | null) ?? []) seen.set(d.other_user_id, d.name ?? "Startup");
     for (const m of (matches as { matched_user_id: string | null; company_name: string | null }[] | null) ?? [])
       if (m.matched_user_id && m.company_name && !seen.has(m.matched_user_id)) seen.set(m.matched_user_id, m.company_name);
     for (const f of (following as { user_id: string; company_name: string | null }[] | null) ?? [])
@@ -131,7 +131,7 @@ export default function InvestorMemosPage() {
                 disabled={options.length === 0}
                 className="min-h-11 rounded-[10px] border border-[var(--overlay-12)] bg-[var(--bg)] px-3 text-sm font-normal text-[var(--text)]"
               >
-                {options.length === 0 && <option value="">Add startups to your pipeline or follow some first</option>}
+                {options.length === 0 && <option value="">Request an intro or follow a startup first</option>}
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}

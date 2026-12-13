@@ -11,6 +11,9 @@ import AngelBoostCard, { type FounderExtras } from "@/components/startup/AngelBo
 import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
+import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import { ProfileHeading } from "@/components/profile/ProfileHeading";
+import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
 
 /* ---------------- types ---------------- */
@@ -30,6 +33,7 @@ type ApiProfile = {
   deck_upload_count?: number;
   logo_url?: string | null;
   logo_source?: string | null;
+  icon_url?: string | null;
 };
 
 /* ---------------- helpers ---------------- */
@@ -98,8 +102,6 @@ export default function StartupProfilePage() {
   const [company, setCompany] = useState({ company_name: "", legal_name: "", one_liner: "", website: "", stage: "", country: "", sectors: "" });
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [logoBusy, setLogoBusy] = useState(false);
-  const [logoMsg, setLogoMsg] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
@@ -107,7 +109,6 @@ export default function StartupProfilePage() {
   const [views30, setViews30] = useState<number | null>(null);
   const coverTried = useRef(false);
   const deckInput = useRef<HTMLInputElement | null>(null);
-  const logoInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -266,39 +267,57 @@ export default function StartupProfilePage() {
   }
 
   /* ---------- logo ---------- */
-  async function uploadLogo(file: File) {
-    if (!token) return;
-    setLogoBusy(true);
-    setLogoMsg(null);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch(`${API_BASE}/uploads/logo`, { method: "POST", headers: authHeaders(token), body: fd });
-      if (!res.ok) {
-        setLogoMsg((await res.text()) || "Logo upload failed.");
-        return;
-      }
-      await load();
-    } finally {
-      setLogoBusy(false);
-    }
+  async function uploadLogo(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Logo upload failed.";
+    await load();
+    return null;
   }
 
-  async function logoFromWebsite() {
-    if (!token) return;
-    setLogoBusy(true);
-    setLogoMsg(null);
-    try {
-      const res = await fetch(`${API_BASE}/uploads/logo/from-website`, { method: "POST", headers: authHeaders(token) });
-      if (!res.ok) {
-        setLogoMsg((await res.text()) || "We couldn't find a logo on your website.");
-        return;
-      }
-      await load();
-    } finally {
-      setLogoBusy(false);
-    }
+
+  /** Square icon for cards, for a wide logo. */
+  async function uploadIcon(file: File): Promise<string | null> {
+    if (!token) return null;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "POST", headers: authHeaders(token), body: fd }).catch(() => null);
+    if (!res?.ok) return (res && (await res.text())) || "Icon upload failed.";
+    await load();
+    return null;
   }
+  async function removeIcon(): Promise<string | null> {
+    if (!token) return null;
+    const res = await fetch(`${API_BASE}/uploads/icon`, { method: "DELETE", headers: authHeaders(token) }).catch(() => null);
+    if (!res?.ok) return "Could not remove the icon.";
+    await load();
+    return null;
+  }
+
+  /** Saves the name or one-liner from the heading, keeping every other field. */
+  async function saveHeading(patch: { company_name?: string; one_liner?: string }): Promise<string | null> {
+    if (!token || !profile) return null;
+    const res = await fetch(`${API_BASE}/profile`, {
+      method: "PUT",
+      headers: authJsonHeaders(token),
+      body: JSON.stringify({
+        company_name: patch.company_name ?? profile.company_name ?? null,
+        legal_name: profile.legal_name ?? null,
+        one_liner: patch.one_liner !== undefined ? patch.one_liner || null : profile.one_liner ?? null,
+        stage: profile.stage ?? null,
+        sector: profile.sector ?? null,
+        country: profile.country ?? null,
+        website: profile.website ?? null,
+        pitch_deck_url: profile.pitch_deck_url ?? null,
+      }),
+    }).catch(() => null);
+    if (!res?.ok) return "Could not save.";
+    setProfile((await res.json()) as ApiProfile);
+    return null;
+  }
+  const renameCompany = (companyName: string) => saveHeading({ company_name: companyName });
 
   /* ---------- company ---------- */
   function startCompanyEdit() {
@@ -429,7 +448,7 @@ export default function StartupProfilePage() {
 
   if (reading && isPro) {
     return (
-      <main className="min-w-0">
+      <main className="min-w-0 flex-1">
         <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
           <header className="flex flex-col gap-1.5">
             <span className={eyebrow}>Startup Profile</span>
@@ -454,7 +473,7 @@ export default function StartupProfilePage() {
 
   if (!hasDeck && !manual && !pitch) {
     return (
-      <main className="min-w-0">
+      <main className="min-w-0 flex-1">
         <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
           <header className="flex flex-col gap-1.5">
             <span className={eyebrow}>Startup Profile</span>
@@ -499,13 +518,21 @@ export default function StartupProfilePage() {
     .filter(Boolean);
 
   return (
-    <main className="min-w-0">
-      <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
-        <header className="flex flex-col gap-1.5">
-          <span className={eyebrow}>Startup Profile</span>
-          <h1 className="text-[28px] font-semibold tracking-tight">{name}</h1>
-          {profile?.one_liner && <p className="text-[15px] text-[var(--text-muted)]">{profile.one_liner}</p>}
-        </header>
+    <main className="min-w-0 flex-1">
+      <section className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
+        <ProfileHeading
+          label="Startup Profile"
+          name={profile?.company_name}
+          placeholder="Your startup"
+          logoUrl={profile?.logo_url}
+          iconUrl={profile?.icon_url}
+          onIconUpload={uploadIcon}
+          onIconRemove={removeIcon}
+          sub={profile?.one_liner}
+          onUpload={uploadLogo}
+          onRename={renameCompany}
+          onSubSave={(v) => saveHeading({ one_liner: v })}
+        />
 
         {noticeEl}
 
@@ -533,58 +560,11 @@ export default function StartupProfilePage() {
         {token && hasDeck && <DeckRequests token={token} />}
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
-
-        {/* 2. Logo — from the company website, or uploaded */}
-        <section className={`${card} flex flex-wrap items-center gap-4 p-5`} aria-label="Logo">
-          {profile?.logo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={profile.logo_url} alt={`${name} logo`} className="h-14 w-14 shrink-0 rounded-[14px] border border-[var(--border)] bg-white object-contain p-1.5" />
-          ) : (
-            <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border-[1.5px] border-dashed border-[var(--overlay-12)] text-lg font-semibold text-[var(--text-muted)]">
-              {initials(name)}
-            </span>
-          )}
-          <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
-            <span className="text-sm font-semibold">Logo</span>
-            <span className={`text-[13px] ${profile?.logo_url ? "text-[var(--text-muted)]" : "text-[var(--warn)]"}`}>
-              {profile?.logo_url
-                ? profile.logo_source === "upload"
-                  ? "Uploaded by you"
-                  : `Found on ${host(profile.website) || "your website"}`
-                : profile?.website
-                  ? `We couldn't find a logo on ${host(profile.website)}`
-                  : "Add your website and we'll look for your logo there, or upload one"}
-            </span>
-            <span className="text-xs text-[var(--text-muted)]">Shown on your cards, matches and public profile. A square PNG works best.</span>
-            {logoMsg && <span className="text-xs text-[var(--danger)]">{logoMsg}</span>}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {!profile?.logo_url && profile?.website && (
-              <button type="button" disabled={logoBusy} onClick={() => void logoFromWebsite()} className={btn}>
-                Look on my website
-              </button>
-            )}
-            <button type="button" disabled={logoBusy} onClick={() => logoInput.current?.click()} className={profile?.logo_url ? btn : btnPrimary}>
-              {logoBusy ? "Working…" : profile?.logo_url ? "Replace" : "Upload logo"}
-            </button>
-            <input
-              ref={logoInput}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void uploadLogo(f);
-              }}
-            />
-          </div>
-        </section>
+        <LinkedInFacts token={token} companyName={profile?.company_name} />
 
         {/* 3. Company — summary; Edit opens the fields */}
         {editing === "company" ? (
-          <section className={`${card} flex flex-col gap-4 border-metatron-accent/60 p-5 ring-4 ring-metatron-accent/10`}>
-            <span className={`${eyebrow} !text-metatron-accent`}>Company · editing</span>
+          <ProfileSection title="Company" editing>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
                 Startup name
@@ -660,50 +640,51 @@ export default function StartupProfilePage() {
                 {saving ? "Saving…" : "Save"}
               </button>
             </div>
-          </section>
+          </ProfileSection>
         ) : (
-          <section className={`${card} flex flex-col gap-3.5 p-5`}>
-            <div className="flex items-center justify-between">
-              <span className={eyebrow}>Company</span>
-              <button type="button" onClick={startCompanyEdit} className={`${btn} min-h-8 px-3`} aria-label="Edit company details">
-                Edit
-              </button>
-            </div>
-            {profile?.legal_name && <span className="text-sm text-[var(--text-muted)]">{profile.legal_name}</span>}
-            <div className="flex flex-wrap gap-2">
-              {profile?.stage && <span className="rounded-full bg-metatron-accent/15 px-3 py-1 text-[13px] text-[var(--text)]">{stageLabel(profile.stage)}</span>}
-              {sectors.map((s) => (
-                <span key={s} className="rounded-full bg-[var(--overlay-6)] px-3 py-1 text-[13px] text-[var(--text-muted)]">
-                  {s}
-                </span>
-              ))}
-              {profile?.country && <span className="rounded-full bg-[var(--overlay-6)] px-3 py-1 text-[13px] text-[var(--text-muted)]">{countryName(profile.country)}</span>}
-              {!profile?.stage && sectors.length === 0 && !profile?.country && (
-                <span className="text-sm text-[var(--warn)]">Add your stage, sectors and country.</span>
+          <ProfileSection title="Company" onEdit={startCompanyEdit}>
+            <Rows>
+              {profile?.legal_name && (
+                <Row label="Legal name">
+                  <span className="font-medium">{profile.legal_name}</span>
+                </Row>
               )}
-            </div>
-            {profile?.website ? (
-              <a href={profile.website} target="_blank" rel="noreferrer" className="w-fit text-sm text-metatron-accent hover:underline">
-                {host(profile.website)}
-              </a>
-            ) : (
-              <button type="button" onClick={startCompanyEdit} className="w-fit text-sm text-[var(--warn)] hover:underline">
-                Add your website
-              </button>
-            )}
-          </section>
+              <Row label="Stage">{profile?.stage ? <Pill accent>{stageLabel(profile.stage)}</Pill> : <Missing onClick={startCompanyEdit} />}</Row>
+              <Row label="Sectors">
+                {sectors.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {sectors.map((x) => (
+                      <Pill key={x}>{x}</Pill>
+                    ))}
+                  </div>
+                ) : (
+                  <Missing onClick={startCompanyEdit} />
+                )}
+              </Row>
+              <Row label="Country">{profile?.country ? <span className="font-medium">{countryName(profile.country)}</span> : <Missing onClick={startCompanyEdit} />}</Row>
+              <Row label="Website">
+                {profile?.website ? (
+                  <a href={profile.website.startsWith("http") ? profile.website : `https://${profile.website}`} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
+                    {host(profile.website)}
+                  </a>
+                ) : (
+                  <Missing onClick={startCompanyEdit} />
+                )}
+              </Row>
+            </Rows>
+          </ProfileSection>
         )}
 
         {/* 4. Your pitch — strength, then the document */}
-        <section className={`${card} flex flex-col gap-4 p-5`}>
+        <section className={`${card} mt-3 flex flex-col gap-4 p-6`}>
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <div className="flex items-baseline gap-3">
-              <h2 className="text-lg font-semibold">Your pitch</h2>
+              <h2 className="text-[17px] font-semibold tracking-tight">Your pitch</h2>
               <span className="text-sm text-[var(--text-muted)]">
                 {doneCount} of {SECTIONS.length} sections ready
               </span>
             </div>
-            <span className="text-[13px] text-[var(--text-muted)]">This is what investors see when Kevin matches you</span>
+            <span className="text-[13px] text-[var(--text-muted)]">What investors see</span>
           </div>
           <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${SECTIONS.length}, minmax(0, 1fr))` }} role="img" aria-label={`${doneCount} of ${SECTIONS.length} sections complete`}>
             {SECTIONS.map((s) => (
@@ -730,18 +711,14 @@ export default function StartupProfilePage() {
             })}
           </nav>
 
-          <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-3.5">
+          <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
             {SECTIONS.map((s) => {
               const id = `sec-${s.k}`;
               const ok = complete(s);
 
               if (editing === s.k) {
                 return (
-                  <article key={s.k} id={id} className={`${card} flex scroll-mt-24 flex-col gap-4 border-metatron-accent/60 p-5 ring-4 ring-metatron-accent/10`}>
-                    <div className="flex items-center justify-between">
-                      <span className={`${eyebrow} !text-metatron-accent`}>{s.label} · editing</span>
-                      <span className="text-xs text-[var(--text-muted)]">Changes save when you click Save</span>
-                    </div>
+                  <ProfileSection key={s.k} id={id} title={s.label} editing>
                     {s.team ? (
                       <div className="flex flex-col gap-2.5">
                         {team.map((m, i) => (
@@ -778,7 +755,7 @@ export default function StartupProfilePage() {
                         {saving ? "Saving…" : "Save"}
                       </button>
                     </div>
-                  </article>
+                  </ProfileSection>
                 );
               }
 
@@ -787,10 +764,10 @@ export default function StartupProfilePage() {
                   <article
                     key={s.k}
                     id={id}
-                    className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3.5 rounded-[var(--radius)] border border-dashed border-[color-mix(in_srgb,var(--warn)_45%,transparent)] bg-[var(--warn-bg)] p-5"
+                    className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3.5 rounded-[var(--radius)] border border-dashed border-[color-mix(in_srgb,var(--warn)_45%,transparent)] bg-[var(--warn-bg)] p-6"
                   >
                     <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
-                      <span className={`${eyebrow} !text-[var(--warn)]`}>{s.label}</span>
+                      <h2 className="text-[17px] font-semibold tracking-tight">{s.label}</h2>
                       <p className="text-sm text-[var(--text)]">
                         {hasDeck ? "Kevin couldn't find this in your deck. " : ""}
                         {s.k === "funds" ? "Investors ask about it in almost every first call." : "Add it so investors get the full picture."}
@@ -808,16 +785,7 @@ export default function StartupProfilePage() {
               }
 
               return (
-                <article key={s.k} id={id} className={`${card} flex scroll-mt-24 flex-col gap-3 p-5`}>
-                  <div className="flex items-center justify-between">
-                    <span className={eyebrow}>
-                      {s.label}
-                      {s.team ? ` · ${members.length}` : ""}
-                    </span>
-                    <button type="button" onClick={() => startEdit(s)} className={`${btn} min-h-8 px-3`} aria-label={`Edit ${s.label}`}>
-                      Edit
-                    </button>
-                  </div>
+                <ProfileSection key={s.k} id={id} title={s.label} note={s.team ? `${members.length} ${members.length === 1 ? "member" : "members"}` : undefined} onEdit={() => startEdit(s)}>
                   {s.team ? (
                     <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))]">
                       {members.map((m, i) => (
@@ -837,28 +805,18 @@ export default function StartupProfilePage() {
                         </div>
                       ))}
                     </div>
-                  ) : s.k === "raise" ? (
-                    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))]">
-                      {(s.fields ?? []).map((x) => (
-                        <div key={x.f} className="flex flex-col gap-1 rounded-[10px] bg-[var(--overlay-3)] px-4 py-3">
-                          <span className="text-xs text-[var(--text-muted)]">{x.label}</span>
-                          <span className="text-lg font-semibold">{value(x.f)}</span>
-                        </div>
-                      ))}
-                    </div>
                   ) : (s.fields ?? []).length > 1 ? (
-                    <div className="grid gap-5 sm:grid-cols-2">
+                    <Rows>
                       {(s.fields ?? []).map((x) => (
-                        <div key={x.f} className="flex flex-col gap-1.5">
-                          <span className="text-[13px] font-semibold">{x.label}</span>
-                          <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--text-muted)]">{value(x.f)}</p>
-                        </div>
+                        <Row key={x.f} label={x.label}>
+                          {x.short ? <span className="font-medium">{value(x.f)}</span> : <p className={prose}>{value(x.f)}</p>}
+                        </Row>
                       ))}
-                    </div>
+                    </Rows>
                   ) : (
-                    <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--text-muted)]">{value(s.fields![0]!.f)}</p>
+                    <p className={prose}>{value(s.fields![0]!.f)}</p>
                   )}
-                </article>
+                </ProfileSection>
               );
             })}
           </div>

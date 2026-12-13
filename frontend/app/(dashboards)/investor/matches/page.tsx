@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { API_BASE, apiFetch, authJsonHeaders } from "@/lib/api";
+import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
+import { MatchDialog } from "@/components/match/MatchDialog";
+import { MatchLink } from "@/components/match/MatchLink";
 import { useAuth } from "@/lib/auth";
 import { acceptedPeerUserIds, type ConnectListsResponse } from "@/lib/connectionsHandshake";
 import { LogoTile } from "@/components/LogoTile";
@@ -60,7 +62,7 @@ type Followed = {
   pitch_deck_url?: string | null;
 };
 
-type Tab = "foryou" | "requests" | "following";
+type Tab = "foryou" | "requests" | "sent" | "following";
 const PAGE_SIZE = 10;
 
 const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--card-shadow)]";
@@ -88,7 +90,7 @@ function InvestorMatchesPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { token, loading } = useAuth("INVESTOR");
-  const initialTab = (["foryou", "requests", "following"] as const).find((t) => t === searchParams.get("tab")) ??
+  const initialTab = (["foryou", "requests", "sent", "following"] as const).find((t) => t === searchParams.get("tab")) ??
     // Old links used ?tab=intros for requests and ?tab=matches for matches.
     (searchParams.get("tab") === "intros" ? "requests" : "foryou");
   const [tab, setTabRaw] = useState<Tab>(initialTab);
@@ -99,7 +101,7 @@ function InvestorMatchesPageInner() {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE_SIZE);
-  const [open, setOpen] = useState<string | null>(null);
+  const [openMatch, setOpenMatch] = useState<string | null>(null);
   const [acceptedPeerIds, setAcceptedPeerIds] = useState<Set<string>>(new Set());
 
   function setTab(t: Tab) {
@@ -143,6 +145,10 @@ function InvestorMatchesPageInner() {
     void loadFollowing();
   }, [loading, token, loadConnections, loadFollowing]);
 
+  // Matches you already asked to connect with have their own tab (as on the
+  // founder page), so a strong match you requested on WhatsApp isn't buried.
+  const forYou = useMemo(() => matches.filter((m) => !m.intro_requested_at), [matches]);
+  const sent = useMemo(() => matches.filter((m) => m.intro_requested_at), [matches]);
   const openRequests = useMemo(() => intros.filter((r) => !r.intro_accepted_at && !r.intro_passed_at), [intros]);
   const answered = useMemo(() => intros.filter((r) => r.intro_accepted_at || r.intro_passed_at), [intros]);
   const followedIds = useMemo(() => new Set((following ?? []).map((f) => f.user_id)), [following]);
@@ -162,46 +168,6 @@ function InvestorMatchesPageInner() {
     } finally {
       setBusy(null);
     }
-  }
-
-  function viewDeck(r: ReceivedIntro) {
-    if (!token || !r.deck_url) return;
-    // Open first so the browser doesn't block the tab, then log the view for the founder.
-    // A privately stored deck opens through a signed link (the founder shared
-    // it by asking for this intro).
-    if (/\/deck\/[0-9a-f]{32}(?:\?|$)/.test(r.deck_url)) {
-      const tab = window.open("", "_blank");
-      void apiFetch(`/deck-requests/open/${r.for_user_id}`)
-        .then(async (res) => {
-          if (!res.ok) return tab?.close();
-          const { url } = (await res.json()) as { url: string };
-          if (tab) tab.location.href = url;
-        })
-        .catch(() => tab?.close());
-    } else {
-      window.open(r.deck_url, "_blank", "noopener");
-    }
-    void fetch(`${API_BASE}/kevin-matches/${r.id}/view-deck`, { method: "POST", headers: authJsonHeaders(token) }).catch(() => {});
-    setIntros((prev) => prev.map((x) => (x.id === r.id ? { ...x, deck_viewed_at: new Date().toISOString() } : x)));
-  }
-
-  async function answer(r: ReceivedIntro, accept: boolean) {
-    const res = await post(`/kevin-matches/${r.id}/${accept ? "accept-intro" : "pass-intro"}`, r.id);
-    if (!res?.ok) return;
-    const ts = new Date().toISOString();
-    setIntros((prev) => prev.map((x) => (x.id === r.id ? (accept ? { ...x, intro_accepted_at: ts } : { ...x, intro_passed_at: ts }) : x)));
-    void loadConnections();
-  }
-
-  async function connect(m: KevinMatch) {
-    const res = await post(`/kevin-matches/${m.id}/request-intro`, m.id);
-    if (!res?.ok) {
-      setMsg((await res?.text())?.trim() || "Request failed.");
-      return;
-    }
-    setMatches((prev) => prev.map((x) => (x.id === m.id ? { ...x, intro_requested_at: new Date().toISOString() } : x)));
-    setMsg(`Connect request sent to ${m.company_name ?? "the founder"}.`);
-    void loadConnections();
   }
 
   async function follow(m: KevinMatch) {
@@ -232,66 +198,45 @@ function InvestorMatchesPageInner() {
     const connected = Boolean(m.matched_user_id && acceptedPeerIds.has(m.matched_user_id));
     const isFollowing = Boolean(m.matched_user_id && followedIds.has(m.matched_user_id));
     const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
-    const expanded = open === m.id;
     return (
       <article key={m.id} className={`${card} flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center`}>
         <Tile name={company} url={m.logo_url} />
         <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            {m.matched_user_id ? (
-              <Link href={`/investor/startups/${m.matched_user_id}`} className="text-base font-semibold text-[var(--text)] hover:underline">
-                {company}
-              </Link>
-            ) : (
-              <span className="text-base font-semibold">{company}</span>
-            )}
+            <MatchLink href={m.matched_user_id ? `/investor/startups/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
+              {company}
+            </MatchLink>
             <Fit score={m.score} />
             {m.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {m.angel_score}</span>}
           </div>
           {meta && <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>}
           {m.one_liner && <span className="text-sm text-[var(--text-muted)]">{m.one_liner}</span>}
-          {expanded && m.reasoning && (
-            <div className="mt-1 rounded-[10px] bg-metatron-accent/[0.07] p-3">
-              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent-fg)]">Why Kevin matched you</span>
-              <p className="mt-1 text-sm leading-relaxed">{m.reasoning}</p>
-            </div>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {m.reasoning && (
-            <button type="button" className={btn} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : m.id)}>
-              {expanded ? "Hide why" : "Why this match"}
-            </button>
-          )}
-          {m.deck_url && m.matched_user_id && (
-            <TrackedDeckLink startupUserId={m.matched_user_id} href={m.deck_url} deckPublic={m.deck_public ?? undefined} className={btn}>
-              View deck
-            </TrackedDeckLink>
-          )}
           {m.matched_user_id && !connected && (
             <button type="button" className={btn} disabled={isFollowing || busy === m.id + "follow"} onClick={() => void follow(m)}>
               {isFollowing ? "Following" : "Follow"}
             </button>
           )}
           {connected ? (
-            <button type="button" className={btnPrimary} onClick={() => message(m.matched_user_id!, company)}>
+            <button type="button" className={btn} onClick={() => message(m.matched_user_id!, company)}>
               Message
             </button>
           ) : m.intro_requested_at ? (
             <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--warn-bg)] px-3 text-[13px] text-[var(--warn)]">Requested</span>
-          ) : (
-            <button type="button" className={btnPrimary} disabled={busy === m.id} onClick={() => void connect(m)}>
-              {busy === m.id ? "Sending…" : "Connect"}
-            </button>
-          )}
+          ) : null}
+          <MatchLink href={m.matched_user_id ? `/investor/startups/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className={btnPrimary}>
+            Open
+          </MatchLink>
         </div>
       </article>
     );
   }
 
   const tabs: [Tab, string, number, boolean][] = [
-    ["foryou", "For you", matches.length, false],
+    ["foryou", "For you", forYou.length, false],
     ["requests", "Requests", openRequests.length, openRequests.length > 0],
+    ["sent", "Sent", sent.length, false],
     ["following", "Following", following?.length ?? 0, false],
   ];
 
@@ -328,24 +273,33 @@ function InvestorMatchesPageInner() {
           </p>
         )}
 
-        {tab === "foryou" && (
-          <div className="flex flex-col gap-3">
-            {fetching && matches.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">Kevin is finding your matches…</p>
-            ) : matches.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">No matches yet. Add your stages, sectors and cheque size on Investor Profile so Kevin can match you.</p>
-            ) : (
-              <>
-                {matches.slice(0, shown).map(matchRow)}
-                {matches.length > shown && (
-                  <button type="button" className={`${btn} self-center`} onClick={() => setShown((n) => n + PAGE_SIZE)}>
-                    Show more ({matches.length - shown} left)
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        {(tab === "foryou" || tab === "sent") && (() => {
+          const list = tab === "sent" ? sent : forYou;
+          return (
+            <div className="flex flex-col gap-3">
+              {fetching && matches.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)]">Kevin is finding your matches…</p>
+              ) : list.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)]">
+                  {tab === "sent"
+                    ? "You haven't sent any connect requests yet. Connect with a match on the For you tab."
+                    : matches.length === 0
+                      ? "No matches yet. Add your stages, sectors and cheque size on Investor Profile so Kevin can match you."
+                      : "You've reached out to every match. Kevin sends new ones as your matches refresh."}
+                </p>
+              ) : (
+                <>
+                  {list.slice(0, shown).map(matchRow)}
+                  {list.length > shown && (
+                    <button type="button" className={`${btn} self-center`} onClick={() => setShown((n) => n + PAGE_SIZE)}>
+                      Show more ({list.length - shown} left)
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         {tab === "requests" && (
           <div className="flex flex-col gap-3">
@@ -360,28 +314,19 @@ function InvestorMatchesPageInner() {
                     <Tile name={company} url={r.logo_url} />
                     <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <Link href={`/investor/startups/${r.for_user_id}`} className="text-base font-semibold text-[var(--text)] hover:underline">
+                        <MatchLink href={`/investor/startups/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className="text-left text-base font-semibold text-[var(--text)] hover:underline">
                           {company}
-                        </Link>
+                        </MatchLink>
                         <Fit score={r.score} />
                         {r.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {r.angel_score}</span>}
                       </div>
                       <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>
                       {r.one_liner && <span className="text-sm text-[var(--text-muted)]">{r.one_liner}</span>}
-                      {r.reasoning && <span className="text-sm text-[var(--text-muted)]">{r.reasoning}</span>}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {r.deck_url && (
-                        <button type="button" className={btn} onClick={() => viewDeck(r)}>
-                          {r.deck_viewed_at ? "View deck again" : "View deck"}
-                        </button>
-                      )}
-                      <button type="button" className={btn} disabled={busy === r.id} onClick={() => void answer(r, false)}>
-                        Decline
-                      </button>
-                      <button type="button" className={btnPrimary} disabled={busy === r.id} onClick={() => void answer(r, true)}>
-                        Accept
-                      </button>
+                      <MatchLink href={`/investor/startups/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className={btnPrimary}>
+                        Review
+                      </MatchLink>
                     </div>
                   </article>
                 );
@@ -465,6 +410,21 @@ function InvestorMatchesPageInner() {
           </div>
         )}
       </section>
+      <MatchDialog
+        matchId={openMatch}
+        token={token}
+        onClose={() => setOpenMatch(null)}
+        onChange={(status) => {
+          const id = openMatch;
+          const ts = new Date().toISOString();
+          if (status === "requested") setMatches((prev) => prev.map((x) => (x.id === id ? { ...x, intro_requested_at: ts } : x)));
+          if (status === "passed") setMatches((prev) => prev.filter((x) => x.id !== id));
+          if (status === "accepted" || status === "declined") {
+            setIntros((prev) => prev.map((x) => (x.id === id ? (status === "accepted" ? { ...x, intro_accepted_at: ts } : { ...x, intro_passed_at: ts }) : x)));
+            void loadConnections();
+          }
+        }}
+      />
     </main>
   );
 }

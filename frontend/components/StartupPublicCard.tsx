@@ -13,6 +13,8 @@ export type StartupPublicSummary = {
   community_score?: number | null;
   rating_count: number;
   logo_url?: string | null;
+  company_size?: string | null;
+  founded?: string | null;
 };
 
 /**
@@ -21,7 +23,13 @@ export type StartupPublicSummary = {
  */
 export function StartupPublicCard({ startup, href }: { startup: StartupPublicSummary; href?: string }) {
   const name = startup.company_name || "Unnamed company";
-  const chips = [startup.sector, startup.stage, startup.country].filter(Boolean) as string[];
+  const chips = [
+    startup.sector,
+    startup.stage,
+    startup.country,
+    startup.company_size?.replace(" employees", " staff"),
+    startup.founded ? `Founded ${startup.founded}` : null,
+  ].filter(Boolean) as string[];
   return (
     <Link
       href={href ?? `/startups/${startup.user_id}`}

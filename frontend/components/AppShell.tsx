@@ -144,6 +144,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <AccountMenu token={token} role={role} me={me} theme={theme} onToggleTheme={toggleTheme} onLogout={logOut} />
   ) : null;
 
+  // Match pages (/m/...) are opened from WhatsApp/Telegram: no site chrome.
+  if (pathname?.startsWith("/m/")) {
+    return <UpgradeProvider>{children}</UpgradeProvider>;
+  }
+
   return (
     <UpgradeProvider>
       <div className="grid-bg" aria-hidden />

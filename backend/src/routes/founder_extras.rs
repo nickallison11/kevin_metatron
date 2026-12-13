@@ -234,6 +234,9 @@ async fn patch_extras(
         _ => return Err((StatusCode::BAD_REQUEST, "Unknown field.".into())),
     }
 
+    if matches!(body.field.as_str(), "linkedin" | "company_linkedin") {
+        crate::linkedin::spawn_refresh(state.clone(), user.id);
+    }
     let bonus = profile_bonus(&state.db, user.id).await;
     refresh_angel_score(&state.db, user.id, bonus).await;
     respond(&state, user.id).await

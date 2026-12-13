@@ -148,7 +148,7 @@ export function ConnectKevin({ profileHref }: { profileHref: string }) {
 
   return (
     <main className="min-w-0 flex-1">
-      <section className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-6 sm:p-6 md:p-10">
+      <section className="mx-auto flex max-w-5xl flex-col gap-8 px-4 py-6 sm:p-6 md:p-10">
         <header className="flex flex-col gap-1.5">
           <span className={eyebrow}>Kevin</span>
           <h1 className="text-[28px] font-semibold tracking-tight">Connect Kevin</h1>

@@ -209,6 +209,7 @@ export default function AccountMenu({
   const { openUpgrade } = useUpgrade();
   const [status, setStatus] = useState<Status | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [photoBroken, setPhotoBroken] = useState(false);
 
   const base = role === "INVESTOR" ? "/investor" : role === "INTERMEDIARY" ? "/connector" : "/startup";
   const roleLabel = role === "INVESTOR" ? "Investor" : role === "INTERMEDIARY" ? "Connector" : "Founder";
@@ -258,7 +259,14 @@ export default function AccountMenu({
           title={me ? `${name} · ${roleLabel} · ${tier}` : undefined}
           className={`flex h-10 w-10 items-center justify-center rounded-full bg-metatron-accent/20 text-[13px] font-semibold text-[var(--accent-fg)] transition-shadow hover:ring-2 hover:ring-metatron-accent/40 ${open ? "ring-2 ring-metatron-accent/60" : ""}`}
         >
-          {me ? initials(name) : ""}
+          {me?.photo_url && !photoBroken ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={me.photo_url} alt="" onError={() => setPhotoBroken(true)} className="h-10 w-10 rounded-full object-cover" />
+          ) : me ? (
+            initials(name)
+          ) : (
+            ""
+          )}
         </button>
 
         {open && (

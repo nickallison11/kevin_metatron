@@ -202,11 +202,11 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             _ => company.clone(),
         };
 
-        let f_subject = format!("{} is interested in {}!", investor_name, company);
+        let f_subject = format!("You're connected with {}", investor_name);
         let f_html = email::intro_accepted_founder_html(&investor_name, &company, &investor_email);
         let f_msg = format!(
-            "🎉 {} wants to connect with {}! Reach them at: {}\n\nThey'll be in touch to arrange a call.",
-            investor_name, company, investor_email
+            "🤝 Intro accepted: {} and {} are now connected. Reach them at: {}",
+            company, investor_name, investor_email
         );
         email::send_email(
             &state.http_client,

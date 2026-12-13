@@ -1211,7 +1211,7 @@ CRITICAL RULES — follow these exactly:
 4. When reporting tool results, quote the exact names and details returned. Do not paraphrase or invent additional context.
 5. Do not say you cannot search the web — you can, using search_web.
 6. Each message you receive is a fresh request — you do not automatically retain the actual data from tool calls made in earlier messages, only the summary text you wrote. If a user asks for details, names, or specifics about something you previously said you found (e.g. "send me their details," "tell me more about them"), and you do not see the literal tool output for that search earlier in this exact conversation, you must call the tool again before answering. Never answer a follow-up like this from memory of your own prior summary — that is exactly how placeholder text like [Investor Name 1] happens.
-7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). If the tool fails or you cannot call it, say so plainly and point the user to their Matches page.
+7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). If the tool fails or you cannot call it, say so plainly and point the user to their matches in Browse on metatron.
 8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches.
 {readiness_rule}
 10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
@@ -2443,8 +2443,8 @@ pub(crate) async fn execute_kevin_tool(
                     "{}{}",
                     email::frontend_url(),
                     match recipient_role.as_deref() {
-                        Some("INVESTOR") => "/investor/matches",
-                        _ => "/startup/matches",
+                        Some("INVESTOR") => "/investor#requests",
+                        _ => "/startup#requests",
                     }
                 );
                 let matches_href = matches_href.as_str();

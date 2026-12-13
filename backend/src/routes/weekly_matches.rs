@@ -481,7 +481,7 @@ async fn weekly_matches_for_user(
             fit_score: *score,
             reason: reasoning.clone().filter(|r| !r.trim().is_empty()),
             repeat: *repeat,
-            deep_link: format!("/startup/matches?focus={}", km_id),
+            deep_link: format!("/startup?match={}", km_id),
         });
     }
 
@@ -847,7 +847,7 @@ async fn monthly_report(
             deep_link: if investor {
                 format!("/investor/deal-flow?focus={id}")
             } else {
-                format!("/startup/matches?focus={id}")
+                format!("/startup?match={id}")
             },
         })
         .collect();

@@ -15,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
+import { YourDeals, type Deal } from "@/components/dashboard/YourDeals";
 import { MatchDialog } from "@/components/match/MatchDialog";
 import { MatchLink } from "@/components/match/MatchLink";
 import { PUBLIC_URL } from "@/lib/site";
@@ -56,6 +57,7 @@ export default function StartupDashboardPage() {
   const [pitch, setPitch] = useState<Pitch | null>(null);
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
+  const [deals, setDeals] = useState<Deal[] | null>(null);
   const [reviews, setReviews] = useState<MyReview[] | null>(null);
   const [openMatch, setOpenMatch] = useState<string | null>(null);
   const { openUpgrade } = useUpgrade();
@@ -63,14 +65,16 @@ export default function StartupDashboardPage() {
   const load = useCallback(async () => {
     if (!token) return;
     const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [m, prof, pitches, ms, reqs, revs] = await Promise.all([
+    const [m, prof, pitches, ms, reqs, revs, ds] = await Promise.all([
       get("/auth/me"),
       get("/profile"),
       get("/pitches"),
       get("/kevin-matches"),
       get("/kevin-matches/received-intros"),
       get("/ratings/mine"),
+      get("/kevin-matches/deals"),
     ]);
+    setDeals((ds as Deal[] | null) ?? []);
     setMe(m as MeResponse | null);
     setCompany((prof as { company_name?: string | null } | null)?.company_name?.trim() || null);
     setDeckUrl((prof as { pitch_deck_url?: string | null } | null)?.pitch_deck_url?.trim() || null);
@@ -91,6 +95,12 @@ export default function StartupDashboardPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Links in emails and messages open one match here: /startup?match=<id>.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("match");
+    if (id) setOpenMatch(id);
+  }, []);
 
   if (loading || !token) return null;
 
@@ -150,27 +160,26 @@ export default function StartupDashboardPage() {
                   }
             }
             mainDone={pitchDone}
-            matchesHref="/startup/matches"
+            matchesHref="/startup/investors?mine=1"
             matchesTitle="See your first investor matches"
             connectHref="/startup/kevin"
           />
         )}
 
         {req ? (
-          <section className={`${card} border-metatron-accent/40 bg-metatron-accent/[0.06] md:flex-row md:flex-wrap md:items-center`}>
-            <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
-              <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
-              <span className="text-xl font-semibold">{req.firm_name || "An investor"} wants to connect with you</span>
-              <span className="text-sm text-[var(--text-muted)]">
-                Reply within 48 hours to keep momentum.
-                {requests.length > 1 ? ` ${requests.length - 1} more waiting on Matches.` : ""}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2.5">
-              <MatchLink href={`/startup/investors/${req.for_user_id}`} onOpen={() => setOpenMatch(req.id)} className={btnPrimary}>
-                Review
-              </MatchLink>
-            </div>
+          <section id="requests" className={`${card} scroll-mt-6 border-metatron-accent/40 bg-metatron-accent/[0.06]`}>
+            <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
+            {requests.map((r, i) => (
+              <div key={r.id} className={`flex flex-wrap items-center gap-3 ${i > 0 ? "border-t border-[var(--border)] pt-3" : ""}`}>
+                <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+                  <span className={i === 0 ? "text-xl font-semibold" : "font-semibold"}>{r.firm_name || "An investor"} wants to connect with you</span>
+                  {i === 0 && <span className="text-sm text-[var(--text-muted)]">Reply within 48 hours to keep momentum.</span>}
+                </div>
+                <MatchLink href={`/startup/investors/${r.for_user_id}`} onOpen={() => setOpenMatch(r.id)} className={i === 0 ? btnPrimary : btn}>
+                  Review
+                </MatchLink>
+              </div>
+            ))}
           </section>
         ) : checklist ? null : missing.length > 0 ? (
           <section className={`${card} border-metatron-accent/40 bg-metatron-accent/[0.06]`}>
@@ -196,7 +205,7 @@ export default function StartupDashboardPage() {
             <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
             <span className="text-xl font-semibold">Your pitch is complete. Reach out to your top matches.</span>
             <div>
-              <Link href="/startup/matches" className={btnPrimary}>
+              <Link href="/startup/investors?mine=1" className={btnPrimary}>
                 See your matches
               </Link>
             </div>
@@ -251,7 +260,7 @@ export default function StartupDashboardPage() {
               <h2 className="text-base font-semibold">Top investor matches</h2>
               <span className="text-[13px] text-[var(--text-muted)]">
                 {paid ? `${newThisWeek} new this week · ` : "1 new match a week on Free · "}
-                <Link href="/startup/matches" className="text-[var(--accent-fg)] hover:underline">
+                <Link href="/startup/investors?mine=1" className="text-[var(--accent-fg)] hover:underline">
                   See all
                 </Link>
               </span>
@@ -288,6 +297,9 @@ export default function StartupDashboardPage() {
             )}
           </section>
 
+          <div id="deals" className="scroll-mt-6">
+            <YourDeals deals={deals} base="/startup/investors/" otherSide="Investor" title="Your intros" />
+          </div>
           <StartupReviewsCard reviews={reviews} publicLink={publicLink} company={company} />
           <DeckActivityCard token={token} hasDeck={Boolean(deckUrl)} />
         </div>
@@ -298,7 +310,10 @@ export default function StartupDashboardPage() {
         token={token}
         onClose={() => setOpenMatch(null)}
         onChange={(status) => {
-          if (status === "accepted" || status === "declined") setRequests((prev) => prev.filter((x) => x.id !== openMatch));
+          if (status === "accepted" || status === "declined") {
+            setRequests((prev) => prev.filter((x) => x.id !== openMatch));
+            void load();
+          }
           if (status === "passed") setMatches((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
         }}
       />

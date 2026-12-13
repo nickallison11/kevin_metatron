@@ -983,7 +983,7 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1011,7 +1011,7 @@ pub fn intro_accepted_founder_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1047,7 +1047,7 @@ pub fn intro_accepted_investor_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/investor/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
+  <a href="https://kevin.metatron.id/investor/startups?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1082,7 +1082,7 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str) -> String {
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;line-height:1.7;">{escaped}</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Kevin will keep working to find the right investors for your raise.</p>
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#

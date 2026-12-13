@@ -158,6 +158,11 @@ export function BrowseViews({
     if (v && VIEWS.some((x) => x.id === v)) setView(v);
   }, [storageKey]);
 
+  // ?mine=1 (from "All matches" and links in emails): only Kevin's matches.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("mine") === "1") setOnlyMatches(true);
+  }, []);
+
   useEffect(() => {
     if (!token) return;
     void fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) })

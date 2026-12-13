@@ -1463,9 +1463,9 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         "{}{}",
         crate::email::frontend_url(),
         match r.role.as_str() {
-            "INVESTOR" => "/investor/matches",
+            "INVESTOR" => "/investor/startups?mine=1",
             "INTERMEDIARY" => "/connector/network",
-            _ => "/startup/matches",
+            _ => "/startup/investors?mine=1",
         }
     );
     let detail = m

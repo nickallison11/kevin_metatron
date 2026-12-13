@@ -253,6 +253,16 @@ fn money(n: i64) -> String {
     }
 }
 
+/// Stored numbers are often digits only ("27732611189"): show them as "+27732611189".
+fn international(p: &str) -> String {
+    let p = p.trim();
+    if p.starts_with(|c: char| c.is_ascii_digit()) && !p.starts_with('0') {
+        format!("+{p}")
+    } else {
+        p.to_string()
+    }
+}
+
 /// Cuts text at a word boundary, adding "…" when it was longer.
 fn short(t: &str, max: usize) -> String {
     if t.chars().count() <= max {
@@ -467,7 +477,7 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         .await
         .ok()
         .flatten()
-        .map(|(email, phone)| json!({ "email": email, "phone": phone })),
+        .map(|(email, phone)| json!({ "email": email, "phone": phone.map(|p| international(&p)) })),
         _ => None,
     };
 
@@ -581,11 +591,14 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
 
 #[cfg(test)]
 mod tests {
-    use super::money;
+    use super::{international, money};
 
     #[test]
     fn cheque_sizes() {
         assert_eq!(money(1_000_000), "$1M");
+        assert_eq!(international("27732611189"), "+27732611189");
+        assert_eq!(international("+43 660 1234"), "+43 660 1234");
+        assert_eq!(international("0821234567"), "0821234567");
         assert_eq!(money(2_500_000), "$2.5M");
         assert_eq!(money(250_000), "$250K");
     }

@@ -8,6 +8,7 @@ import { MatchCardLive } from "@/components/match/MatchCardLive";
 type Pick = {
   id: string;
   generated_at: string;
+  first_matched_at?: string | null;
   intro_requested_at?: string | null;
 };
 
@@ -51,7 +52,7 @@ export function MatchSpotlight({
   useEffect(() => {
     if (!matches || !onCount) return;
     const weekAgo = Date.now() - 7 * 86400000;
-    onCount(matches.filter((m) => new Date(m.generated_at).getTime() >= weekAgo).length);
+    onCount(matches.filter((m) => new Date(m.first_matched_at ?? m.generated_at).getTime() >= weekAgo).length);
   }, [matches, onCount]);
 
   const list = useMemo(() => (matches ?? []).filter((m) => !m.intro_requested_at && !done.includes(m.id)), [matches, done]);

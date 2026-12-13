@@ -50,6 +50,12 @@ pub struct KevinMatch {
     pub country: Option<String>,
     pub angel_score: Option<i32>,
     pub intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[sqlx(default)]
+    pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When Kevin first matched these two ("new this week" counts by this;
+    /// generated_at moves every time the match is re-checked).
+    #[sqlx(default)]
+    pub first_matched_at: Option<chrono::DateTime<chrono::Utc>>,
     pub deck_url: Option<String>,
     pub logo_url: Option<String>,
     /// False when the founder hid their deck (it can be requested).
@@ -121,6 +127,8 @@ const FETCH_SQL: &str = r#"
         COALESCE(km.display_country, ip.country, p.country) AS country,
         a.score AS angel_score,
         km.intro_requested_at,
+        km.intro_accepted_at,
+        COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
@@ -152,6 +160,8 @@ const FETCH_TYPED_SQL: &str = r#"
         COALESCE(km.display_country, ip.country, p.country) AS country,
         a.score AS angel_score,
         km.intro_requested_at,
+        km.intro_accepted_at,
+        COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public

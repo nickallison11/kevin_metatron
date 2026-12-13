@@ -129,6 +129,8 @@ async fn my_deck_views(
         LEFT JOIN investor_profiles ip ON ip.user_id = dv.viewer_user_id
         LEFT JOIN profiles cp ON cp.user_id = dv.viewer_user_id AND dv.viewer_user_id != $1
         WHERE dv.startup_user_id = $1
+          -- The founder opening their own deck isn't a view.
+          AND dv.viewer_user_id IS DISTINCT FROM $1
         ORDER BY dv.viewed_at DESC
         LIMIT 50
         "#,

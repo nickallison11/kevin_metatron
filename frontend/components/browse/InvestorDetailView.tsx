@@ -5,8 +5,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { chequeRange } from "@/lib/utils";
+import { COUNTRIES } from "@/lib/countries";
 import { MatchHeader } from "@/components/match/MatchHeader";
-import { InvestorScoreBreakdown, InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
+import { stageName } from "@/components/browse/BrowseViews";
+import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 
 type Profile = {
   user_id: string;
@@ -41,6 +44,18 @@ type Review = {
   created_at: string;
   reviewer_label: string;
   is_mine: boolean;
+  show_name: boolean;
+};
+type LinkedIn = {
+  person_name: string | null;
+  headline: string | null;
+  career: string[];
+  firm_industry: string | null;
+  firm_size: string | null;
+  firm_founded: number | null;
+  firm_hq: string | null;
+  person_url: string | null;
+  company_url: string | null;
 };
 type Detail = {
   profile: Profile;
@@ -48,9 +63,13 @@ type Detail = {
   reviews: Review[];
   can_review: boolean;
   fit_score: number | null;
-  intro_requested: boolean;
   investor_score?: InvestorScore | null;
+  linkedin?: LinkedIn | null;
+  named_label?: string | null;
+  hidden_label?: string | null;
 };
+
+const href = (u: string) => (u.startsWith("http") ? u : `https://${u}`);
 
 const TAGS = [
   ["responded_fast", "Responded fast", "pct_responded_fast"],
@@ -99,6 +118,8 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
   const [formMsg, setFormMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [role, setRole] = useState<string | null>(null);
+  const [showName, setShowName] = useState(true);
+  const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -119,6 +140,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
         setStars(mine.overall_stars);
         setTags({ responded_fast: mine.responded_fast, useful_feedback: mine.useful_feedback, founder_friendly: mine.founder_friendly, would_pitch_again: mine.would_pitch_again });
         setComment(mine.comment ?? "");
+        setShowName(mine.show_name);
       }
     } catch {
       setError("Couldn't load this investor.");
@@ -128,21 +150,6 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function requestIntro() {
-    if (!token || !data) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`${API_BASE}/connections`, {
-        method: "POST",
-        headers: authJsonHeaders(token),
-        body: JSON.stringify({ to_user_id: data.profile.user_id, connection_type: "intro_request" }),
-      });
-      if (res.ok) setData({ ...data, intro_requested: true });
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function postReview() {
     if (!token) return;
@@ -156,20 +163,22 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
       const res = await fetch(`${API_BASE}/investor-profile/public/${investorId}/review`, {
         method: "POST",
         headers: authJsonHeaders(token),
-        body: JSON.stringify({ overall_stars: stars, ...tags, comment }),
+        body: JSON.stringify({ overall_stars: stars, ...tags, comment, show_name: showName }),
       });
       if (!res.ok) {
         setFormMsg({ ok: false, text: (await res.text()) || "Couldn't post your review. Try again." });
         return;
       }
       setData((await res.json()) as Detail);
-      setFormMsg({ ok: true, text: "Review posted. Thanks for helping other founders." });
+      setEditing(false);
+      setFormMsg(null);
     } finally {
       setBusy(false);
     }
   }
 
   if (loading || !token) return null;
+  const mine = data?.reviews.find((r) => r.is_mine);
 
   return (
     <main className="min-w-0 flex-1">
@@ -186,14 +195,10 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
             {(() => {
               const p = data.profile;
               const name = p.firm_name || "Independent investor";
-              const ticket =
-                p.ticket_size_min != null || p.ticket_size_max != null ? `Cheque $${p.ticket_size_min ?? "?"} – $${p.ticket_size_max ?? "?"}` : null;
-              const chips = [...(p.stages ?? []), ...(p.sectors ?? []), p.country, ticket].filter(Boolean) as string[];
-              const isFounder = role === "STARTUP";
               return (
                 <MatchHeader otherUserId={investorId}>
                 <div className={`${card} flex flex-col gap-4 p-6`}>
-                  {/* Top row: logo and name on the left, fit, score and intro on the right. */}
+                  {/* Top row: logo and name on the left, fit and score on the right. */}
                   <div className="flex flex-wrap items-center gap-4">
                     {p.logo_url ? (
                       <LogoImg src={p.logo_url} wideHeight={64} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] object-contain" />
@@ -208,45 +213,15 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                         <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
                       )}
                       <InvestorScoreChip score={data.investor_score} />
-                      {isFounder && (
-                        <button
-                          type="button"
-                          disabled={busy || data.intro_requested}
-                          onClick={() => void requestIntro()}
-                          className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-60"
-                        >
-                          {data.intro_requested ? "Intro requested" : "Request intro"}
-                        </button>
-                      )}
                     </div>
                   </div>
                   {(p.investment_thesis || p.bio) && <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">{p.investment_thesis || p.bio}</p>}
-                  {chips.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {chips.map((c) => (
-                        <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 text-xs text-[var(--text-muted)]">
-                          {c}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
                 </MatchHeader>
               );
             })()}
 
-            {data.investor_score?.parts && (
-              <section className={`${card} flex flex-col gap-3 p-5`}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Investor Score</span>
-                  <span className="text-lg font-semibold">
-                    {data.investor_score.score}
-                    <span className="text-sm font-normal text-[var(--text-muted)]">/100</span>
-                  </span>
-                </div>
-                <InvestorScoreBreakdown score={data.investor_score} />
-              </section>
-            )}
+            <InvestorFacts profile={data.profile} linkedin={data.linkedin ?? null} />
 
             {(data.profile.team_members?.length ?? 0) > 0 && (
               <section className={`${card} flex flex-col gap-3 p-5`}>
@@ -304,12 +279,34 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                 )}
               </section>
 
-              {data.can_review ? (
-                <section className={`${card} flex flex-col gap-4 border-metatron-accent/40 p-5`}>
-                  <div className="flex flex-col gap-1">
-                    <h2 className="text-base font-semibold">{data.reviews.some((r) => r.is_mine) ? "Update your review" : `Review ${data.profile.firm_name || "this investor"}`}</h2>
-                    <span className="text-[13px] text-[var(--text-muted)]">Your name isn&apos;t shown. Your review appears as &ldquo;Verified founder&rdquo;.</span>
+              {data.can_review && mine && !editing ? (
+                <section className={`${card} flex flex-col gap-3 p-5`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-base font-semibold">Your review</h2>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="min-h-9 rounded-lg border border-[var(--overlay-12)] px-3.5 text-[13px] font-medium hover:bg-[var(--overlay-4)]"
+                    >
+                      Edit
+                    </button>
                   </div>
+                  <Stars n={mine.overall_stars} />
+                  {TAGS.some(([k]) => mine[k]) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {TAGS.filter(([k]) => mine[k]).map(([k, label]) => (
+                        <span key={k} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {mine.comment && <p className="text-sm text-[var(--text-muted)]">{mine.comment}</p>}
+                  <span className="text-xs text-[var(--text-muted)]">Shown as {mine.reviewer_label}</span>
+                </section>
+              ) : data.can_review ? (
+                <section className={`${card} flex flex-col gap-4 border-metatron-accent/40 p-5`}>
+                  <h2 className="text-base font-semibold">{mine ? "Edit your review" : `Review ${data.profile.firm_name || "this investor"}`}</h2>
                   <fieldset className="flex flex-col gap-1.5">
                     <legend className="mb-1.5 text-[13px] font-semibold">Overall</legend>
                     <div className="flex gap-1">
@@ -353,15 +350,39 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                       className="w-full resize-y rounded-[10px] border border-[var(--overlay-12)] bg-[var(--bg)] px-3.5 py-2.5 text-sm font-normal text-[var(--text)] outline-none focus:border-metatron-accent"
                     />
                   </label>
+                  {data.named_label && data.hidden_label && data.named_label !== data.hidden_label && (
+                    <fieldset className="flex flex-col gap-1.5 text-sm">
+                      <legend className="mb-1 text-[13px] font-semibold">Show as</legend>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="investor-review-show-name" checked={showName} onChange={() => setShowName(true)} className="accent-[var(--accent)]" />
+                        {data.named_label}
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="investor-review-show-name" checked={!showName} onChange={() => setShowName(false)} className="accent-[var(--accent)]" />
+                        {data.hidden_label}
+                      </label>
+                    </fieldset>
+                  )}
                   {formMsg && <p className={`text-[13px] ${formMsg.ok ? "text-metatron-accent" : "text-[var(--danger)]"}`}>{formMsg.text}</p>}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void postReview()}
-                    className="inline-flex min-h-11 w-fit items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-60"
-                  >
-                    {data.reviews.some((r) => r.is_mine) ? "Update review" : "Post review"}
-                  </button>
+                  <div className="flex gap-2">
+                    {mine && (
+                      <button
+                        type="button"
+                        onClick={() => setEditing(false)}
+                        className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-5 text-sm font-medium hover:bg-[var(--overlay-4)]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void postReview()}
+                      className="inline-flex min-h-11 items-center rounded-xl bg-metatron-accent px-5 text-sm font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-60"
+                    >
+                      {mine ? "Save" : "Post review"}
+                    </button>
+                  </div>
                 </section>
               ) : (
                 <section className={`${card} flex flex-col gap-2 p-5`}>
@@ -407,5 +428,78 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
         )}
       </section>
     </main>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:gap-4">
+      <span className="w-28 shrink-0 text-[13px] text-[var(--text-muted)]">{label}</span>
+      <div className="min-w-0 flex-1 text-sm">{children}</div>
+    </div>
+  );
+}
+
+function Chips({ list }: { list: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {list.map((c) => (
+        <span key={c} className="rounded-full bg-[var(--overlay-6)] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
+          {c}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** What a founder wants to know before reaching out: focus, cheque, and who they are on LinkedIn. */
+function InvestorFacts({ profile: p, linkedin: li }: { profile: Profile; linkedin: LinkedIn | null }) {
+  const cheque = chequeRange(p.ticket_size_min, p.ticket_size_max);
+  const firm = [li?.firm_industry, li?.firm_size, li?.firm_founded ? `Founded ${li.firm_founded}` : null, li?.firm_hq].filter(Boolean) as string[];
+  const links = [
+    p.website ? { label: "Website", url: p.website } : null,
+    li?.company_url ? { label: "Firm LinkedIn", url: li.company_url } : null,
+    li?.person_url ? { label: li.person_name ? `${li.person_name} on LinkedIn` : "LinkedIn", url: li.person_url } : null,
+  ].filter(Boolean) as { label: string; url: string }[];
+  const any = (p.sectors?.length ?? 0) > 0 || (p.stages?.length ?? 0) > 0 || cheque || p.country || firm.length > 0 || li?.headline || (li?.career.length ?? 0) > 0 || links.length > 0;
+  if (!any) return null;
+  return (
+    <section className={`${card} flex flex-col gap-3.5 p-5`}>
+      <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Details</span>
+      {(p.sectors?.length ?? 0) > 0 && (
+        <Fact label="Sectors">
+          <Chips list={p.sectors!} />
+        </Fact>
+      )}
+      {(p.stages?.length ?? 0) > 0 && (
+        <Fact label="Stages">
+          <Chips list={p.stages!.map(stageName)} />
+        </Fact>
+      )}
+      {cheque && <Fact label="Cheque size">{cheque}</Fact>}
+      {p.country && <Fact label="Based in">{COUNTRIES.find((x) => x.code === p.country!.toUpperCase())?.name ?? p.country}</Fact>}
+      {firm.length > 0 && <Fact label="Firm">{firm.join(" · ")}</Fact>}
+      {li?.headline && <Fact label={li.person_name ?? "Partner"}>{li.headline}</Fact>}
+      {(li?.career.length ?? 0) > 0 && (
+        <Fact label="Before">
+          <ul className="flex flex-col gap-0.5">
+            {li!.career.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </Fact>
+      )}
+      {links.length > 0 && (
+        <Fact label="Links">
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {links.map((l) => (
+              <a key={l.label} href={href(l.url)} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
+                {l.label}
+              </a>
+            ))}
+          </div>
+        </Fact>
+      )}
+    </section>
   );
 }

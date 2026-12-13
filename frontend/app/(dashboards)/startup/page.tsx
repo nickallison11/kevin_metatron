@@ -31,6 +31,7 @@ type Match = {
   stage: string | null;
   country: string | null;
   generated_at: string;
+  first_matched_at?: string | null;
   logo_url?: string | null;
   investor_score?: InvestorScore | null;
 };
@@ -108,7 +109,7 @@ export default function StartupDashboardPage() {
   const req = requests[0];
   const investorMatches = matches ?? [];
   const weekAgo = Date.now() - 7 * 86400000;
-  const newThisWeek = (matches ?? []).filter((m) => new Date(m.generated_at).getTime() >= weekAgo).length;
+  const newThisWeek = (matches ?? []).filter((m) => new Date(m.first_matched_at ?? m.generated_at).getTime() >= weekAgo).length;
   const name = me?.first_name?.trim() || company || "";
   // Paid founders upload a deck; Free founders fill in their pitch by hand.
   const paid = Boolean(me?.is_basic || me?.is_pro);

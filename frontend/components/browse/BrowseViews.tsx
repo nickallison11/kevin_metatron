@@ -17,6 +17,10 @@ export type BrowseItem = {
   /** e.g. "Angel Score 75" or "Investor Score 100". */
   score?: string | null;
   href?: string;
+  /** No page of its own (an investor Kevin found outside metatron): the name opens this instead. */
+  onOpen?: () => void;
+  /** Only listed when "Your matches" is on. */
+  matchOnly?: boolean;
   /** What the filters look at. */
   facets?: {
     stages?: string[];
@@ -38,7 +42,7 @@ const CHEQUES: { id: string; label: string; min: number; max: number }[] = [
 ];
 
 const norm = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, "-");
-const stageName = (v: string) =>
+export const stageName = (v: string) =>
   STAGES.find((x) => x.v === norm(v))?.label ?? v.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Pre /, "Pre-");
 const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
 
@@ -50,7 +54,7 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`min-h-11 cursor-pointer appearance-none rounded-xl border px-3.5 pr-8 text-sm outline-none ${on ? "border-metatron-accent/50 bg-metatron-accent/15 text-[var(--text)]" : "border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text)]"}`}
+        className={`min-h-11 max-w-[13rem] cursor-pointer appearance-none truncate rounded-xl border px-3.5 pr-8 text-sm outline-none ${on ? "border-metatron-accent/50 bg-metatron-accent/15 text-[var(--text)]" : "border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text)]"}`}
       >
         <option value="">{label}</option>
         {options.map(([v, l]) => (
@@ -80,7 +84,10 @@ function FilterToggle({ label, on, onClick }: { label: string; on: boolean; onCl
 }
 
 type View = "cards" | "list" | "feed" | "fit";
-type Match = { matched_user_id: string; score: number; reasoning: string | null };
+type Match = { id: string; matched_user_id: string | null; score: number; reasoning: string | null };
+
+/** How Browse keys a match: the other account, or the match itself when they have none. */
+export const matchKey = (m: { id: string; matched_user_id: string | null }) => m.matched_user_id ?? `match:${m.id}`;
 
 const VIEWS: { id: View; label: string; needsMatches: boolean }[] = [
   { id: "cards", label: "Cards", needsMatches: false },
@@ -108,6 +115,13 @@ function FitBadge({ fit, big }: { fit?: number; big?: boolean }) {
 }
 
 function Name({ item, className }: { item: BrowseItem; className: string }) {
+  if (item.onOpen) {
+    return (
+      <button type="button" onClick={item.onOpen} className={`${className} text-left hover:underline`}>
+        {item.name}
+      </button>
+    );
+  }
   return item.href ? (
     <Link href={item.href} className={`${className} hover:underline`}>
       {item.name}
@@ -167,7 +181,7 @@ export function BrowseViews({
     if (!token) return;
     void fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) })
       .then((r) => (r.ok ? (r.json() as Promise<Match[]>) : []))
-      .then((list) => setMatches(Object.fromEntries(list.map((m) => [m.matched_user_id, m]))))
+      .then((list) => setMatches(Object.fromEntries(list.map((m) => [matchKey(m), m]))))
       .catch(() => {});
   }, [token]);
 
@@ -213,6 +227,7 @@ export function BrowseViews({
       const f = it.facets ?? {};
       if (needle && ![it.name, it.text, it.place, it.searchText, ...it.chips].filter(Boolean).join(" ").toLowerCase().includes(needle)) return false;
       if (onlyMatches && !matches[it.id]) return false;
+      if (it.matchOnly && !onlyMatches) return false;
       if (stage && !(f.stages ?? []).some((v) => norm(v) === stage)) return false;
       if (sector && !(f.sectors ?? []).some((v) => v.trim().toLowerCase() === sector)) return false;
       if (country && (f.country ?? "").toUpperCase() !== country) return false;

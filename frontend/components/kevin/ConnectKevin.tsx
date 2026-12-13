@@ -5,11 +5,12 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ChatGPTLogo, ClaudeLogo, GeminiLogo, GrokLogo } from "@/components/kevin/AppLogos";
 import { ConnectRow, RowPanel, listCard, rowBtn, rowBtnPrimary, sectionTitle } from "@/components/kevin/ConnectRow";
 import { KevinChannelPicker } from "@/components/kevin/KevinChannelPicker";
-import { API_BASE, authHeaders } from "@/lib/api";
+import { API_BASE, CONFIGURED_API, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 /** Kevin's MCP server: what users paste into their AI app. */
-const MCP_URL = `${API_BASE.replace(/\/+$/, "")}/mcp`;
+// The real API address (not the localhost proxy), for other apps to use.
+const MCP_URL = `${CONFIGURED_API.replace(/\/+$/, "")}/mcp`;
 
 type App = {
   name: string;

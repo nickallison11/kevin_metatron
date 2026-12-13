@@ -35,7 +35,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
   const { token, loading, isPro } = useAuth();
   const [rows, setRows] = useState<InvestorPublic[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [sent, setSent] = useState<Record<string, "follow" | "intro_request">>({});
+  const [sent, setSent] = useState<Record<string, "intro_request">>({});
   const [ratings, setRatings] = useState<Record<string, ReviewSummary>>({});
 
   const load = useCallback(async () => {
@@ -59,7 +59,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
     void load();
   }, [load]);
 
-  async function connect(toUserId: string, connectionType: "follow" | "intro_request") {
+  async function connect(toUserId: string, connectionType: "intro_request") {
     if (!token) return;
     const res = await fetch(`${API_BASE}/connections`, {
       method: "POST",
@@ -131,14 +131,6 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
             const done = sent[it.id];
             return (
               <>
-                <button
-                  type="button"
-                  disabled={Boolean(done)}
-                  onClick={() => void connect(it.id, "follow")}
-                  className="min-h-10 rounded-[10px] border border-[var(--overlay-12)] px-3.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50"
-                >
-                  {done === "follow" ? "Following" : "Follow"}
-                </button>
                 <button
                   type="button"
                   disabled={Boolean(done)}

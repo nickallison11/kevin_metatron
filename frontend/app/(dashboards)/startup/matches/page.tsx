@@ -163,8 +163,10 @@ function StartupMatchesPageInner() {
     }
   }
 
-  function message(userId: string, name: string) {
-    window.dispatchEvent(new CustomEvent("metatron:open-chat", { detail: { userId, name } }));
+  // Their page leads with the match card, which shows their email and phone
+  // once the intro is accepted.
+  function message(userId: string, _name?: string) {
+    router.push(`/startup/investors/${userId}`);
   }
 
   if (loading || !token) return null;
@@ -201,9 +203,7 @@ function StartupMatchesPageInner() {
         </div>
         <div className="flex flex-wrap gap-2">
           {connected ? (
-            <button type="button" className={btn} onClick={() => message(m.matched_user_id!, firm)}>
-              Message
-            </button>
+            <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--good-bg)] px-3 text-[13px] text-[var(--good)]">Connected</span>
           ) : m.intro_requested_at ? (
             <span className="inline-flex min-h-10 items-center rounded-[10px] bg-[var(--warn-bg)] px-3 text-[13px] text-[var(--warn)]">Requested</span>
           ) : null}
@@ -232,7 +232,7 @@ function StartupMatchesPageInner() {
           <p className="text-sm text-[var(--text-muted)]">Ranked by fit with your pitch. To search every investor, use Browse Investors.</p>
         </header>
 
-        <div role="tablist" aria-label="Matches" className="flex gap-1 overflow-x-auto border-b border-[var(--border)]">
+        <div role="tablist" aria-label="Matches" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-[var(--border)]">
           {tabs.map(([id, label, n, badge]) => (
             <button
               key={id}
@@ -291,7 +291,7 @@ function StartupMatchesPageInner() {
                     <span>{requesterName(r)}</span>
                     {r.intro_accepted_at ? (
                       <button type="button" className="text-[13px] text-[var(--accent-fg)] hover:underline" onClick={() => message(r.for_user_id, requesterName(r))}>
-                        Accepted · Message
+                        Accepted · Contact
                       </button>
                     ) : (
                       <span className="text-[13px] text-[var(--text-muted)]">Declined</span>

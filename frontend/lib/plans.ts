@@ -31,7 +31,6 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
       "Kevin on stronger AI models",
       "10 founder matches/week",
       "Strong-match alerts",
-      "Unlimited investment memos",
       "20 search results with details",
     ],
     proName: "Pro for Investors",

@@ -82,7 +82,7 @@ export default function InvestorProfilePage() {
 
   const loadLogo = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/profile`, { headers: authHeaders(token) }).catch(() => null);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { headers: authHeaders(token) }).catch(() => null);
     if (res?.ok) {
       const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null; icon_url?: string | null };
       setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null, icon: d.icon_url ?? null });
@@ -476,7 +476,11 @@ export default function InvestorProfilePage() {
                 </div>
               )}
             </ProfileSection>
-          {me?.id && <InvestorReviewsCard token={token} userId={me.id} />}
+          {me?.id && (
+            <div id="reviews" className="scroll-mt-6">
+              <InvestorReviewsCard token={token} userId={me.id} />
+            </div>
+          )}
           </div>
           <div className="flex min-w-0 flex-col gap-5">
           {score && (

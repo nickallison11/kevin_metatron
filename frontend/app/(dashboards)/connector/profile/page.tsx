@@ -50,7 +50,7 @@ export default function ConnectorProfilePage() {
 
   const loadLogo = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/profile`, { headers: authHeaders(token) }).catch(() => null);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { headers: authHeaders(token) }).catch(() => null);
     if (res?.ok) {
       const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null };
       setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null });

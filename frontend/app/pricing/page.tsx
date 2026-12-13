@@ -54,7 +54,6 @@ const investorFreeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
   "Kevin on fast AI models · daily limit",
   "Browse founder profiles + decks",
-  "3 investment memos/month",
   "1 founder match/week",
 ];
 
@@ -63,7 +62,6 @@ const investorBasicFeatures = [
   "Kevin on stronger AI models",
   "10 founder matches/week",
   "Strong-match alerts",
-  "Unlimited investment memos",
   "20 search results with details",
 ];
 

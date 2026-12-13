@@ -127,7 +127,7 @@ export default function InvestorDashboardPage() {
     const [m, ip, prof, reqs] = await Promise.all([
       get("/auth/me"),
       get("/investor-profile"),
-      get("/profile"),
+      get("/uploads/logo"),
       get("/kevin-matches/received-intros"),
     ]);
     const meRow = m as MeResponse | null;
@@ -176,21 +176,25 @@ export default function InvestorDashboardPage() {
             </h1>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/investor/matches?tab=requests" className={`${chip} hover:text-[var(--text)]`}>
-              <b className="text-[var(--text)]">{requests?.length ?? 0}</b> waiting on you
-            </Link>
-            <span className={chip}>
-              <b className="text-[var(--text)]">{deals ? openIntros : "…"}</b> open intros
-            </span>
-            {newMatches != null && (
-              <span className={chip}>
+            {requests && requests.length > 0 && (
+              <Link href="/investor/matches?tab=requests" className={`${chip} hover:text-[var(--text)]`}>
+                <b className="text-[var(--text)]">{requests.length}</b> waiting on you
+              </Link>
+            )}
+            {deals && openIntros > 0 && (
+              <a href="#deals" className={`${chip} hover:text-[var(--text)]`}>
+                <b className="text-[var(--text)]">{openIntros}</b> open intros
+              </a>
+            )}
+            {newMatches != null && newMatches > 0 && (
+              <Link href="/investor/matches" className={`${chip} hover:text-[var(--text)]`}>
                 <b className="text-[var(--text)]">{newMatches}</b> new this week
-              </span>
+              </Link>
             )}
             {rating && (
-              <span className={chip}>
+              <Link href="/investor/profile#reviews" className={`${chip} hover:text-[var(--text)]`}>
                 <b className="text-[var(--star)]">★ {rating.avg.toFixed(1)}</b> founder rating
-              </span>
+              </Link>
             )}
             {!checklist && profile && done < items.length && (
               <Link href="/investor/profile" className={`${chip} text-[var(--text)] hover:border-metatron-accent/50`}>
@@ -268,7 +272,7 @@ export default function InvestorDashboardPage() {
 
         <MatchSpotlight token={token} allHref="/investor/matches" onIntroRequested={loadDeals} onCount={setNewMatches} emptyText="Kevin brings new founders every week. Sharpen your thesis to get better picks." />
 
-        <section className="flex flex-col gap-3">
+        <section id="deals" className="flex scroll-mt-6 flex-col gap-3">
           <h2 className="text-base font-semibold">Your deals</h2>
           {!deals ? (
             <p className="text-sm text-[var(--text-muted)]">Loading…</p>

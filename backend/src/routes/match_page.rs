@@ -456,6 +456,21 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         .flatten();
     let (viewer_name, viewer_role) = viewer_row.map_or((None, None), |(n, r)| (n, Some(r)));
 
+    // Once the intro is accepted, both sides see how to reach each other
+    // (the same details Kevin sends on accept).
+    let contact = match (status, other) {
+        ("accepted", Some(uid)) => sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT email, NULLIF(TRIM(COALESCE(shared_phone, phone_number)), '') FROM users WHERE id = $1",
+        )
+        .bind(uid)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .map(|(email, phone)| json!({ "email": email, "phone": phone })),
+        _ => None,
+    };
+
     Ok(json!({
         "viewer_name": viewer_name,
         "viewer_role": viewer_role,
@@ -467,6 +482,7 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         "deck_url": deck_url,
         "status": status,
         "actions": actions,
+        "contact": contact,
     }))
 }
 

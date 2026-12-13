@@ -27,6 +27,8 @@ type CommunityScoreSummary = {
 type ReviewRow = {
   id: string;
   tier: string;
+  /** "TLCOM · Investor" or "Verified investor". */
+  label?: string;
   overall_stars: number;
   team_score: number | null;
   market_score: number | null;
@@ -57,7 +59,8 @@ export type StartupDetail = {
 export async function fetchStartupDetail(id: string): Promise<StartupDetail | null> {
   try {
     const res = await fetch(`${API_BASE}/ratings/startups/${id}`, {
-      next: { revalidate: 60 },
+      // Fresh every time: a review just submitted must show straight away.
+      cache: "no-store",
     });
     if (!res.ok) return null;
     return (await res.json()) as StartupDetail;
@@ -199,7 +202,7 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
               reviews.map((r) => (
                 <article key={r.id} className={`${card} flex flex-col gap-2 p-4`}>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-semibold text-[var(--text)]">{TIER_LABEL[r.tier] ?? r.tier}</span>
+                    <span className="text-sm font-semibold text-[var(--text)]">{r.label || TIER_LABEL[r.tier] || r.tier}</span>
                     <Stars n={r.overall_stars} />
                   </div>
                   {r.comment && <p className="text-sm text-[var(--text-muted)]">{r.comment}</p>}

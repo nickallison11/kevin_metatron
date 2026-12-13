@@ -21,6 +21,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/startups", get(list_startups))
         .route("/startups/:startup_user_id", get(get_startup).post(submit_rating))
+        .route("/startups/:startup_user_id/mine", get(my_review_of))
         .route("/mine", get(my_reviews))
         .route("/mine/summary", get(my_review_summary))
         .route("/verify", put(verify_rating))
@@ -37,7 +38,6 @@ const PLATFORM_WEIGHT_FOUNDER: f64 = 0.6;
 const REVIEWER_WEIGHT: f64 = 0.4;
 const ANON_WEIGHT: f64 = 0.15;
 const MIN_ACCOUNT_AGE_DAYS: i64 = 7;
-const ANON_VERIFY_WINDOW_DAYS: i64 = 14;
 
 pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
@@ -194,6 +194,15 @@ struct CommunityScoreSummary {
 struct PublicReviewRow {
     id: Uuid,
     tier: String,
+    /// "TLCOM · Investor", or "Verified investor" when they hid their name.
+    #[sqlx(default)]
+    label: String,
+    #[serde(skip)]
+    reviewer_name: Option<String>,
+    #[serde(skip)]
+    reviewer_role: Option<String>,
+    #[serde(skip)]
+    show_name: bool,
     overall_stars: i16,
     team_score: Option<i16>,
     market_score: Option<i16>,
@@ -259,28 +268,99 @@ async fn get_startup(
     .await
     .map_err(internal)?;
 
-    let reviews = sqlx::query_as::<_, PublicReviewRow>(
-        r#"
-        SELECT id, tier, overall_stars, team_score, market_score, traction_score, product_score, comment, created_at
-        FROM startup_ratings
-        WHERE startup_user_id = $1
-          AND is_flagged = FALSE
-          AND (tier != 'anonymous' OR verified_at IS NOT NULL OR created_at > NOW() - make_interval(days => $2))
-        ORDER BY created_at DESC
-        LIMIT 50
-        "#,
-    )
+    let mut reviews = sqlx::query_as::<_, PublicReviewRow>(&format!(
+        "SELECT {REVIEW_COLUMNS} FROM startup_ratings r {REVIEWER_JOINS} \
+         WHERE r.startup_user_id = $1 AND r.is_flagged = FALSE AND r.tier = 'platform' \
+         ORDER BY r.created_at DESC LIMIT 50"
+    ))
     .bind(startup_user_id)
-    .bind(ANON_VERIFY_WINDOW_DAYS as i32)
     .fetch_all(&state.db)
     .await
     .map_err(internal)?;
+    for r in &mut reviews {
+        r.label = review_label(r.reviewer_name.as_deref(), r.reviewer_role.as_deref(), r.show_name);
+    }
 
     Ok(Json(StartupDetailResponse {
         profile,
         angel_score,
         community_score,
         reviews,
+    }))
+}
+
+/// Review columns plus who wrote it (platform reviews only).
+const REVIEW_COLUMNS: &str = "r.id, r.tier, r.overall_stars, r.team_score, r.market_score, r.traction_score, \
+    r.product_score, r.comment, r.created_at, r.show_name, u.role::text AS reviewer_role, \
+    COALESCE(NULLIF(TRIM(ip.firm_name), ''), NULLIF(TRIM(pp.company_name), ''), \
+             NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')) AS reviewer_name";
+const REVIEWER_JOINS: &str = "LEFT JOIN users u ON u.id = r.platform_user_id \
+    LEFT JOIN investor_profiles ip ON ip.user_id = u.id AND u.role = 'INVESTOR' \
+    LEFT JOIN profiles pp ON pp.user_id = u.id AND u.role = 'STARTUP'";
+
+fn role_word(role: Option<&str>) -> &'static str {
+    match role {
+        Some("INVESTOR") => "Investor",
+        Some("INTERMEDIARY") => "Connector",
+        Some("STARTUP") => "Founder",
+        _ => "Member",
+    }
+}
+
+/// "TLCOM · Investor" when shown, "Verified investor" when hidden or unnamed.
+fn review_label(name: Option<&str>, role: Option<&str>, show_name: bool) -> String {
+    let word = role_word(role);
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) if show_name => format!("{n} · {word}"),
+        _ => format!("Verified {}", word.to_lowercase()),
+    }
+}
+
+#[derive(Serialize)]
+struct MyReviewResponse {
+    review: Option<PublicReviewRow>,
+    /// How the review is labelled with the name shown, and hidden.
+    named_label: String,
+    hidden_label: String,
+}
+
+/// GET /ratings/startups/:id/mine: the signed-in user's own review of this
+/// startup, if any, and the two labels they can choose between.
+async fn my_review_of(
+    State(state): State<Arc<AppState>>,
+    Path(startup_user_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<MyReviewResponse>, (StatusCode, String)> {
+    let user = require_user_optional(&state, bearer_token(&headers))
+        .await?
+        .ok_or((StatusCode::UNAUTHORIZED, "Sign in to review this startup.".to_string()))?;
+    let mut review = sqlx::query_as::<_, PublicReviewRow>(&format!(
+        "SELECT {REVIEW_COLUMNS} FROM startup_ratings r {REVIEWER_JOINS} \
+         WHERE r.startup_user_id = $1 AND r.platform_user_id = $2"
+    ))
+    .bind(startup_user_id)
+    .bind(user.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?;
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(ip.firm_name), ''), NULLIF(TRIM(pp.company_name), ''), \
+                NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')) \
+         FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id AND u.role = 'INVESTOR' \
+         LEFT JOIN profiles pp ON pp.user_id = u.id AND u.role = 'STARTUP' WHERE u.id = $1",
+    )
+    .bind(user.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?
+    .flatten();
+    if let Some(r) = review.as_mut() {
+        r.label = review_label(r.reviewer_name.as_deref(), r.reviewer_role.as_deref(), r.show_name);
+    }
+    Ok(Json(MyReviewResponse {
+        review,
+        named_label: review_label(name.as_deref(), Some(&user.role), true),
+        hidden_label: review_label(None, Some(&user.role), false),
     }))
 }
 
@@ -296,6 +376,9 @@ struct SubmitRatingRequest {
     traction_score: Option<i16>,
     product_score: Option<i16>,
     comment: Option<String>,
+    /// Show the reviewer's name with the review (default yes).
+    #[serde(default)]
+    show_name: Option<bool>,
     /// Required only when submitting with no bearer token at all.
     name: Option<String>,
     email: Option<String>,
@@ -398,6 +481,10 @@ async fn submit_rating(
     let owner_domain = email_domain(&owner_email);
 
     let identity = resolve_identity(&state, &headers, &body).await?;
+    // Only platform accounts (founders, investors, connectors) review startups.
+    if !matches!(identity, Identity::Platform { .. }) {
+        return Err((StatusCode::UNAUTHORIZED, "Sign in to review this startup.".to_string()));
+    }
 
     let mut is_flagged = false;
     let mut flag_reason: Option<&'static str> = None;
@@ -419,9 +506,10 @@ async fn submit_rating(
                 r#"
                 INSERT INTO startup_ratings (
                     startup_user_id, platform_user_id, tier, overall_stars,
-                    team_score, market_score, traction_score, product_score, comment, weight
-                ) VALUES ($1, $2, 'platform', $3, $4, $5, $6, $7, $8, $9::float8)
+                    team_score, market_score, traction_score, product_score, comment, weight, show_name
+                ) VALUES ($1, $2, 'platform', $3, $4, $5, $6, $7, $8, $9::float8, $10)
                 ON CONFLICT (startup_user_id, platform_user_id) DO UPDATE SET
+                    show_name = EXCLUDED.show_name,
                     overall_stars = EXCLUDED.overall_stars,
                     team_score = EXCLUDED.team_score,
                     market_score = EXCLUDED.market_score,
@@ -442,6 +530,7 @@ async fn submit_rating(
             .bind(body.product_score)
             .bind(&body.comment)
             .bind(weight)
+            .bind(body.show_name.unwrap_or(true))
             .fetch_one(&state.db)
             .await
             .map_err(internal)?;
@@ -721,4 +810,16 @@ async fn my_review_summary(
     .map_err(internal)?;
 
     Ok(Json(summary))
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::review_label;
+
+    #[test]
+    fn labels() {
+        assert_eq!(review_label(Some("TLCOM"), Some("INVESTOR"), true), "TLCOM · Investor");
+        assert_eq!(review_label(Some("TLCOM"), Some("INVESTOR"), false), "Verified investor");
+        assert_eq!(review_label(None, Some("STARTUP"), true), "Verified founder");
+    }
 }

@@ -1620,14 +1620,10 @@ pub(crate) async fn request_intro_for(
 
         if let Some((founder_email, founder_tg, founder_wa, company_name)) = founder {
             let company = company_name.unwrap_or_else(|| "your company".to_string());
-            let subject = format!("{} wants to connect with {}", investor_name, company);
-            let html = email::deck_viewed_html(&investor_name, &company);
-            let msg = format!(
-                "🎉 {} is interested in connecting with {}! Accept or decline here: {}",
-                investor_name,
-                company,
-                crate::routes::match_page::url(&state, match_id, founder_id)
-            );
+            let review_url = crate::routes::match_page::url(&state, match_id, founder_id);
+            let subject = format!("{} would like an intro", investor_name);
+            let html = email::intro_requested_founder_html(&investor_name, &company, &review_url);
+            let msg = format!("{} would like an intro to {}. Accept or decline here: {}", investor_name, company, review_url);
             email::send_email(
                 &state.http_client,
                 state.resend_api_key.as_deref(),

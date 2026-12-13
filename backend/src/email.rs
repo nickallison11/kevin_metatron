@@ -933,7 +933,7 @@ pub fn intro_investor_email_html(
 
 <div style="margin:24px 0 0 0;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;">
   <p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>
-  <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+  <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 </div>
 "#
         ),
@@ -965,7 +965,7 @@ pub fn intro_founder_confirmation_html(
   <a href="https://kevin.metatron.id/startup/profile" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Update your profile →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -986,7 +986,7 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
   <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -998,10 +998,10 @@ pub fn intro_accepted_founder_html(
     investor_email: &str,
 ) -> String {
     shell_html(
-        &format!("{} is interested in {}!", investor_name, company_name),
+        &format!("You're connected with {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Great news! <strong>{investor_name}</strong> has reviewed your pitch and wants to connect.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Intro accepted. <strong>{company_name}</strong> and <strong>{investor_name}</strong> are now connected. Here are their details.</p>
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Their contact</p>
@@ -1014,7 +1014,7 @@ pub fn intro_accepted_founder_html(
   <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1036,7 +1036,7 @@ pub fn intro_accepted_investor_html(
         &format!("You're connected with {}", company_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Hi {investor_name}, you expressed interest in <strong>{company_name}</strong> via metatron. Here are their contact details.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Intro accepted. <strong>{investor_name}</strong> and <strong>{company_name}</strong> are now connected. Here are the founder's details.</p>
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Founder contact</p>
@@ -1050,7 +1050,24 @@ pub fn intro_accepted_investor_html(
   <a href="https://kevin.metatron.id/investor/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+"#
+        ),
+    )
+}
+
+/// To the founder when an investor asks Kevin for an intro.
+pub fn intro_requested_founder_html(investor_name: &str, company_name: &str, review_url: &str) -> String {
+    shell_html(
+        &format!("{} would like an intro", investor_name),
+        &format!(
+            r#"
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> would like an intro to <strong>{company_name}</strong>.</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Accept and Kevin shares your details with each other.</p>
+<p style="margin:0 0 24px 0;">
+  <a href="{review_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Review the intro →</a>
+</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1067,7 +1084,7 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str) -> String {
 <p style="margin:0 0 24px 0;">
   <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1100,7 +1117,7 @@ pub fn kevin_intro_suggestion_email_html(
   <a href="{dashboard_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Review &amp; approve in dashboard →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>metatron · The intelligence layer between founders and capital.</p>
+<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )

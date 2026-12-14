@@ -18,12 +18,12 @@ use crate::state::AppState;
 const REFRESH_DAYS: i64 = 180;
 /// Coresignal profiles fetched per calendar month, at most (env CORESIGNAL_MONTHLY_LIMIT).
 const CORESIGNAL_MONTHLY_DEFAULT: i64 = 125;
-const CORESIGNAL: &str = "https://api.coresignal.com/cdapi/v2";
+pub(crate) const CORESIGNAL: &str = "https://api.coresignal.com/cdapi/v2";
 const BRIGHTDATA: &str = "https://api.brightdata.com/datasets/v3";
 const BD_PEOPLE: &str = "gd_l1viktl72bvl7bjuj0";
 const BD_COMPANY: &str = "gd_l1vikfnt1wgvvqz95w";
 /// Coresignal's firewall refuses requests without a browser-like user agent.
-const USER_AGENT: &str = "metatron/1.0 (+https://metatron.id)";
+pub(crate) const USER_AGENT: &str = "metatron/1.0 (+https://metatron.id)";
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Role {
@@ -491,7 +491,7 @@ fn parse_multi(d: &Value) -> (Company, Found) {
     (company, found)
 }
 
-fn env_key(name: &str) -> Option<String> {
+pub(crate) fn env_key(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
@@ -513,7 +513,7 @@ fn s(v: &Value) -> Option<String> {
     v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-async fn coresignal_get(state: &AppState, key: &str, path: &str) -> Option<Value> {
+pub(crate) async fn coresignal_get(state: &AppState, key: &str, path: &str) -> Option<Value> {
     let resp = state
         .http_client
         .get(format!("{CORESIGNAL}{path}"))

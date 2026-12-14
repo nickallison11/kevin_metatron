@@ -899,6 +899,49 @@ pub struct OutsideContact<'a> {
     pub block_url: &'a str,
 }
 
+/// Footer for an email to someone not on metatron: a way in, why they got
+/// it and where their details came from (GDPR Art. 14), and a way to stop
+/// for good.
+pub fn outside_footer(requester: &str, join_label: &str, o: &OutsideContact<'_>) -> String {
+    format!(
+        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">{join_label}</a></p>
+<p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
+        join = o.join_url,
+        privacy = o.privacy_url,
+        block = o.block_url,
+    )
+}
+
+/// An investor on metatron asked Kevin to introduce them to a startup that
+/// isn't on metatron. Sent to the startup's public company address.
+pub fn intro_outside_founder_html(
+    company_name: &str,
+    investor_name: &str,
+    investor_email: &str,
+    reasoning: &str,
+    outside: &OutsideContact<'_>,
+) -> String {
+    let footer = outside_footer(investor_name, "Join metatron →", outside);
+    shell_html(
+        &format!("{investor_name} would like to meet {company_name}"),
+        &format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Hi {company_name} team,</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
+
+<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Why I made this match</p>
+  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
+</div>
+
+<p style="margin:0;font-size:14px;color:#e8e8ed;">To connect, email them at <a href="mailto:{investor_email}" style="color:#a29bfe;">{investor_email}</a>.</p>
+<p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+{footer}
+"#
+        ),
+    )
+}
+
 pub fn intro_investor_email_html(
     investor_name: &str,
     company_name: &str,
@@ -911,16 +954,9 @@ pub fn intro_investor_email_html(
 ) -> String {
     // Someone not on metatron: say why they got this and where their details
     // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
-    let outside_block = match outside {
-        Some(o) => format!(
-            r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">See {company_name} on metatron →</a></p>
-<p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {company_name} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as your firm's website and investor listings. metatron only uses them to pass on introductions founders ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
-            join = o.join_url,
-            privacy = o.privacy_url,
-            block = o.block_url,
-        ),
-        None => String::new(),
-    };
+    let outside_block = outside
+        .map(|o| outside_footer(company_name, &format!("See {company_name} on metatron →"), &o))
+        .unwrap_or_default();
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:16px 0 0 0;">

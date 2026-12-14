@@ -91,13 +91,15 @@ struct MatchRow {
     display_sector: Option<String>,
     display_stage: Option<String>,
     display_country: Option<String>,
+    match_type: String,
 }
 
 async fn load_match(state: &AppState, match_id: Uuid) -> Result<MatchRow, (StatusCode, String)> {
     sqlx::query_as(
         r#"SELECT for_user_id, matched_user_id, score, reasoning, intro_reasoning,
                   intro_requested_at, intro_accepted_at, intro_passed_at, owner_passed_at,
-                  display_name, display_one_liner, display_sector, display_stage, display_country
+                  display_name, display_one_liner, display_sector, display_stage, display_country,
+                  match_type
              FROM kevin_matches WHERE id = $1"#,
     )
     .bind(match_id)
@@ -424,7 +426,19 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
             }
             card
         }
-        // A connector's investor contact: only what the match stored.
+        // Someone outside metatron (an imported investor, or a startup Kevin
+        // found): only what the match stored.
+        None if m.match_type == "investor_founder" => Card {
+            kind: "startup".into(),
+            name: clean(&m.display_name).unwrap_or_else(|| "Startup".into()),
+            headline: clean(&m.display_one_liner),
+            location: clean(&m.display_country),
+            details: [clean(&m.display_sector).map(|s| format!("Sector: {s}")), clean(&m.display_stage).map(|s| format!("Last round: {s}"))]
+                .into_iter()
+                .flatten()
+                .collect(),
+            ..Default::default()
+        },
         None => Card {
             kind: "investor".into(),
             name: clean(&m.display_name).unwrap_or_else(|| "Investor".into()),

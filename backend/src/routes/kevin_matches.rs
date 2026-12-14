@@ -1007,7 +1007,11 @@ pub(crate) async fn generate_for(
         let json = serde_json::to_string(&all).unwrap_or_default();
         (ctx, json, info, "founder_investor")
     } else {
-        // Investor → find founders (unchanged logic, no connector contacts for this direction)
+        // Investor → find founders: founders on metatron, plus startups
+        // Kevin found outside it (paid investors fetch a few new ones per run).
+        if !rescore && (user.is_basic || user.is_pro) {
+            crate::outside_founders::discover(&state, user.id).await;
+        }
         let inv_profile: Option<(Option<String>, Option<String>, Option<Vec<String>>, Option<Vec<String>>)> =
             sqlx::query_as(
                 "SELECT firm_name, investment_thesis, sectors, stages FROM investor_profiles WHERE user_id = $1",
@@ -1072,6 +1076,36 @@ pub(crate) async fn generate_for(
         .await
         .map_err(internal)?;
 
+        #[derive(sqlx::FromRow)]
+        struct OutsideCandidate {
+            id: Uuid,
+            name: String,
+            one_liner: Option<String>,
+            sector_focus: Option<String>,
+            stage_focus: Option<String>,
+            geography: Option<String>,
+        }
+        let outside: Vec<OutsideCandidate> = sqlx::query_as(
+            r#"SELECT id, name, one_liner, sector_focus, stage_focus, geography
+                 FROM connector_network_contacts
+                 WHERE role = 'founder' AND is_archived = false AND email IS NOT NULL
+                   AND LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions)
+                   AND CASE WHEN $2 THEN id IN (
+                     SELECT contact_id FROM kevin_matches
+                     WHERE for_user_id = $1 AND contact_id IS NOT NULL
+                   ) ELSE id NOT IN (
+                     SELECT contact_id FROM kevin_matches
+                     WHERE for_user_id = $1 AND contact_id IS NOT NULL
+                   ) END
+                 ORDER BY created_at DESC LIMIT $3"#,
+        )
+        .bind(user.id)
+        .bind(rescore)
+        .bind(if rescore { 1000_i64 } else { 20 })
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal)?;
+
         let mut info: HashMap<String, CandidateInfo> = HashMap::new();
         for f in &founders {
             let id = f.user_id.to_string();
@@ -1085,7 +1119,35 @@ pub(crate) async fn generate_for(
             });
         }
 
-        let json = serde_json::to_string(&founders).unwrap_or_default();
+        let mut all: Vec<Value> = founders
+            .iter()
+            .map(|f| {
+                let mut v = serde_json::to_value(f).unwrap_or_default();
+                v["id"] = Value::String(f.user_id.to_string());
+                v
+            })
+            .collect();
+        for c in &outside {
+            let id = c.id.to_string();
+            info.insert(id.clone(), CandidateInfo {
+                source: "contact",
+                display_name: Some(c.name.clone()),
+                display_one_liner: c.one_liner.clone(),
+                display_sector: c.sector_focus.clone(),
+                display_stage: c.stage_focus.clone(),
+                display_country: c.geography.clone(),
+            });
+            all.push(serde_json::json!({
+                "id": id,
+                "company_name": c.name,
+                "one_liner": c.one_liner,
+                "sector": c.sector_focus,
+                "stage": c.stage_focus,
+                "country": c.geography,
+                "not_on_metatron": true,
+            }));
+        }
+        let json = serde_json::to_string(&all).unwrap_or_default();
         (ctx, json, info, "investor_founder")
     };
 
@@ -1566,6 +1628,78 @@ async fn request_intro(
 
 /// The owner of a match asks for the intro: from the Matches page or the
 /// match page Kevin links to.
+/// An investor asked to meet a startup Kevin found outside metatron: Kevin
+/// emails the startup's company address on the investor's behalf.
+async fn intro_outside_founder(
+    state: &Arc<AppState>,
+    investor_id: Uuid,
+    match_id: Uuid,
+    contact_id: Uuid,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let contact: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, email FROM connector_network_contacts WHERE id = $1 AND role = 'founder'")
+            .bind(contact_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal)?;
+    let (company, email) = contact.ok_or((StatusCode::NOT_FOUND, "contact not found".to_string()))?;
+    let email = email
+        .map(|e| e.trim().to_lowercase())
+        .filter(|e| !e.is_empty())
+        .ok_or((StatusCode::BAD_REQUEST, "We have no address for this startup.".to_string()))?;
+    if crate::routes::unsubscribe::is_suppressed(&state.db, &email).await {
+        return Err((StatusCode::CONFLICT, "This startup has asked not to be contacted.".to_string()));
+    }
+
+    let (investor_email, firm): (String, Option<String>) = sqlx::query_as(
+        "SELECT u.email, NULLIF(TRIM(ip.firm_name), '') FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(investor_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
+    let investor_name = firm.unwrap_or_else(|| "An investor".to_string());
+    let reasoning: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(intro_reasoning), ''), reasoning) FROM kevin_matches WHERE id = $1",
+    )
+    .bind(match_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
+
+    let block_url = format!(
+        "{}/unsubscribe/contact?token={}",
+        state.public_base_url,
+        crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &email),
+    );
+    let join_url = format!("{}/auth/signup", state.frontend_url);
+    let privacy_url = format!("{}/privacy", state.frontend_url);
+    let html = email::intro_outside_founder_html(
+        &company,
+        &investor_name,
+        &investor_email,
+        reasoning.as_deref().unwrap_or_default(),
+        &email::OutsideContact { join_url: &join_url, privacy_url: &privacy_url, block_url: &block_url },
+    );
+    let to = intro_test_email().unwrap_or_else(|| email.clone());
+    email::send_email(
+        &state.http_client,
+        state.resend_api_key.as_deref(),
+        &state.email_from,
+        &to,
+        &format!("{investor_name} would like to meet {company}"),
+        &html,
+    )
+    .await;
+
+    sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
+        .bind(match_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal)?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
 /// Test address that takes every investor intro instead of the real investor.
 /// Unset or empty means live: intros go to the investor.
 fn intro_test_email() -> Option<String> {
@@ -1597,7 +1731,7 @@ pub(crate) async fn request_intro_for(
             .await
             .map_err(internal)?;
 
-        let (matched_user_id, _contact_id, intro_requested_at) =
+        let (matched_user_id, contact_id, intro_requested_at) =
             row.ok_or((StatusCode::NOT_FOUND, "match not found".to_string()))?;
 
         if intro_requested_at.is_some() {
@@ -1605,10 +1739,10 @@ pub(crate) async fn request_intro_for(
         }
 
         let Some(founder_id) = matched_user_id else {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "intro requests only available for platform founders".to_string(),
-            ));
+            let Some(contact_id) = contact_id else {
+                return Err((StatusCode::BAD_REQUEST, "This match has no one to introduce.".to_string()));
+            };
+            return intro_outside_founder(&state, user.id, match_id, contact_id).await;
         };
 
         let investor_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
@@ -1805,7 +1939,9 @@ pub(crate) async fn request_intro_for(
             .await
             .map_err(internal)?;
 
-        let is_metatron_connect = connector_email.ends_with("@metatrondao.io");
+        // metatron's own list: Kevin emails the investor directly. Other
+        // connectors pass the intro on themselves.
+        let is_metatron_connect = crate::outside_founders::is_metatron_address(&connector_email);
 
         let investor_name: String = contact_firm.clone().unwrap_or_else(|| contact_name.clone());
         investor_display_name = investor_name.clone();

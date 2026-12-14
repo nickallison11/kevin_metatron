@@ -882,11 +882,12 @@ pub(crate) async fn generate_for(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            geographies: Option<Vec<String>>,
             background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country, le.summary AS background
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
                  LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
@@ -972,6 +973,7 @@ pub(crate) async fn generate_for(
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
                 "country": inv.country,
+                "regions": inv.geographies,
                 "background": inv.background,
             }));
         }
@@ -1012,23 +1014,49 @@ pub(crate) async fn generate_for(
         if !rescore && (user.is_basic || user.is_pro) {
             crate::outside_founders::discover(&state, user.id).await;
         }
-        let inv_profile: Option<(Option<String>, Option<String>, Option<Vec<String>>, Option<Vec<String>>)> =
-            sqlx::query_as(
-                "SELECT firm_name, investment_thesis, sectors, stages FROM investor_profiles WHERE user_id = $1",
-            )
-            .bind(user.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(internal)?;
-
-        let (firm, thesis, sectors, stages) = inv_profile.unwrap_or((None, None, None, None));
+        // Everything the four parts are scored on: without the ticket range
+        // and regions the model guessed full marks (2026-12-14).
+        #[derive(sqlx::FromRow, Default)]
+        struct InvSubject {
+            firm_name: Option<String>,
+            bio: Option<String>,
+            investment_thesis: Option<String>,
+            sectors: Option<Vec<String>>,
+            stages: Option<Vec<String>>,
+            geographies: Option<Vec<String>>,
+            country: Option<String>,
+            ticket_size_min: Option<i64>,
+            ticket_size_max: Option<i64>,
+        }
+        let inv: InvSubject = sqlx::query_as(
+            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, country,
+                    ticket_size_min, ticket_size_max
+               FROM investor_profiles WHERE user_id = $1",
+        )
+        .bind(user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .unwrap_or_default();
+        let ticket = match (inv.ticket_size_min, inv.ticket_size_max) {
+            (Some(a), Some(b)) => format!("${a}-${b}"),
+            (Some(a), None) => format!("from ${a}"),
+            (None, Some(b)) => format!("up to ${b}"),
+            (None, None) => "not stated".into(),
+        };
+        let regions = inv.geographies.clone().filter(|g| !g.is_empty()).map(|g| g.join(", ")).unwrap_or_else(|| "not stated".into());
         let ctx = format!(
-            "Investor: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}",
-            firm.unwrap_or_default(),
-            thesis.unwrap_or_default(),
-            sectors.clone().unwrap_or_default(),
-            stages.clone().unwrap_or_default()
+            "Investor: {}, Based in: {}, Bio: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}, Regions: {}, Ticket size: {}",
+            inv.firm_name.clone().unwrap_or_default(),
+            inv.country.clone().unwrap_or_else(|| "not stated".into()),
+            inv.bio.clone().unwrap_or_default(),
+            inv.investment_thesis.clone().unwrap_or_default(),
+            inv.sectors.clone().unwrap_or_default(),
+            inv.stages.clone().unwrap_or_default(),
+            regions,
+            ticket,
         );
+        let (sectors, stages) = (inv.sectors.clone(), inv.stages.clone());
 
         #[derive(sqlx::FromRow, Serialize)]
         struct FounderCandidate {
@@ -1040,6 +1068,8 @@ pub(crate) async fn generate_for(
             country: Option<String>,
             angel_score: Option<i32>,
             deck_excerpt: Option<String>,
+            /// What they're raising, from their latest pitch.
+            raise: Option<String>,
             /// The founder's LinkedIn headline and past roles, when fetched.
             founder_background: Option<String>,
         }
@@ -1047,6 +1077,9 @@ pub(crate) async fn generate_for(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
                       a.score AS angel_score,
                       NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
+                      (SELECT COALESCE(NULLIF(TRIM(pi.funding_ask), ''), pi.target_raise::text || ' ' || COALESCE(pi.currency, ''))
+                         FROM pitches pi WHERE pi.created_by = p.user_id
+                         ORDER BY pi.updated_at DESC NULLS LAST LIMIT 1) AS raise,
                       le.summary AS founder_background
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id

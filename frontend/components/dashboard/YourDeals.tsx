@@ -1,7 +1,8 @@
 "use client";
 
 // Every intro in three columns (requested, connected, closed), on both the
-// investor and the founder dashboard. One row per person.
+// investor and the founder dashboard. One row per person. Hidden until there
+// is at least one intro.
 
 import Link from "next/link";
 import { LogoTile } from "@/components/LogoTile";
@@ -65,25 +66,20 @@ export function YourDeals({
   deals,
   base,
   title = "Your deals",
-  emptyText = "No intros yet.",
   otherSide,
 }: {
   deals: Deal[] | null;
   /** Where a row links, e.g. "/investor/startups/". */
   base: string;
   title?: string;
-  emptyText?: string;
   /** "Founder" or "Investor", for "Founder declined". */
   otherSide: string;
 }) {
+  if (!deals || deals.length === 0) return null;
   return (
   <section id="deals" className="flex scroll-mt-6 flex-col gap-3">
     <h2 className="text-base font-semibold">{title}</h2>
-    {!deals ? (
-      <p className="text-sm text-[var(--text-muted)]">Loading…</p>
-    ) : deals.length === 0 ? (
-      <p className="text-sm text-[var(--text-muted)]">{emptyText}</p>
-    ) : (
+    {(
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {(
           [

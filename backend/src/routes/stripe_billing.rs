@@ -201,6 +201,9 @@ async fn create_checkout(
             ("customer", customer_id),
             ("line_items[0][price]", price_id),
             ("line_items[0][quantity]", "1".into()),
+            // Charge the currency the user picked, at our own EUR/USD price:
+            // no Stripe conversion (it added 4% and showed €9.67 for $9.99).
+            ("adaptive_pricing[enabled]", "false".into()),
             ("client_reference_id", user.id.to_string()),
             ("subscription_data[metadata][user_id]", user.id.to_string()),
             ("success_url", success_url),

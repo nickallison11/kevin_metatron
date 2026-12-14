@@ -271,6 +271,14 @@ function PricingPageInner() {
     );
   }
 
+  if (paymentsEnabled === null) {
+    return (
+      <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-5">
+        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+      </main>
+    );
+  }
+
   if (!paymentsEnabled) {
     return (
       <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-5">

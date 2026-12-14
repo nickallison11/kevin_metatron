@@ -1195,7 +1195,13 @@ For each candidate, return:
 - sector, stage, region, ticket: the part scores
 - reasoning: max 40 words, {reasoning_rule}
 - intro_reasoning: max 40 words, {intro_rule}
-Both texts: be specific (stage, sector, problem, region, ticket size), name a real mismatch honestly, always include currency symbols for amounts (e.g. $100K, $1M), never be generic.
+Both texts:
+- Be specific (stage, sector, problem, region, ticket size) and use only facts in the data above. Never be generic.
+- Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their $200K-$500K tickets are below your $1M raise."). If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
+- Don't mention missing data (e.g. "ticket size is unstated").
+- A funding ask or round size is the raise, never traction. Traction is revenue, users, customers, growth or money already raised.
+- No hype words (massive, huge, incredible, game-changing).
+- Always include currency symbols for amounts (e.g. $100K, $1M).
 
 Return ONLY a valid JSON array, no markdown, no code fences:
 [{{"id":"...","sector":0,"stage":0,"region":0,"ticket":0,"reasoning":"...","intro_reasoning":"..."}}]

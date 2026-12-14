@@ -34,6 +34,7 @@ type KevinMatch = {
   logo_url?: string | null;
   intro_requested_at: string | null;
   intro_accepted_at?: string | null;
+  intro_passed_at?: string | null;
 };
 
 const short = (s: string | null | undefined, max: number) => (s && s.trim().length <= max ? s.trim() : null);
@@ -160,6 +161,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
             const m = matchFor[it.id];
             if (!m) return null;
             if (m.intro_accepted_at) return <span className="text-[13px] font-medium text-[var(--good)]">Connected</span>;
+            if (m.intro_passed_at) return <span className="text-[13px] text-[var(--text-muted)]">Declined</span>;
             if (m.intro_requested_at) return <span className="text-[13px] text-[var(--text-muted)]">Intro requested</span>;
             return (
               <button

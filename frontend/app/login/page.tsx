@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { API_BASE } from "@/lib/api";
 import { setAccessToken } from "@/lib/tokenStore";
+import { finishClaim } from "@/lib/claim";
 import { takeAfterLogin } from "@/lib/afterLogin";
 
 function decodeRoleFromJwt(token: string): string | null {
@@ -191,6 +192,7 @@ export default function LoginPage() {
       }
 
       setAccessToken(data.token);
+      await finishClaim(data.token);
       const role = decodeRoleFromJwt(data.token);
       router.push(takeAfterLogin() ?? dashboardPathForRole(role));
     } catch {
@@ -227,6 +229,7 @@ export default function LoginPage() {
       }
 
       setAccessToken(data.token);
+      await finishClaim(data.token);
       const role = decodeRoleFromJwt(data.token);
       router.push(takeAfterLogin() ?? dashboardPathForRole(role));
     } catch {

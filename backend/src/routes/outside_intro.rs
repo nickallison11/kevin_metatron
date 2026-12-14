@@ -148,7 +148,9 @@ async fn view(state: &AppState, l: &Link) -> Value {
             "role": if l.contact_role == "founder" { "founder" } else { "investor" },
             "name": l.contact_name,
             "company": l.contact_firm,
-            "email": l.contact_email,
+            // Not pre-filled while intros go to a test inbox (dev): the
+            // sign-up code would go to the real company.
+            "email": if crate::routes::kevin_matches::intro_test_email().is_some() { None } else { l.contact_email.clone() },
         },
         "claimed": l.claimed_by.is_some(),
     })

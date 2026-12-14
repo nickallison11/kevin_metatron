@@ -52,6 +52,8 @@ pub struct KevinMatch {
     pub intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
     #[sqlx(default)]
     pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[sqlx(default)]
+    pub intro_passed_at: Option<chrono::DateTime<chrono::Utc>>,
     /// When Kevin first matched these two ("new this week" counts by this;
     /// generated_at moves every time the match is re-checked).
     #[sqlx(default)]
@@ -117,6 +119,9 @@ fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
 }
 
+/// Lowest fit at which Kevin offers a startup that isn't on metatron.
+const OUTSIDE_STARTUP_MIN_FIT: i32 = 60;
+
 const FETCH_SQL: &str = r#"
     SELECT km.id, km.matched_user_id, km.match_type, km.score, km.reasoning, km.generated_at,
         COALESCE(km.display_name, ip.firm_name) AS firm_name,
@@ -128,6 +133,7 @@ const FETCH_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         km.intro_accepted_at,
+        km.intro_passed_at,
         COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
@@ -161,6 +167,7 @@ const FETCH_TYPED_SQL: &str = r#"
         a.score AS angel_score,
         km.intro_requested_at,
         km.intro_accepted_at,
+        km.intro_passed_at,
         COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
@@ -1373,6 +1380,20 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let hard_fit = fit.hard_fit();
 
         let id_column = if info.source == "user" { "matched_user_id" } else { "contact_id" };
+        // A startup outside metatron is only offered when the fit is good:
+        // an intro to it emails a company that never signed up. A weaker one
+        // is dropped (kept once an intro was asked for).
+        if match_type == "investor_founder" && info.source == "contact" && score < OUTSIDE_STARTUP_MIN_FIT {
+            let _ = sqlx::query(
+                "DELETE FROM kevin_matches WHERE for_user_id = $1 AND contact_id = $2 AND match_type = $3 AND intro_requested_at IS NULL",
+            )
+            .bind(user.id)
+            .bind(candidate_uuid)
+            .bind(match_type)
+            .execute(&state.db)
+            .await;
+            continue;
+        }
         if rescore {
             let _ = sqlx::query(&format!(
                 "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4, generated_at = NOW()
@@ -1800,8 +1821,9 @@ async fn intro_outside_founder(
         return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
 
-    let (_investor_email, firm): (String, Option<String>) = sqlx::query_as(
-        "SELECT u.email, NULLIF(TRIM(ip.firm_name), '') FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
+    let (_investor_email, firm, investor_about, investor_website): (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT u.email, NULLIF(TRIM(ip.firm_name), ''), COALESCE(NULLIF(TRIM(ip.investment_thesis), ''), NULLIF(TRIM(ip.bio), '')), NULLIF(TRIM(ip.website), '')
+           FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
     )
     .bind(investor_id)
     .fetch_one(&state.db)
@@ -1816,18 +1838,19 @@ async fn intro_outside_founder(
     .await
     .map_err(internal)?;
 
-    let block_url = format!(
-        "{}/unsubscribe/contact?token={}",
-        state.public_base_url,
-        crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &email),
-    );
+    let block_url = crate::routes::unsubscribe::contact_block_url(state, &email)
+        .await
+        .ok_or_else(|| internal("opt-out link not saved"))?;
     let intro_url = super::outside_intro::create_link(state, match_id, contact_id)
         .await
         .ok_or_else(|| internal("intro link not saved"))?;
     let privacy_url = format!("{}/privacy", state.frontend_url);
+    let investor_about = investor_about.map(|a| crate::outside_founders::short_description(&a, 300));
     let html = email::intro_outside_founder_html(
         &company,
         &investor_name,
+        investor_about.as_deref(),
+        investor_website.as_deref(),
         reasoning.as_deref().unwrap_or_default(),
         &email::OutsideContact { intro_url: &intro_url, privacy_url: &privacy_url, block_url: &block_url },
     );
@@ -1852,7 +1875,7 @@ async fn intro_outside_founder(
 
 /// Test address that takes every investor intro instead of the real investor.
 /// Unset or empty means live: intros go to the investor.
-fn intro_test_email() -> Option<String> {
+pub(crate) fn intro_test_email() -> Option<String> {
     std::env::var("INTRO_TEST_EMAIL").ok().filter(|s| !s.trim().is_empty())
 }
 
@@ -2123,7 +2146,9 @@ pub(crate) async fn request_intro_for(
                 sqlx::query_as(
                     "SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
                 )
-                .bind(&to_email)
+                // The contact's own address: with INTRO_TEST_EMAIL set this
+                // used to find the test account and message its WhatsApp.
+                .bind(&real_email)
                 .fetch_optional(&state.db)
                 .await
                 .unwrap_or(None)
@@ -2137,11 +2162,9 @@ pub(crate) async fn request_intro_for(
             // Send investor email using the new template — always include deck URL
             if !to_email.trim().is_empty() {
                 // Links go to the real address, so a test send shows them as sent.
-                let block_url = format!(
-                    "{}/unsubscribe/contact?token={}",
-                    state.public_base_url,
-                    crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &real_email),
-                );
+                let block_url = crate::routes::unsubscribe::contact_block_url(&state, &real_email)
+                    .await
+                    .ok_or_else(|| internal("opt-out link not saved"))?;
                 let intro_url = super::outside_intro::create_link(&state, match_id, contact_id)
                     .await
                     .ok_or_else(|| internal("intro link not saved"))?;

@@ -77,11 +77,33 @@ fn company_address(emails: &[String]) -> Option<String> {
     })
 }
 
+/// LinkedIn industries of service businesses, not startups.
+const SERVICE_INDUSTRIES: &[&str] = &[
+    "IT Services and IT Consulting",
+    "Business Consulting and Services",
+    "Management Consulting",
+    "Outsourcing and Offshoring Consulting",
+    "Staffing and Recruiting",
+    "Advertising Services",
+    "Marketing Services",
+    "Accounting",
+    "Legal Services",
+    "Design Services",
+];
+/// Startups only: founded in the last this many years, at most this many staff.
+const MAX_AGE_YEARS: i32 = 8;
+const MAX_STAFF: i64 = 200;
+
 fn search_body(sector: &str, rounds: &[&str], countries: &[String]) -> Value {
-    let since = Utc::now().date_naive().with_year(Utc::now().year() - 2).unwrap_or_default();
+    let year = Utc::now().year();
+    let since = Utc::now().date_naive().with_year(year - 2).unwrap_or_default();
     let mut must = vec![
-        json!({"multi_match": {"query": sector, "fields": ["description", "industry"]}}),
+        // What the company is (industry, categories), not any mention in
+        // its description.
+        json!({"multi_match": {"query": sector, "fields": ["industry", "categories_and_keywords"]}}),
         json!({"range": {"last_funding_round.announced_date": {"gte": since.to_string()}}}),
+        json!({"range": {"founded_year": {"gte": year - MAX_AGE_YEARS}}}),
+        json!({"range": {"employees_count": {"lte": MAX_STAFF}}}),
         json!({"exists": {"field": "company_emails"}}),
     ];
     if !rounds.is_empty() {
@@ -89,10 +111,32 @@ fn search_body(sector: &str, rounds: &[&str], countries: &[String]) -> Value {
         must.push(json!({"bool": {"should": should, "minimum_should_match": 1}}));
     }
     if !countries.is_empty() {
-        let should: Vec<Value> = countries.iter().map(|c| json!({"match_phrase": {"hq_country": c}})).collect();
+        // A country ("Kenya") or a region ("Africa").
+        let should: Vec<Value> = countries
+            .iter()
+            .flat_map(|c| [json!({"match_phrase": {"hq_country": c}}), json!({"match_phrase": {"hq_region": c}})])
+            .collect();
         must.push(json!({"bool": {"should": should, "minimum_should_match": 1}}));
     }
-    json!({"query": {"bool": {"must": must}}})
+    let must_not: Vec<Value> = SERVICE_INDUSTRIES.iter().map(|i| json!({"match_phrase": {"industry": i}})).collect();
+    json!({"query": {"bool": {"must": must, "must_not": must_not}}})
+}
+
+/// Whole sentences up to `max` characters; a single long first sentence is
+/// cut at a word, with "…".
+pub(crate) fn short_description(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let head: String = s.chars().take(max).collect();
+    if let Some(i) = head.rfind(|c| c == '.' || c == '!' || c == '?') {
+        if i > max / 3 {
+            return head[..=i].to_string();
+        }
+    }
+    let cut = head.rfind(' ').unwrap_or(head.len());
+    format!("{}…", head[..cut].trim_end_matches(|c: char| c == ',' || c == ';' || c == ':'))
 }
 
 async fn search(state: &AppState, key: &str, body: &Value) -> Vec<i64> {
@@ -197,7 +241,7 @@ async fn save(state: &AppState, owner: Uuid, id: i64, d: &Value) {
         None => false,
     };
     let name = text(&d["company_name"]).unwrap_or_else(|| "Startup".into());
-    let description = text(&d["description"]).map(|s| s.chars().take(300).collect::<String>());
+    let description = text(&d["description"]).map(|s| short_description(&s, 300));
     let round = text(&d["last_funding_round"]["type"]);
     let r = sqlx::query(
         r#"INSERT INTO connector_network_contacts
@@ -228,7 +272,7 @@ async fn save(state: &AppState, owner: Uuid, id: i64, d: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{company_address, is_metatron_address, rounds};
+    use super::{company_address, is_metatron_address, rounds, search_body, short_description};
 
     #[test]
     fn picks_company_addresses_only() {
@@ -243,6 +287,22 @@ mod tests {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(rounds(&v(&["pre-seed", "seed", "series-a"])), vec!["Seed", "Series A"]);
         assert!(rounds(&v(&["profitable"])).is_empty());
+    }
+
+    #[test]
+    fn descriptions_end_cleanly() {
+        assert_eq!(short_description("Short one.", 300), "Short one.");
+        let long = format!("{} Second sentence that runs on and on.", "First sentence here.".repeat(1));
+        assert_eq!(short_description(&long, 30), "First sentence here.");
+        assert_eq!(short_description("one two three four five six", 15), "one two three…");
+    }
+
+    #[test]
+    fn search_leaves_out_services() {
+        let b = search_body("Fintech", &["Seed"], &[]).to_string();
+        assert!(b.contains("IT Services and IT Consulting"));
+        assert!(b.contains("founded_year") && b.contains("employees_count"));
+        assert!(!b.contains("\"description\""));
     }
 
     #[test]

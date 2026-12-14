@@ -22,20 +22,35 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/contact", get(contact_get).post(contact_post))
 }
 
-/// Signed link for someone outside metatron to stop all contact from Kevin.
-/// The email is lowercased, hex-encoded and signed, so the link can't be
-/// changed to block someone else.
-pub fn contact_token(secret: &str, email: &str) -> String {
+/// The "Don't contact me again" link for someone outside metatron: a
+/// random code saved for their address (one per address, reused), so the
+/// link doesn't carry the email and can't be changed to block someone else.
+pub async fn contact_block_url(state: &AppState, email: &str) -> Option<String> {
+    use rand::RngCore;
     let email = email.trim().to_lowercase();
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC key");
-    mac.update(format!("contact:{email}").as_bytes());
-    format!("{}:{}", hex::encode(email.as_bytes()), hex::encode(mac.finalize().into_bytes()))
+    let mut bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let token: String = sqlx::query_scalar(
+        "INSERT INTO contact_block_tokens (email, token) VALUES ($1, $2)
+         ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+         RETURNING token",
+    )
+    .bind(&email)
+    .bind(hex::encode(bytes))
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| tracing::warn!("contact block token: {e}"))
+    .ok()?;
+    Some(format!("{}/unsubscribe/contact?token={token}", state.public_base_url))
 }
 
-fn verify_contact_token(secret: &str, token: &str) -> Option<String> {
-    let (email_hex, _) = token.split_once(':')?;
-    let email = String::from_utf8(hex::decode(email_hex).ok()?).ok()?;
-    (contact_token(secret, &email) == token).then_some(email)
+async fn contact_for_token(db: &sqlx::PgPool, token: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT email FROM contact_block_tokens WHERE token = $1")
+        .bind(token)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Whether this address asked never to be contacted.
@@ -53,8 +68,8 @@ async fn contact_get(
     State(state): State<Arc<AppState>>,
     Query(q): Query<UnsubscribeQuery>,
 ) -> Result<Html<String>, StatusCode> {
-    verify_contact_token(&state.unsubscribe_secret, &q.token).ok_or(StatusCode::BAD_REQUEST)?;
-    let token = q.token.replace('"', "");
+    contact_for_token(&state.db, &q.token).await.ok_or(StatusCode::BAD_REQUEST)?;
+    let token: String = q.token.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     Ok(Html(CONTACT_CONFIRM_HTML.replace("{token}", &token)))
 }
 
@@ -62,7 +77,7 @@ async fn contact_post(
     State(state): State<Arc<AppState>>,
     Query(q): Query<UnsubscribeQuery>,
 ) -> Result<Html<String>, StatusCode> {
-    let email = verify_contact_token(&state.unsubscribe_secret, &q.token).ok_or(StatusCode::BAD_REQUEST)?;
+    let email = contact_for_token(&state.db, &q.token).await.ok_or(StatusCode::BAD_REQUEST)?;
     sqlx::query("INSERT INTO contact_suppressions (email) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(&email)
         .execute(&state.db)
@@ -178,17 +193,3 @@ h1{font-size:1.4rem;margin-bottom:12px}p{color:#8888a0;line-height:1.6}</style><
 <body><div class="card"><h1>You've been unsubscribed</h1>
 <p>You will no longer receive weekly match emails from metatron. You can re-enable them anytime in your dashboard settings.</p>
 </div></body></html>"#;
-
-#[cfg(test)]
-mod contact_tests {
-    use super::{contact_token, verify_contact_token};
-
-    #[test]
-    fn contact_token_round_trip() {
-        let t = contact_token("s", " Partner@Fund.com ");
-        assert_eq!(verify_contact_token("s", &t).as_deref(), Some("partner@fund.com"));
-        assert_eq!(verify_contact_token("other", &t), None);
-        let forged = format!("{}:{}", hex::encode("x@y.com"), t.split_once(':').unwrap().1);
-        assert_eq!(verify_contact_token("s", &forged), None);
-    }
-}

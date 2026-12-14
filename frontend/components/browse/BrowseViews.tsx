@@ -44,7 +44,7 @@ const CHEQUES: { id: string; label: string; min: number; max: number }[] = [
 const norm = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, "-");
 export const stageName = (v: string) =>
   STAGES.find((x) => x.v === norm(v))?.label ?? v.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Pre /, "Pre-");
-const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
+export const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
 
 function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
   const on = value !== "";

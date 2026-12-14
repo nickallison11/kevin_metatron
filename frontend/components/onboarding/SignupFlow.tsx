@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { CountryCodePicker, DIAL_COUNTRIES } from "@/components/onboarding/CountryCodePicker";
+import { CLAIM_KEY, finishClaim } from "@/lib/claim";
 import { API_BASE } from "@/lib/api";
 import { COUNTRY_COOKIE } from "@/lib/countryCookie";
 import { passwordMeetsRules } from "@/lib/passwordRules";
@@ -71,19 +72,7 @@ async function post(path: string, body: unknown, token?: string | null): Promise
  * (founder or investor, then mobile number and channel), with no way to
  * close it or to pick "Something else".
  */
-/** Set by /auth/signup?claim=<token>: the profile to link once the account exists. */
-export const CLAIM_KEY = "metatron_claim";
-
-/** Links a claimed outside profile to the new account (best effort). */
-async function finishClaim(token: string) {
-  const claim = typeof window !== "undefined" ? sessionStorage.getItem(CLAIM_KEY) : null;
-  if (!claim) return;
-  sessionStorage.removeItem(CLAIM_KEY);
-  await fetch(`${API_BASE}/outside-intro/${encodeURIComponent(claim)}/claim`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-  }).catch(() => null);
-}
+export { CLAIM_KEY };
 
 export default function SignupFlow({
   initialRole,

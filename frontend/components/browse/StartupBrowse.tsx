@@ -20,6 +20,8 @@ type KevinMatch = {
   sector: string | null;
   country: string | null;
   intro_requested_at: string | null;
+  intro_accepted_at?: string | null;
+  intro_passed_at?: string | null;
 };
 
 /** Browse Startups results with the Cards / List / Feed / By fit switch. */
@@ -101,6 +103,8 @@ export function StartupBrowse({
       actions={(it) => {
         if (it.onOpen) {
           const m = byId[it.id.replace(/^match:/, "")];
+          if (m?.intro_accepted_at) return <span className="text-[13px] font-medium text-[var(--good)]">Connected</span>;
+          if (m?.intro_passed_at) return <span className="text-[13px] text-[var(--text-muted)]">Declined</span>;
           if (m?.intro_requested_at) return <span className="text-[13px] text-[var(--text-muted)]">Intro requested</span>;
           return (
             <button

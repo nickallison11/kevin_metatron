@@ -942,10 +942,19 @@ pub fn outside_footer(requester: &str, o: &OutsideContact<'_>) -> String {
 pub fn intro_outside_founder_html(
     company_name: &str,
     investor_name: &str,
+    investor_about: Option<&str>,
+    investor_website: Option<&str>,
     reasoning: &str,
     outside: &OutsideContact<'_>,
 ) -> String {
     let buttons = outside_buttons(outside);
+    // Who the investor is, so the startup can judge the request.
+    let about = investor_about.map(str::trim).filter(|s| !s.is_empty()).map(|a| {
+        format!(r#"<p style="margin:0 0 12px 0;font-size:14px;color:#8888a0;line-height:1.6;">{}</p>"#, html_escape(a))
+    }).unwrap_or_default();
+    let site = investor_website.map(str::trim).filter(|s| s.starts_with("http")).map(|w| {
+        format!(r#"<p style="margin:0 0 16px 0;font-size:14px;"><a href="{w}" style="color:#6c5ce7;text-decoration:none;">{investor_name} website →</a></p>"#)
+    }).unwrap_or_default();
     let footer = outside_footer(investor_name, outside);
     shell_html(
         &format!("{investor_name} would like to meet {company_name}"),
@@ -953,7 +962,8 @@ pub fn intro_outside_founder_html(
             r#"
 <p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Hi {company_name} team,</p>
 <p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
-
+{about}
+{site}
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Why I made this match</p>
   <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
@@ -965,6 +975,30 @@ pub fn intro_outside_founder_html(
 "#
         ),
     )
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// "seed" -> "Seed", "series-a" -> "Series A", "pre-seed" -> "Pre-seed".
+pub fn stage_label(stage: &str) -> String {
+    let k = stage.trim().to_lowercase().replace(['_', ' '], "-");
+    match k.as_str() {
+        "" => String::new(),
+        "idea" => "Idea".into(),
+        "pre-seed" => "Pre-seed".into(),
+        "seed" => "Seed".into(),
+        "series-a" => "Series A".into(),
+        "series-b" => "Series B".into(),
+        "series-c" => "Series C".into(),
+        "growth" => "Growth".into(),
+        _ => {
+            let t = stage.trim();
+            let mut c = t.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+    }
 }
 
 pub fn intro_investor_email_html(
@@ -996,6 +1030,7 @@ pub fn intro_investor_email_html(
         _ => String::new(),
     };
 
+    let stage_shown = stage_label(stage);
     shell_html(
         &format!("{} — a founder Kevin thinks you should meet", company_name),
         &format!(
@@ -1011,7 +1046,7 @@ pub fn intro_investor_email_html(
 <table style="width:100%;border-collapse:collapse;margin:0 0 16px 0;">
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Company</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{company_name}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">About</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{one_liner}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{stage}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{stage_shown}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{sector}</td></tr>
 </table>
 

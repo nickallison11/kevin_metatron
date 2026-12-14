@@ -7,6 +7,8 @@ import { Suspense, use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
+import { countryName, stageName } from "@/components/browse/BrowseViews";
+import { CLAIM_KEY } from "@/lib/claim";
 
 type Intro = {
   status: "open" | "accepted" | "declined";
@@ -61,7 +63,7 @@ function IntroPage({ token }: { token: string }) {
   if (!data) return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
 
   const f = data.from;
-  const facts = [f.stage, f.sector, f.country].filter(Boolean).join(" · ");
+  const facts = [f.stage && stageName(f.stage), f.sector, f.country && countryName(f.country)].filter(Boolean).join(" · ");
   const claimHref = `/auth/signup?claim=${encodeURIComponent(token)}`;
 
   return (
@@ -101,22 +103,23 @@ function IntroPage({ token }: { token: string }) {
             <p className="text-sm text-[var(--text-muted)]">Say yes and you&apos;ll both get each other&apos;s email.</p>
           )}
           <div className="flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void send("meet")}
-              className={`${button} bg-metatron-accent text-white hover:bg-metatron-accent-hover disabled:opacity-60`}
-            >
-              I&apos;d like to meet
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void send("pass")}
-              className={`${button} border border-[var(--overlay-12)] text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-60`}
-            >
-              Not for us
-            </button>
+            {/* The email's "Not for us" lands here with ?answer=pass: that
+                answer gets the primary button. */}
+            {(asked === "pass" ? (["pass", "meet"] as const) : (["meet", "pass"] as const)).map((a, i) => (
+              <button
+                key={a}
+                type="button"
+                disabled={busy}
+                onClick={() => void send(a)}
+                className={`${button} ${
+                  i === 0
+                    ? "bg-metatron-accent text-white hover:bg-metatron-accent-hover"
+                    : "border border-[var(--overlay-12)] text-[var(--text)] hover:bg-[var(--overlay-4)]"
+                } disabled:opacity-60`}
+              >
+                {a === "meet" ? "I\u2019d like to meet" : "Not for us"}
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -146,6 +149,12 @@ function IntroPage({ token }: { token: string }) {
           <Link href={claimHref} className={`${button} mt-3 bg-metatron-accent text-white hover:bg-metatron-accent-hover`}>
             Claim profile
           </Link>
+          <p className="mt-3 text-sm text-[var(--text-muted)]">
+            Already on metatron?{" "}
+            <Link href="/login" onClick={() => sessionStorage.setItem(CLAIM_KEY, token)} className="text-metatron-accent hover:underline">
+              Sign in
+            </Link>
+          </p>
         </div>
       )}
     </div>

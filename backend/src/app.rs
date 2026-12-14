@@ -60,6 +60,7 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .nest("/messages", routes::messages::router())
         .nest("/api/founders", routes::weekly_matches::router())
         .nest("/unsubscribe", routes::unsubscribe::router())
+        .nest("/outside-intro", routes::outside_intro::router())
         .nest("/internal/email-ignore", routes::email_ignore::router())
         .nest("/ratings", routes::ratings::router())
         .nest("/reviewer-accounts", routes::reviewer_accounts::router())

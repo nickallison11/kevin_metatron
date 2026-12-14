@@ -894,19 +894,44 @@ pub async fn send_review_verification_email(
 
 /// Links for an intro email to someone who isn't on metatron.
 pub struct OutsideContact<'a> {
-    pub join_url: &'a str,
+    /// The intro page: answer, then claim the profile.
+    pub intro_url: &'a str,
     pub privacy_url: &'a str,
     pub block_url: &'a str,
+}
+
+/// "I'd like to meet" / "Not for us": both open the intro page, which asks
+/// once more before saving (mail scanners open links).
+pub fn outside_buttons(o: &OutsideContact<'_>) -> String {
+    format!(
+        r#"<p style="margin:20px 0 0 0;">
+  <a href="{url}?answer=meet" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">I'd like to meet</a>
+  <a href="{url}?answer=pass" style="display:inline-block;margin-left:8px;color:#a29bfe;text-decoration:none;padding:10px 12px;font-weight:600;font-size:14px;">Not for us</a>
+</p>"#,
+        url = o.intro_url,
+    )
+}
+
+/// Tells the person who asked how someone outside metatron answered.
+pub fn outside_answer_html(name: &str, accepted: bool, email: Option<&str>) -> String {
+    let body = match (accepted, email) {
+        (true, Some(e)) => format!(
+            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> would like to meet.</p>
+<p style="margin:0;font-size:14px;color:#e8e8ed;">Reach them at <a href="mailto:{e}" style="color:#a29bfe;">{e}</a>. They have your email too.</p>"#
+        ),
+        _ => format!(r#"<p style="margin:0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> passed on this one.</p>"#),
+    };
+    shell_html(&format!("{name} answered your intro"), &format!("{body}\n<p style=\"margin:16px 0 0 0;font-size:14px;color:#8888a0;\">— Kevin</p>"))
 }
 
 /// Footer for an email to someone not on metatron: a way in, why they got
 /// it and where their details came from (GDPR Art. 14), and a way to stop
 /// for good.
-pub fn outside_footer(requester: &str, join_label: &str, o: &OutsideContact<'_>) -> String {
+pub fn outside_footer(requester: &str, o: &OutsideContact<'_>) -> String {
     format!(
-        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">{join_label}</a></p>
+        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">Claim your profile on metatron →</a></p>
 <p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
-        join = o.join_url,
+        join = o.intro_url,
         privacy = o.privacy_url,
         block = o.block_url,
     )
@@ -917,11 +942,11 @@ pub fn outside_footer(requester: &str, join_label: &str, o: &OutsideContact<'_>)
 pub fn intro_outside_founder_html(
     company_name: &str,
     investor_name: &str,
-    investor_email: &str,
     reasoning: &str,
     outside: &OutsideContact<'_>,
 ) -> String {
-    let footer = outside_footer(investor_name, "Join metatron →", outside);
+    let buttons = outside_buttons(outside);
+    let footer = outside_footer(investor_name, outside);
     shell_html(
         &format!("{investor_name} would like to meet {company_name}"),
         &format!(
@@ -934,8 +959,8 @@ pub fn intro_outside_founder_html(
   <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
 </div>
 
-<p style="margin:0;font-size:14px;color:#e8e8ed;">To connect, email them at <a href="mailto:{investor_email}" style="color:#a29bfe;">{investor_email}</a>.</p>
-<p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+{buttons}
+<p style="margin:16px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 {footer}
 "#
         ),
@@ -954,9 +979,14 @@ pub fn intro_investor_email_html(
 ) -> String {
     // Someone not on metatron: say why they got this and where their details
     // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
-    let outside_block = outside
-        .map(|o| outside_footer(company_name, &format!("See {company_name} on metatron →"), &o))
-        .unwrap_or_default();
+    // Outside metatron: buttons instead of "reply", plus the footer.
+    let (reply_line, outside_block) = match &outside {
+        Some(o) => (outside_buttons(o), outside_footer(company_name, o)),
+        None => (
+            r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
+            String::new(),
+        ),
+    };
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:16px 0 0 0;">
@@ -988,7 +1018,7 @@ pub fn intro_investor_email_html(
 {deck_block}
 
 <div style="margin:24px 0 0 0;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;">
-  <p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>
+  {reply_line}
   <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
   {outside_block}
 </div>

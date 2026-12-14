@@ -1800,7 +1800,7 @@ async fn intro_outside_founder(
         return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
 
-    let (investor_email, firm): (String, Option<String>) = sqlx::query_as(
+    let (_investor_email, firm): (String, Option<String>) = sqlx::query_as(
         "SELECT u.email, NULLIF(TRIM(ip.firm_name), '') FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
     )
     .bind(investor_id)
@@ -1821,14 +1821,15 @@ async fn intro_outside_founder(
         state.public_base_url,
         crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &email),
     );
-    let join_url = format!("{}/auth/signup", state.frontend_url);
+    let intro_url = super::outside_intro::create_link(state, match_id, contact_id)
+        .await
+        .ok_or_else(|| internal("intro link not saved"))?;
     let privacy_url = format!("{}/privacy", state.frontend_url);
     let html = email::intro_outside_founder_html(
         &company,
         &investor_name,
-        &investor_email,
         reasoning.as_deref().unwrap_or_default(),
-        &email::OutsideContact { join_url: &join_url, privacy_url: &privacy_url, block_url: &block_url },
+        &email::OutsideContact { intro_url: &intro_url, privacy_url: &privacy_url, block_url: &block_url },
     );
     let to = intro_test_email().unwrap_or_else(|| email.clone());
     email::send_email(
@@ -2141,18 +2142,9 @@ pub(crate) async fn request_intro_for(
                     state.public_base_url,
                     crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &real_email),
                 );
-                let listed: bool = sqlx::query_scalar(
-                    "SELECT COALESCE((SELECT is_publicly_listed FROM profiles WHERE user_id = $1), false)",
-                )
-                .bind(user.id)
-                .fetch_one(&state.db)
-                .await
-                .unwrap_or(false);
-                let join_url = if listed {
-                    format!("{}/startups/{}", state.frontend_url, user.id)
-                } else {
-                    format!("{}/auth/signup", state.frontend_url)
-                };
+                let intro_url = super::outside_intro::create_link(&state, match_id, contact_id)
+                    .await
+                    .ok_or_else(|| internal("intro link not saved"))?;
                 let privacy_url = format!("{}/privacy", state.frontend_url);
                 let html = email::intro_investor_email_html(
                     &investor_name,
@@ -2163,7 +2155,7 @@ pub(crate) async fn request_intro_for(
                     &reasoning,
                     founder_deck_url.as_deref(),
                     Some(email::OutsideContact {
-                        join_url: &join_url,
+                        intro_url: &intro_url,
                         privacy_url: &privacy_url,
                         block_url: &block_url,
                     }),

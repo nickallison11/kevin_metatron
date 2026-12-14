@@ -71,13 +71,29 @@ async function post(path: string, body: unknown, token?: string | null): Promise
  * (founder or investor, then mobile number and channel), with no way to
  * close it or to pick "Something else".
  */
+/** Set by /auth/signup?claim=<token>: the profile to link once the account exists. */
+export const CLAIM_KEY = "metatron_claim";
+
+/** Links a claimed outside profile to the new account (best effort). */
+async function finishClaim(token: string) {
+  const claim = typeof window !== "undefined" ? sessionStorage.getItem(CLAIM_KEY) : null;
+  if (!claim) return;
+  sessionStorage.removeItem(CLAIM_KEY);
+  await fetch(`${API_BASE}/outside-intro/${encodeURIComponent(claim)}/claim`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => null);
+}
+
 export default function SignupFlow({
   initialRole,
+  initialEmail,
   referralCode,
   oauth = false,
   onClose,
 }: {
   initialRole?: SignupRole | null;
+  initialEmail?: string | null;
   referralCode?: string | null;
   oauth?: boolean;
   onClose: () => void;
@@ -85,7 +101,7 @@ export default function SignupFlow({
   const router = useRouter();
   const [step, setStep] = useState<Step>(initialRole ? "details" : "choose");
   const [choice, setChoice] = useState<Choice | null>(initialRole ?? null);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail ?? "");
   const [country, setCountry] = useState<CountryCode>("ZA");
   const [national, setNational] = useState("");
   const [linkedin, setLinkedin] = useState("");
@@ -142,6 +158,7 @@ export default function SignupFlow({
     try {
       const d = JSON.parse(r.text) as { token: string; role: string };
       setAccessToken(d.token);
+      await finishClaim(d.token);
       router.replace(d.role === "INVESTOR" ? "/investor" : "/startup");
     } catch {
       setBusy(false);
@@ -184,6 +201,7 @@ export default function SignupFlow({
     try {
       const d = JSON.parse(r.text) as { token: string; role: string };
       setAccessToken(d.token);
+      await finishClaim(d.token);
       router.push(d.role === "INVESTOR" ? "/investor" : "/startup");
     } catch {
       setBusy(false);

@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use chrono::Utc;
 use crate::{email, identity::require_user, state::AppState};
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -55,6 +56,7 @@ pub async fn create_link(state: &AppState, match_id: Uuid, contact_id: Uuid) -> 
 
 #[derive(sqlx::FromRow)]
 struct Link {
+    created_at: chrono::DateTime<chrono::Utc>,
     match_id: Uuid,
     contact_id: Uuid,
     claimed_by: Option<Uuid>,
@@ -76,7 +78,7 @@ struct Link {
 
 async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String)> {
     sqlx::query_as(
-        r#"SELECT l.match_id, l.contact_id, l.claimed_by,
+        r#"SELECT l.created_at, l.match_id, l.contact_id, COALESCE(l.claimed_by, c.joined_user_id) AS claimed_by,
                   km.for_user_id AS requester_id, u.role::text AS requester_role, u.email AS requester_email,
                   km.intro_reasoning, km.reasoning, km.intro_accepted_at, km.intro_passed_at,
                   c.role AS contact_role, c.name AS contact_name, c.firm_or_company AS contact_firm,
@@ -93,6 +95,78 @@ async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String
     .await
     .map_err(internal)?
     .ok_or((StatusCode::NOT_FOUND, "This link isn't valid any more.".to_string()))
+}
+
+/// Days an intro link can be used to claim the profile.
+const CLAIM_DAYS: i64 = 30;
+
+/// Webmail domains: anyone can get an address there, so a match on the
+/// domain proves nothing and only the exact address can claim.
+const FREE_MAIL: &[&str] = &[
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
+    "gmx.de", "gmx.at", "web.de", "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com",
+    "mail.ru", "hey.com", "fastmail.com", "tutanota.com", "tuta.io", "duck.com",
+];
+
+fn domain_of(email: &str) -> Option<String> {
+    let e = email.trim().to_lowercase();
+    let (local, domain) = e.rsplit_once('@')?;
+    (!local.is_empty() && domain.contains('.')).then(|| domain.to_string())
+}
+
+fn is_free_mail(domain: &str) -> bool {
+    FREE_MAIL.contains(&domain)
+        || ["yahoo.", "hotmail.", "outlook.", "live.", "gmx.", "aol."].iter().any(|p| domain.starts_with(p))
+}
+
+/// The address without a "+tag": kevin.metatron.testing+claim1@gmail.com ->
+/// kevin.metatron.testing@gmail.com.
+fn base_address(email: &str) -> String {
+    let e = email.trim().to_lowercase();
+    match e.rsplit_once('@') {
+        Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
+        None => e,
+    }
+}
+
+/// The company domain that may claim, or None when only the exact address
+/// can (a webmail address).
+fn claim_domain(contact_email: &str) -> Option<String> {
+    domain_of(contact_email).filter(|d| !is_free_mail(d))
+}
+
+/// Whether an account with this email may claim a contact Kevin emailed at
+/// `contact_email`. Every way to make an account confirms its email (code,
+/// or a provider that verified it), so the account's address proves who
+/// they are: the same address, or one at the same company domain.
+/// `test_inbox` (INTRO_TEST_EMAIL on dev): its +tag variants may claim too.
+fn may_claim(account_email: &str, contact_email: &str, test_inbox: Option<&str>) -> bool {
+    let account = account_email.trim().to_lowercase();
+    if let Some(t) = test_inbox {
+        if base_address(&account) == base_address(t) {
+            return true;
+        }
+    }
+    let contact = contact_email.trim().to_lowercase();
+    if contact.is_empty() || domain_of(&account).is_none() {
+        return false;
+    }
+    if account == contact {
+        return true;
+    }
+    match (claim_domain(&contact), domain_of(&account)) {
+        (Some(d), Some(a)) => a == d || a.ends_with(&format!(".{d}")),
+        _ => false,
+    }
+}
+
+/// What the page tells someone about claiming: which email to use.
+fn claim_hint(l: &Link) -> Value {
+    let expired = Utc::now() - l.created_at > chrono::Duration::days(CLAIM_DAYS);
+    let test = crate::routes::kevin_matches::intro_test_email().is_some();
+    let domain = if test { None } else { l.contact_email.as_deref().and_then(claim_domain) };
+    json!({"expired": expired, "domain": domain})
 }
 
 /// The person who asked, as the page shows them.
@@ -153,6 +227,7 @@ async fn view(state: &AppState, l: &Link) -> Value {
             "email": if crate::routes::kevin_matches::intro_test_email().is_some() { None } else { l.contact_email.clone() },
         },
         "claimed": l.claimed_by.is_some(),
+        "claim": claim_hint(l),
     })
 }
 
@@ -219,6 +294,25 @@ async fn claim(
         }
         return Err((StatusCode::CONFLICT, "This profile has already been claimed.".to_string()));
     }
+    if Utc::now() - l.created_at > chrono::Duration::days(CLAIM_DAYS) {
+        return Err((StatusCode::GONE, "This link has expired. Ask the person who wrote to you for a new intro.".to_string()));
+    }
+    let account_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(internal)?;
+    let test_inbox = crate::routes::kevin_matches::intro_test_email();
+    let contact_email = l.contact_email.clone().unwrap_or_default();
+    if !may_claim(&account_email, &contact_email, test_inbox.as_deref()) {
+        tracing::warn!("outside contact {} claim refused for {}", l.contact_id, user.id);
+        let firm = l.contact_firm.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| l.contact_name.clone());
+        let how = match claim_domain(&contact_email) {
+            Some(d) if test_inbox.is_none() => format!("an @{d} email"),
+            _ => "the email address this intro was sent to".to_string(),
+        };
+        return Err((StatusCode::FORBIDDEN, format!("To claim {firm}, sign up or sign in with {how}.")));
+    }
     let want = if l.contact_role == "founder" { "STARTUP" } else { "INVESTOR" };
     if user.role != want {
         return Err((
@@ -234,12 +328,18 @@ async fn claim(
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    sqlx::query("UPDATE connector_network_contacts SET joined_user_id = $2 WHERE id = $1")
-        .bind(l.contact_id)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    // Only the first claim wins, even when two arrive at once.
+    let taken = sqlx::query(
+        "UPDATE connector_network_contacts SET joined_user_id = $2 WHERE id = $1 AND joined_user_id IS NULL",
+    )
+    .bind(l.contact_id)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if taken.rows_affected() != 1 {
+        return Err((StatusCode::CONFLICT, "This profile has already been claimed.".to_string()));
+    }
     // Matches that pointed at the contact now point at the account, so
     // waiting intros show on their dashboard. A founder who already has a
     // match with this account keeps that one.
@@ -290,4 +390,31 @@ async fn claim(
     tx.commit().await.map_err(internal)?;
     tracing::info!("outside contact {} claimed by {}", l.contact_id, user.id);
     Ok(Json(json!({"ok": true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_claim;
+
+    #[test]
+    fn claim_needs_the_firms_email() {
+        // Exact address, and colleagues on the company domain.
+        assert!(may_claim("iris@floodgate.com", "iris@floodgate.com", None));
+        assert!(may_claim("Mike@Floodgate.com", "iris@floodgate.com", None));
+        assert!(may_claim("ann@eu.floodgate.com", "info@floodgate.com", None));
+        // Anyone else.
+        assert!(!may_claim("iris@gmail.com", "iris@floodgate.com", None));
+        assert!(!may_claim("x@floodgate.com.evil.io", "iris@floodgate.com", None));
+        assert!(!may_claim("x@notfloodgate.com", "iris@floodgate.com", None));
+        // Webmail: only the exact address.
+        assert!(may_claim("jo.fund@gmail.com", "jo.fund@gmail.com", None));
+        assert!(!may_claim("someone@gmail.com", "jo.fund@gmail.com", None));
+        assert!(!may_claim("a@yahoo.co.uk", "b@yahoo.co.uk", None));
+        // No address on file: nobody.
+        assert!(!may_claim("iris@floodgate.com", "", None));
+        // Dev test inbox and its +tags only.
+        let t = Some("kevin.metatron.testing+investorbasic@gmail.com");
+        assert!(may_claim("kevin.metatron.testing+claim1@gmail.com", "iris@floodgate.com", t));
+        assert!(!may_claim("other@gmail.com", "iris@floodgate.com", t));
+    }
 }

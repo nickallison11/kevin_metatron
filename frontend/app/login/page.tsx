@@ -192,9 +192,9 @@ export default function LoginPage() {
       }
 
       setAccessToken(data.token);
-      await finishClaim(data.token);
+      const refused = await finishClaim(data.token);
       const role = decodeRoleFromJwt(data.token);
-      router.push(takeAfterLogin() ?? dashboardPathForRole(role));
+      router.push(refused ?? takeAfterLogin() ?? dashboardPathForRole(role));
     } catch {
       setError("Login failed");
     } finally {
@@ -229,9 +229,9 @@ export default function LoginPage() {
       }
 
       setAccessToken(data.token);
-      await finishClaim(data.token);
+      const refused = await finishClaim(data.token);
       const role = decodeRoleFromJwt(data.token);
-      router.push(takeAfterLogin() ?? dashboardPathForRole(role));
+      router.push(refused ?? takeAfterLogin() ?? dashboardPathForRole(role));
     } catch {
       setTwoFaError("Verification failed");
     } finally {

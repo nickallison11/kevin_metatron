@@ -70,7 +70,7 @@ function OAuthCallbackContent() {
     }
 
     // Signed in to an account they already had from an intro page's claim.
-    void finishClaim(token).finally(() => router.replace(takeAfterLogin() ?? dashboardPathForRole(role)));
+    void finishClaim(token).then((refused) => router.replace(refused ?? takeAfterLogin() ?? dashboardPathForRole(role)));
   }, [router, searchParams]);
 
   return (

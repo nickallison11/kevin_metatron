@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
 import { countryName, stageName } from "@/components/browse/BrowseViews";
-import { CLAIM_KEY } from "@/lib/claim";
+import { CLAIM_ERROR_KEY, CLAIM_KEY } from "@/lib/claim";
 
 type Intro = {
   status: "open" | "accepted" | "declined";
@@ -26,6 +26,7 @@ type Intro = {
   why: string | null;
   you: { role: "founder" | "investor"; name: string; company: string | null };
   claimed: boolean;
+  claim: { expired: boolean; domain: string | null };
 };
 
 const button = "inline-flex min-h-11 items-center justify-center rounded-xl px-5 text-sm font-semibold";
@@ -36,6 +37,13 @@ function IntroPage({ token }: { token: string }) {
   const [data, setData] = useState<Intro | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Sent back here when a claim was refused (wrong email, already claimed).
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (params.get("claim") !== "refused") return;
+    setRefused(sessionStorage.getItem(CLAIM_ERROR_KEY));
+    sessionStorage.removeItem(CLAIM_ERROR_KEY);
+  }, [params]);
 
   useEffect(() => {
     fetch(`${API_BASE}/outside-intro/${token}`)
@@ -143,9 +151,11 @@ function IntroPage({ token }: { token: string }) {
 
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
 
-      {!data.claimed && (
+      {!data.claimed && !data.claim.expired && (
         <div className="rounded-[var(--radius)] border border-metatron-accent/35 bg-[var(--bg-card)] p-5">
           <p className="font-semibold">Claim {data.you.company || data.you.name} on metatron</p>
+          {data.claim.domain && <p className="mt-1 text-sm text-[var(--text-muted)]">Use your @{data.claim.domain} email.</p>}
+          {refused && <p className="mt-2 text-sm text-[var(--danger)]">{refused}</p>}
           <Link href={claimHref} className={`${button} mt-3 bg-metatron-accent text-white hover:bg-metatron-accent-hover`}>
             Claim profile
           </Link>
@@ -157,6 +167,7 @@ function IntroPage({ token }: { token: string }) {
           </p>
         </div>
       )}
+      {refused && (data.claimed || data.claim.expired) && <p className="text-sm text-[var(--danger)]">{refused}</p>}
     </div>
   );
 }

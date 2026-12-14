@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { CountryCodePicker, DIAL_COUNTRIES } from "@/components/onboarding/CountryCodePicker";
-import { CLAIM_KEY, finishClaim } from "@/lib/claim";
+import { CLAIM_KEY, atDomain, finishClaim } from "@/lib/claim";
 import { API_BASE } from "@/lib/api";
 import { COUNTRY_COOKIE } from "@/lib/countryCookie";
 import { passwordMeetsRules } from "@/lib/passwordRules";
@@ -77,12 +77,15 @@ export { CLAIM_KEY };
 export default function SignupFlow({
   initialRole,
   initialEmail,
+  claimDomain,
   referralCode,
   oauth = false,
   onClose,
 }: {
   initialRole?: SignupRole | null;
   initialEmail?: string | null;
+  /** Claiming an outside profile: the company domain the email must be at. */
+  claimDomain?: string | null;
   referralCode?: string | null;
   oauth?: boolean;
   onClose: () => void;
@@ -147,8 +150,8 @@ export default function SignupFlow({
     try {
       const d = JSON.parse(r.text) as { token: string; role: string };
       setAccessToken(d.token);
-      await finishClaim(d.token);
-      router.replace(d.role === "INVESTOR" ? "/investor" : "/startup");
+      const refused = await finishClaim(d.token);
+      router.replace(refused ?? (d.role === "INVESTOR" ? "/investor" : "/startup"));
     } catch {
       setBusy(false);
       setError("Something went wrong. Please sign in again.");
@@ -157,6 +160,10 @@ export default function SignupFlow({
 
   async function submitDetails() {
     if (oauth) return submitOAuthSetup();
+    if (claimDomain && !atDomain(email, claimDomain)) {
+      setError(`Use your @${claimDomain} email to claim this profile.`);
+      return;
+    }
     setBusy(true);
     setError(null);
     setEmailExists(false);
@@ -190,8 +197,8 @@ export default function SignupFlow({
     try {
       const d = JSON.parse(r.text) as { token: string; role: string };
       setAccessToken(d.token);
-      await finishClaim(d.token);
-      router.push(d.role === "INVESTOR" ? "/investor" : "/startup");
+      const refused = await finishClaim(d.token);
+      router.push(refused ?? (d.role === "INVESTOR" ? "/investor" : "/startup"));
     } catch {
       setBusy(false);
       setError("Your account was created, but signing in failed. Sign in with your email and password.");

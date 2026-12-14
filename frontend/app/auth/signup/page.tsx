@@ -17,16 +17,25 @@ function SignupPageInner() {
   const claim = params.get("claim");
   const r = params.get("role") ?? params.get("invite");
   const role: SignupRole | null = r === "investor" ? "investor" : r === "founder" ? "founder" : null;
-  const [prefill, setPrefill] = useState<{ role: SignupRole; email: string | null } | null | undefined>(claim ? undefined : null);
+  const [prefill, setPrefill] = useState<
+    { role: SignupRole; email: string | null; domain: string | null } | null | undefined
+  >(claim ? undefined : null);
 
   useEffect(() => {
     if (!claim) return;
-    sessionStorage.setItem(CLAIM_KEY, claim);
+    type View = { you?: { role: SignupRole; email?: string | null }; claim?: { expired: boolean; domain: string | null } };
     fetch(`${API_BASE}/outside-intro/${encodeURIComponent(claim)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((d: { you?: { role: SignupRole; email?: string | null } } | null) =>
-        setPrefill(d?.you ? { role: d.you.role, email: d.you.email ?? null } : null),
-      )
+      .then((res) => (res.ok ? (res.json() as Promise<View>) : null))
+      .then((d) => {
+        // An expired link signs up normally, with nothing to claim.
+        if (!d?.you || !d.claim || d.claim.expired) {
+          sessionStorage.removeItem(CLAIM_KEY);
+          setPrefill(null);
+          return;
+        }
+        sessionStorage.setItem(CLAIM_KEY, claim);
+        setPrefill({ role: d.you.role, email: d.you.email ?? null, domain: d.claim.domain });
+      })
       .catch(() => setPrefill(null));
   }, [claim]);
 
@@ -35,6 +44,7 @@ function SignupPageInner() {
     <SignupFlow
       initialRole={prefill?.role ?? role}
       initialEmail={prefill?.email ?? null}
+      claimDomain={prefill?.domain ?? null}
       referralCode={params.get("ref")?.trim() || null}
       onClose={() => router.push("/")}
     />

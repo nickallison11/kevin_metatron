@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type IntroRow = { id: string; person_a_name: string; person_b_name: string; status: string; created_at: string };
 type ReferralInfo = { total_referrals: number; converted: number };
@@ -164,7 +165,7 @@ export default function ConnectorDashboardPage() {
             </Link>
           </div>
           {intros === null ? (
-            <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+            <MetatronLoader compact />
           ) : intros.length === 0 ? (
             <p className="text-sm text-[var(--text-muted)]">No introductions yet.</p>
           ) : (

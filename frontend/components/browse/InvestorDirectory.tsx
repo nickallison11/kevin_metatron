@@ -145,7 +145,8 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
           storageKey="investors"
           items={items}
           token={token}
-          emptyText={rows.length === 0 ? (loaded ? "No investor profiles yet." : "Loading…") : "No investors match that search."}
+          loading={!loaded && rows.length === 0}
+          emptyText={rows.length === 0 ? "No investor profiles yet." : "No investors match that search."}
           kind="investors"
           searchPlaceholder="Search firm, sector or country"
           wrap={(node, i) =>

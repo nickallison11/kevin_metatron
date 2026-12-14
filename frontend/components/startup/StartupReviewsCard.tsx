@@ -1,6 +1,7 @@
 "use client";
 
 import { ago, btn, card, reviewRequestMailto } from "@/components/startup/dashboardStyles";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export type MyReview = {
   id: string;
@@ -52,7 +53,7 @@ export default function StartupReviewsCard({
         )}
       </div>
       {reviews === null ? (
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader compact />
       ) : reviews.length === 0 ? (
         <>
           <p className="text-sm leading-relaxed text-[var(--text-muted)]">

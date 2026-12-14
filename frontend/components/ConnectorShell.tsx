@@ -16,6 +16,7 @@ import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import DashboardChrome, { type ChromeNavGroup, type ChromeNavItem } from "@/components/DashboardChrome";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export default function ConnectorShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -46,7 +47,7 @@ export default function ConnectorShell({ children }: { children: ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

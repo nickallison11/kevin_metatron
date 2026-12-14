@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
+import MetatronLoader from "@/components/MetatronLoader";
 
 function VerifyReviewInner() {
   const params = useSearchParams();
@@ -53,7 +54,7 @@ export default function VerifyReviewPage() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-[var(--bg)] flex items-center justify-center">
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         </div>
       }
     >

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export default function AdminAddProspectPage() {
   const router = useRouter();
@@ -53,7 +54,7 @@ export default function AdminAddProspectPage() {
   if (authLoading || !token) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

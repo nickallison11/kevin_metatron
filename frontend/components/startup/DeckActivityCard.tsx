@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { ago, btn, card } from "@/components/startup/dashboardStyles";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type DeckView = {
   id: string;
@@ -39,7 +40,7 @@ export default function DeckActivityCard({ token, hasDeck }: { token: string; ha
         {views && views.length > 0 && <span className="text-[13px] text-[var(--text-muted)]">{recent} in 30 days</span>}
       </div>
       {views === null ? (
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader compact />
       ) : views.length > 0 ? (
         views.slice(0, 5).map((v) => (
           <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3 text-sm">

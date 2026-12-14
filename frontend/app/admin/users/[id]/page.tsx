@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type AdminUserCore = {
   id: string;
@@ -233,7 +234,7 @@ export default function AdminUserDetailPage() {
   if (authLoading || !token) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }
@@ -255,7 +256,7 @@ export default function AdminUserDetailPage() {
   if (!detail) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type ProspectStatus =
   | "signed_up"
@@ -142,7 +143,7 @@ export default function AdminProspectsPage() {
   if (authLoading || !token) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }
@@ -162,7 +163,7 @@ export default function AdminProspectsPage() {
         ) : null}
 
         {rows === null ? (
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-5 lg:grid-cols-3 md:grid-cols-2">
             {COLUMNS.map((col) => (

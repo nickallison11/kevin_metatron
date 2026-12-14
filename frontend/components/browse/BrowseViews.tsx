@@ -6,6 +6,7 @@ import { API_BASE, authHeaders } from "@/lib/api";
 import { LogoTile } from "@/components/LogoTile";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export type BrowseItem = {
   id: string;
@@ -152,6 +153,7 @@ export function BrowseViews({
   actions,
   wrap,
   emptyText,
+  loading = false,
   kind,
   searchPlaceholder,
   matchList,
@@ -162,6 +164,8 @@ export function BrowseViews({
   actions?: (item: BrowseItem) => ReactNode;
   wrap?: (node: ReactNode, index: number) => ReactNode;
   emptyText: string;
+  /** Data still loading: show the loader instead of emptyText. */
+  loading?: boolean;
   /** Startups get "Has deck"; investors get "Cheque size". */
   kind: "startups" | "investors";
   searchPlaceholder: string;
@@ -283,7 +287,11 @@ export function BrowseViews({
 
   let body: ReactNode;
   if (sorted.length === 0) {
-    body = <p className="text-sm text-[var(--text-muted)]">{items.length > 0 ? "Nothing matches those filters." : emptyText}</p>;
+    body = loading ? (
+      <MetatronLoader />
+    ) : (
+      <p className="text-sm text-[var(--text-muted)]">{items.length > 0 ? "Nothing matches those filters." : emptyText}</p>
+    );
   } else if (shown === "list") {
     body = (
       <div className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]">

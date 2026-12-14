@@ -9,6 +9,7 @@ import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
 import { countryName, stageName } from "@/components/browse/BrowseViews";
 import { CLAIM_ERROR_KEY, CLAIM_KEY } from "@/lib/claim";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Intro = {
   status: "open" | "accepted" | "declined";
@@ -68,7 +69,7 @@ function IntroPage({ token }: { token: string }) {
   );
 
   if (error && !data) return <p className="text-sm text-[var(--text-muted)]">{error}</p>;
-  if (!data) return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
+  if (!data) return <MetatronLoader />;
 
   const f = data.from;
   const facts = [f.stage && stageName(f.stage), f.sector, f.country && countryName(f.country)].filter(Boolean).join(" · ");

@@ -8,6 +8,7 @@ import { passwordMeetsRules } from "@/lib/passwordRules";
 import { PasswordRules } from "@/components/PasswordRules";
 import { PasswordInput } from "@/components/PasswordInput";
 import { KEVIN_TELEGRAM, KEVIN_WHATSAPP } from "@/lib/kevinChannels";
+import MetatronLoader from "@/components/MetatronLoader";
 
 function MessagingSignupInner() {
   const params = useSearchParams();
@@ -181,7 +182,7 @@ export default function MessagingSignupPage() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-[var(--bg)] flex items-center justify-center">
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         </div>
       }
     >

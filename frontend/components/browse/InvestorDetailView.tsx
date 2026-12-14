@@ -10,6 +10,7 @@ import { COUNTRIES } from "@/lib/countries";
 import { MatchHeader } from "@/components/match/MatchHeader";
 import { stageName } from "@/components/browse/BrowseViews";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Profile = {
   user_id: string;
@@ -188,7 +189,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
         </Link>
 
         {error && <p className="text-sm text-[var(--text-muted)]">{error}</p>}
-        {!data && !error && <p className="text-sm text-[var(--text-muted)]">Loading…</p>}
+        {!data && !error && <MetatronLoader compact />}
 
         {data && (
           <>

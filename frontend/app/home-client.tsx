@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import SignupFlow, { type SignupRole } from "@/components/onboarding/SignupFlow";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Role = "founder" | "investor" | "connector";
 
@@ -314,7 +315,7 @@ export default function HomeClient() {
     <Suspense
       fallback={
         <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-          <p className="text-[13px] text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         </div>
       }
     >

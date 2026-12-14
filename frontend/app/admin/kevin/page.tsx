@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type RoleTarget = "all" | "STARTUP" | "INVESTOR" | "INTERMEDIARY";
 type BodyMode = "paste" | "upload";
@@ -127,7 +128,7 @@ export default function AdminKevinKnowledgePage() {
   }
 
   if (authLoading || !token) {
-    return <div className="p-8 md:p-10"><p className="text-sm text-[var(--text-muted)]">Loading…</p></div>;
+    return <div className="p-8 md:p-10"><MetatronLoader /></div>;
   }
 
   const tabClass = (mode: BodyMode) =>
@@ -248,7 +249,7 @@ export default function AdminKevinKnowledgePage() {
             Current knowledge {rows !== null ? `(${rows.length})` : ""}
           </h2>
           {rows === null ? (
-            <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+            <MetatronLoader />
           ) : rows.length === 0 ? (
             <p className="text-sm text-[var(--text-muted)]">No entries yet. Add one above.</p>
           ) : (

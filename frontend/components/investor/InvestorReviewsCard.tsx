@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Detail = {
   summary: { review_count: number; avg_stars: number | null };
@@ -38,7 +39,7 @@ export default function InvestorReviewsCard({ token, userId }: { token: string; 
         )}
       </div>
       {!loaded ? (
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader compact />
       ) : !data || data.reviews.length === 0 ? (
         <p className="text-sm text-[var(--text-muted)]">No reviews yet. Founders you connect with can review you, and their reviews show on your public profile.</p>
       ) : (

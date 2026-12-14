@@ -6,6 +6,7 @@ import { API_BASE, authHeaders } from "@/lib/api";
 import AdminShell from "@/components/admin/AdminShell";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -55,7 +56,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   if (authLoading || gate === "loading") {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

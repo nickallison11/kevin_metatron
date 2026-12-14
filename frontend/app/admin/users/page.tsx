@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type AdminUserRow = {
   id: string;
@@ -109,7 +110,7 @@ export default function AdminUsersPage() {
   if (authLoading || !token) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }
@@ -136,7 +137,7 @@ export default function AdminUsersPage() {
         {err ? (
           <p className="text-sm text-[rgb(254,202,202)]">{err}</p>
         ) : rows === null ? (
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         ) : rows.length === 0 ? (
           <p className="text-sm text-[var(--text-muted)]">No users yet.</p>
         ) : (

@@ -15,6 +15,7 @@ import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
+import MetatronLoader from "@/components/MetatronLoader";
 
 /* ---------------- types ---------------- */
 
@@ -155,7 +156,7 @@ export default function StartupProfilePage() {
   if (!loaded) {
     return (
       <main className="p-6 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </main>
     );
   }

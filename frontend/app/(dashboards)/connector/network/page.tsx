@@ -16,6 +16,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import * as XLSX from "xlsx";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Contact = {
   id: string;
@@ -1219,7 +1220,7 @@ function ConnectorNetworkPageInner() {
               {stagingMsg}
             </p>
           )}
-          {stagingLoading && stagingTotal === 0 && <p className="text-[13px] text-[var(--text-muted)]">Loading…</p>}
+          {stagingLoading && stagingTotal === 0 && <MetatronLoader compact />}
 
           {stagingTotal === 0 && !stagingLoading && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-[var(--overlay-12)] p-4">

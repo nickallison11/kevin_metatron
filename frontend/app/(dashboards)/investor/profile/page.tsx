@@ -14,6 +14,7 @@ import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type TeamMember = { name: string; role: string; linkedin: string };
 
@@ -254,7 +255,7 @@ export default function InvestorProfilePage() {
   if (loading) {
     return (
       <main className="min-w-0 flex-1 p-6 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </main>
     );
   }

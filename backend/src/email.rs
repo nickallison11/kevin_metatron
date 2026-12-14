@@ -892,6 +892,13 @@ pub async fn send_review_verification_email(
     .await;
 }
 
+/// Links for an intro email to someone who isn't on metatron.
+pub struct OutsideContact<'a> {
+    pub join_url: &'a str,
+    pub privacy_url: &'a str,
+    pub block_url: &'a str,
+}
+
 pub fn intro_investor_email_html(
     investor_name: &str,
     company_name: &str,
@@ -900,7 +907,20 @@ pub fn intro_investor_email_html(
     sector: &str,
     reasoning: &str,
     deck_url: Option<&str>,
+    outside: Option<OutsideContact<'_>>,
 ) -> String {
+    // Someone not on metatron: say why they got this and where their details
+    // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
+    let outside_block = match outside {
+        Some(o) => format!(
+            r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">See {company_name} on metatron →</a></p>
+<p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {company_name} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as your firm's website and investor listings. metatron only uses them to pass on introductions founders ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
+            join = o.join_url,
+            privacy = o.privacy_url,
+            block = o.block_url,
+        ),
+        None => String::new(),
+    };
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:16px 0 0 0;">
@@ -934,6 +954,7 @@ pub fn intro_investor_email_html(
 <div style="margin:24px 0 0 0;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;">
   <p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>
   <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+  {outside_block}
 </div>
 "#
         ),

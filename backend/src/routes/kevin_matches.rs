@@ -931,6 +931,7 @@ pub(crate) async fn generate_for(
             r#"SELECT id, name, firm_or_company, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
                  WHERE role = 'investor' AND is_archived = false
+                   AND (email IS NULL OR LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions))
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
@@ -1565,6 +1566,12 @@ async fn request_intro(
 
 /// The owner of a match asks for the intro: from the Matches page or the
 /// match page Kevin links to.
+/// Test address that takes every investor intro instead of the real investor.
+/// Unset or empty means live: intros go to the investor.
+fn intro_test_email() -> Option<String> {
+    std::env::var("INTRO_TEST_EMAIL").ok().filter(|s| !s.trim().is_empty())
+}
+
 pub(crate) async fn request_intro_for(
     state: &Arc<AppState>,
     user_id: Uuid,
@@ -1805,8 +1812,15 @@ pub(crate) async fn request_intro_for(
 
         if is_metatron_connect {
             // Direct email to investor (test override via env var)
-            let to_email = std::env::var("INTRO_TEST_EMAIL")
-                .unwrap_or_else(|_| contact_email.clone().unwrap_or_default());
+            let real_email = contact_email.clone().unwrap_or_default();
+            // They asked never to be contacted (GDPR Art. 21): stop before
+            // anything is sent or saved.
+            if !real_email.trim().is_empty()
+                && crate::routes::unsubscribe::is_suppressed(&state.db, &real_email).await
+            {
+                return Err((StatusCode::CONFLICT, "This investor has asked not to be contacted.".to_string()));
+            }
+            let to_email = intro_test_email().unwrap_or_else(|| real_email.clone());
 
             let mut sent_email = false;
             let mut sent_telegram = false;
@@ -1833,6 +1847,25 @@ pub(crate) async fn request_intro_for(
 
             // Send investor email using the new template — always include deck URL
             if !to_email.trim().is_empty() {
+                // Links go to the real address, so a test send shows them as sent.
+                let block_url = format!(
+                    "{}/unsubscribe/contact?token={}",
+                    state.public_base_url,
+                    crate::routes::unsubscribe::contact_token(&state.unsubscribe_secret, &real_email),
+                );
+                let listed: bool = sqlx::query_scalar(
+                    "SELECT COALESCE((SELECT is_publicly_listed FROM profiles WHERE user_id = $1), false)",
+                )
+                .bind(user.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(false);
+                let join_url = if listed {
+                    format!("{}/startups/{}", state.frontend_url, user.id)
+                } else {
+                    format!("{}/auth/signup", state.frontend_url)
+                };
+                let privacy_url = format!("{}/privacy", state.frontend_url);
                 let html = email::intro_investor_email_html(
                     &investor_name,
                     &company_name,
@@ -1841,6 +1874,11 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     &reasoning,
                     founder_deck_url.as_deref(),
+                    Some(email::OutsideContact {
+                        join_url: &join_url,
+                        privacy_url: &privacy_url,
+                        block_url: &block_url,
+                    }),
                 );
                 email::send_email(
                     &state.http_client,
@@ -2025,8 +2063,7 @@ pub(crate) async fn request_intro_for(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| investor_email.clone());
 
-            let to_email = std::env::var("INTRO_TEST_EMAIL")
-                .unwrap_or_else(|_| investor_email.clone());
+            let to_email = intro_test_email().unwrap_or_else(|| investor_email.clone());
 
             // Build investor_channels string
             let mut channels: Vec<&str> = vec!["email"];
@@ -2064,13 +2101,14 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     reasoning_str,
                     deck_url,
+                    None,
                 ),
             )
             .await;
 
             // Investor Telegram — when INTRO_TEST_EMAIL is set, re-resolve to the
             // test recipient's Telegram instead of the real investor's.
-            let effective_telegram = if std::env::var("INTRO_TEST_EMAIL").is_ok() {
+            let effective_telegram = if intro_test_email().is_some() {
                 sqlx::query_scalar::<_, Option<String>>(
                     "SELECT telegram_id FROM users WHERE LOWER(email) = LOWER($1)",
                 )
@@ -2108,7 +2146,7 @@ pub(crate) async fn request_intro_for(
             }
 
             // Investor WhatsApp
-            let effective_whatsapp = if std::env::var("INTRO_TEST_EMAIL").is_ok() {
+            let effective_whatsapp = if intro_test_email().is_some() {
                 sqlx::query_scalar::<_, Option<String>>(
                     "SELECT whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
                 )
@@ -2426,7 +2464,7 @@ async fn approve_suggestion(
             &state.email_from,
             &inv_email,
             &format!("{company} wants to connect via Kevin"),
-            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref()),
+            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None),
         )
         .await;
     }

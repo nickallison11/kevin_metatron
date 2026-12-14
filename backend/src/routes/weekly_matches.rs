@@ -439,10 +439,10 @@ async fn weekly_matches_for_user(
         state.match_limit_free
     };
 
-    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<String>, bool)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<String>, bool, Option<Uuid>)>(
         r#"
         SELECT km.id, COALESCE(km.display_name, ip.firm_name) AS firm_name,
-               km.score, km.reasoning, km.first_sent_at IS NOT NULL
+               km.score, km.reasoning, km.first_sent_at IS NOT NULL, km.matched_user_id
         FROM kevin_matches km
         LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
         WHERE km.for_user_id = $1
@@ -473,7 +473,7 @@ async fn weekly_matches_for_user(
     let mut items = Vec::new();
     let mut sent_ids: Vec<Uuid> = Vec::new();
 
-    for (km_id, firm_name, score, reasoning, repeat) in candidates.iter().take(limit as usize) {
+    for (km_id, firm_name, score, reasoning, repeat, matched) in candidates.iter().take(limit as usize) {
         sent_ids.push(*km_id);
         items.push(WeeklyMatchItem {
             id: *km_id,
@@ -481,7 +481,7 @@ async fn weekly_matches_for_user(
             fit_score: *score,
             reason: reasoning.clone().filter(|r| !r.trim().is_empty()),
             repeat: *repeat,
-            deep_link: format!("/startup?match={}", km_id),
+            deep_link: match_link(false, *km_id, *matched),
         });
     }
 
@@ -584,7 +584,7 @@ async fn weekly_matches_for_investor(
         state.investor_match_limit_free
     };
 
-    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, Option<String>, i32, Option<i32>, Option<String>, bool)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, Option<String>, i32, Option<i32>, Option<String>, bool, Option<Uuid>)>(
         r#"
         SELECT km.id,
                COALESCE(km.display_name, p.company_name) AS company_name,
@@ -593,7 +593,8 @@ async fn weekly_matches_for_investor(
                km.score,
                a.score AS angel_score,
                km.reasoning,
-               km.first_sent_at IS NOT NULL
+               km.first_sent_at IS NOT NULL,
+               km.matched_user_id
         FROM kevin_matches km
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
         LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
@@ -625,7 +626,7 @@ async fn weekly_matches_for_investor(
     let mut items = Vec::new();
     let mut sent_ids: Vec<Uuid> = Vec::new();
 
-    for (km_id, company_name, f_sector, f_stage, score, angel_score, reasoning, repeat) in
+    for (km_id, company_name, f_sector, f_stage, score, angel_score, reasoning, repeat, matched) in
         candidates.iter().take(limit as usize)
     {
         sent_ids.push(*km_id);
@@ -638,7 +639,7 @@ async fn weekly_matches_for_investor(
             angel_score: *angel_score,
             reason: reasoning.clone().filter(|r| !r.trim().is_empty()),
             repeat: *repeat,
-            deep_link: format!("/investor/deal-flow?focus={}", km_id),
+            deep_link: match_link(true, *km_id, *matched),
         });
     }
 
@@ -805,13 +806,14 @@ async fn monthly_report(
     })
     .unwrap_or_default();
 
-    let rows = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<i32>, Option<String>)>(
+    let rows = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<i32>, Option<String>, Option<Uuid>)>(
         r#"
         SELECT km.id,
                COALESCE(km.display_name, ip.firm_name, p.company_name),
                km.score,
                a.score,
-               km.reasoning
+               km.reasoning,
+               km.matched_user_id
         FROM kevin_matches km
         LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
@@ -838,17 +840,13 @@ async fn monthly_report(
 
     let matches: Vec<MonthlyMatchItem> = rows
         .into_iter()
-        .map(|(id, name, fit_score, angel_score, reasoning)| MonthlyMatchItem {
+        .map(|(id, name, fit_score, angel_score, reasoning, matched)| MonthlyMatchItem {
             id,
             name,
             fit_score,
             angel_score,
             reason: reasoning.filter(|r| !r.trim().is_empty()),
-            deep_link: if investor {
-                format!("/investor/deal-flow?focus={id}")
-            } else {
-                format!("/startup?match={id}")
-            },
+            deep_link: match_link(investor, id, matched),
         })
         .collect();
 
@@ -1074,4 +1072,31 @@ async fn bounce_report(
     })?;
 
     Ok(Json(rows))
+}
+
+/// Where "View match" goes: the other side's profile, where the match card
+/// and its buttons sit at the top. Kevin's picks from outside metatron have no
+/// profile, so they open in the match popup on the dashboard.
+fn match_link(investor: bool, match_id: Uuid, matched_user_id: Option<Uuid>) -> String {
+    match (investor, matched_user_id) {
+        (true, Some(u)) => format!("/investor/startups/{u}"),
+        (false, Some(u)) => format!("/startup/investors/{u}"),
+        (true, None) => format!("/investor?match={match_id}"),
+        (false, None) => format!("/startup?match={match_id}"),
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::match_link;
+    use uuid::Uuid;
+
+    #[test]
+    fn links() {
+        let m = Uuid::nil();
+        let u = Uuid::from_u128(1);
+        assert_eq!(match_link(false, m, Some(u)), format!("/startup/investors/{u}"));
+        assert_eq!(match_link(true, m, Some(u)), format!("/investor/startups/{u}"));
+        assert_eq!(match_link(false, m, None), format!("/startup?match={m}"));
+    }
 }

@@ -592,13 +592,11 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
             let mut items = vec![per_week(limit, "founder"), messages];
             if paid {
                 items.push("Strong-match alerts".to_string());
-                items.push("Unlimited investment memos".to_string());
-            } else {
-                items.push("3 investment memos a month".to_string());
+                items.push("Startups outside metatron, found by Kevin".to_string());
             }
             items.push(search_results(plan));
-            if plan == "pro" {
-                items.push("Call Intelligence".to_string());
+            if paid {
+                items.push("Kevin fills in your profile from your website or LinkedIn".to_string());
             }
             items
         }
@@ -614,11 +612,8 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 items.push("Strong-match alerts".to_string());
             }
             items.push(search_results(plan));
-            if plan == "pro" {
-                items.push("Call Intelligence".to_string());
-            }
             if paid {
-                items.push("Kevin imports your deck into your profile".to_string());
+                items.push("Kevin fills in your profile from your deck, website or LinkedIn".to_string());
                 items.push("Full Angel Score breakdown".to_string());
             }
             items

@@ -38,7 +38,7 @@ const basicFeatures = [
   "10 investor matches/week",
   "Strong-match alerts",
   "20 search results with details",
-  "Kevin fills in your profile from your deck",
+  "Kevin fills in your profile from your deck, website or LinkedIn",
   "Full Angel Score breakdown",
 ];
 
@@ -47,7 +47,6 @@ const founderProFeatures = [
   "Kevin on our most capable AI models",
   "25 investor matches/week",
   "50 search results",
-  "Call recording + AI analysis",
 ];
 
 const investorFreeFeatures = [
@@ -63,6 +62,8 @@ const investorBasicFeatures = [
   "10 founder matches/week",
   "Strong-match alerts",
   "20 search results with details",
+  "Startups outside metatron, found by Kevin",
+  "Kevin fills in your profile from your website or LinkedIn",
 ];
 
 const investorProFeatures = [
@@ -70,7 +71,6 @@ const investorProFeatures = [
   "Kevin on our most capable AI models",
   "25 founder matches/week",
   "50 search results",
-  "Call recording + AI analysis",
 ];
 
 const connectorFreeFeatures = [

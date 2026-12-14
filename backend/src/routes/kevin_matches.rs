@@ -2764,7 +2764,7 @@ async fn decline_suggestion(
 
 #[cfg(test)]
 mod tests {
-    use super::MatchFit;
+    use super::{parse_amount, ticket_fit, MatchFit, TicketFit};
 
     #[test]
     fn ticket_fit_and_amounts() {

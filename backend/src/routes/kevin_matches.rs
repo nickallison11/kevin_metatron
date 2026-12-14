@@ -1323,7 +1323,7 @@ For each candidate, return:
 - intro_reasoning: max 40 words, {intro_rule}
 Both texts:
 - Be specific (stage, sector, problem, region, ticket size) and use only facts in the data above. Never be generic.
-- Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their $200K-$500K tickets are below your $1M raise."). If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
+- Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
 - Don't mention missing data (e.g. "ticket size is unstated").
 - A funding ask or round size is the raise, never traction. Traction is revenue, users, customers, growth or money already raised.
 - No hype words (massive, huge, incredible, game-changing).

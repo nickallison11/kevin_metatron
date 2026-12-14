@@ -1210,6 +1210,7 @@ pub(crate) async fn generate_for(
             r#"SELECT id, name, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
                  WHERE role = 'founder' AND is_archived = false AND email IS NOT NULL
+                   AND COALESCE(email_status, 'ok') NOT IN ('invalid', 'no_mail', 'bounced')
                    AND LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions)
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
@@ -1760,6 +1761,19 @@ async fn request_intro(
 
 /// The owner of a match asks for the intro: from the Matches page or the
 /// match page Kevin links to.
+/// The contact's email failed the checks in `email_check` (malformed, a
+/// domain that takes no mail, or a hard bounce).
+async fn contact_email_bad(state: &AppState, contact_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, Option<String>>("SELECT email_status FROM connector_network_contacts WHERE id = $1")
+        .bind(contact_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+        .is_some_and(|s| crate::email_check::BAD.contains(&s.as_str()))
+}
+
 /// An investor asked to meet a startup Kevin found outside metatron: Kevin
 /// emails the startup's company address on the investor's behalf.
 async fn intro_outside_founder(
@@ -1781,6 +1795,9 @@ async fn intro_outside_founder(
         .ok_or((StatusCode::BAD_REQUEST, "We have no address for this startup.".to_string()))?;
     if crate::routes::unsubscribe::is_suppressed(&state.db, &email).await {
         return Err((StatusCode::CONFLICT, "This startup has asked not to be contacted.".to_string()));
+    }
+    if contact_email_bad(state, contact_id).await {
+        return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
 
     let (investor_email, firm): (String, Option<String>) = sqlx::query_as(
@@ -2087,6 +2104,9 @@ pub(crate) async fn request_intro_for(
                 && crate::routes::unsubscribe::is_suppressed(&state.db, &real_email).await
             {
                 return Err((StatusCode::CONFLICT, "This investor has asked not to be contacted.".to_string()));
+            }
+            if real_email.trim().is_empty() || contact_email_bad(&state, contact_id).await {
+                return Err((StatusCode::CONFLICT, "We don't have a working email for this investor yet.".to_string()));
             }
             let to_email = intro_test_email().unwrap_or_else(|| real_email.clone());
 

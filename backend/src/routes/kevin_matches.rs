@@ -612,6 +612,86 @@ struct CandidateInfo {
     display_sector: Option<String>,
     display_stage: Option<String>,
     display_country: Option<String>,
+    /// Worked out in code from the raise and ticket range; overrides the
+    /// model's ticket part (see `ticket_fit`).
+    ticket_fit: TicketFit,
+}
+
+/// Does the investor's cheque fit the founder's round? A cheque can be a
+/// part of a bigger round, so it fits unless their smallest cheque is bigger
+/// than the whole round, or their largest is under 5% of it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TicketFit {
+    Fits,
+    TooBig,
+    TooSmall,
+    Unknown,
+}
+
+impl TicketFit {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Fits => "fits",
+            Self::TooBig => "too_big: their smallest cheque is larger than the whole round",
+            Self::TooSmall => "too_small: their largest cheque is under 5% of the round",
+            Self::Unknown => "unknown",
+        }
+    }
+    fn points(self) -> i32 {
+        match self {
+            Self::Fits => MatchFit::TICKET_MAX,
+            Self::Unknown => MatchFit::TICKET_MAX / 2,
+            Self::TooBig | Self::TooSmall => 0,
+        }
+    }
+}
+
+fn ticket_fit(raise: Option<f64>, min: Option<i64>, max: Option<i64>) -> TicketFit {
+    let Some(raise) = raise.filter(|r| *r > 0.0) else { return TicketFit::Unknown };
+    if min.is_none() && max.is_none() {
+        return TicketFit::Unknown;
+    }
+    if min.is_some_and(|m| m as f64 > raise) {
+        TicketFit::TooBig
+    } else if max.is_some_and(|m| (m as f64) < raise * 0.05) {
+        TicketFit::TooSmall
+    } else {
+        TicketFit::Fits
+    }
+}
+
+/// The first amount in free text like "$1 Million via SAFE", "€500k",
+/// "1,500,000 USD" or "$3.5M". Bare numbers under 1,000 aren't amounts.
+fn parse_amount(text: &str) -> Option<f64> {
+    let t = text.to_lowercase();
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b',' || b[i] == b'.') {
+                i += 1;
+            }
+            let num: f64 = t[start..i].replace(',', "").trim_end_matches('.').parse().ok()?;
+            let rest = t[i..].trim_start();
+            let word = |w: &str| rest.starts_with(w) && !rest[w.len()..].starts_with(|c: char| c.is_ascii_alphabetic());
+            let mult = if word("k") || word("thousand") {
+                1e3
+            } else if word("m") || word("mn") || word("mil") || word("million") {
+                1e6
+            } else if word("b") || word("bn") || word("billion") {
+                1e9
+            } else {
+                1.0
+            };
+            let v = num * mult;
+            if v >= 1000.0 {
+                return Some(v);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 fn repair_double_encoded_utf8(input: &str) -> String {
@@ -816,6 +896,7 @@ pub(crate) async fn generate_for(
             .await
             .map_err(internal)?;
 
+        let founder_raise = pitch.as_ref().and_then(|p| p.4.as_deref()).and_then(parse_amount);
         let ctx = if let Some((problem, solution, traction, market_size, funding_ask)) = pitch {
             let mut parts = vec![format!(
                 "Founder: {}, {}, Stage: {}, Sector: {}, Country: {}",
@@ -954,6 +1035,7 @@ pub(crate) async fn generate_for(
 
         for inv in &registered {
             let id = inv.user_id.to_string();
+            let fit = ticket_fit(founder_raise, inv.ticket_size_min, inv.ticket_size_max);
             info.insert(id.clone(), CandidateInfo {
                 source: "user",
                 display_name: inv.firm_name.clone(),
@@ -961,6 +1043,7 @@ pub(crate) async fn generate_for(
                 display_sector: None,
                 display_stage: None,
                 display_country: inv.country.clone(),
+                ticket_fit: fit,
             });
             all.push(serde_json::json!({
                 "id": id,
@@ -972,6 +1055,7 @@ pub(crate) async fn generate_for(
                 "stages": inv.stages,
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
+                "ticket_fit": fit.label(),
                 "country": inv.country,
                 "regions": inv.geographies,
                 "background": inv.background,
@@ -995,10 +1079,12 @@ pub(crate) async fn generate_for(
                 display_sector: c.sector_focus.clone(),
                 display_stage: c.stage_focus.clone(),
                 display_country: c.geography.clone(),
+                ticket_fit: TicketFit::Unknown,
             });
             all.push(serde_json::json!({
                 "id": id,
                 "name": display_name,
+                "ticket_fit": TicketFit::Unknown.label(),
                 "one_liner": c.one_liner,
                 "sector": sector,
                 "stage": stage,
@@ -1057,6 +1143,8 @@ pub(crate) async fn generate_for(
             ticket,
         );
         let (sectors, stages) = (inv.sectors.clone(), inv.stages.clone());
+        let (inv_min, inv_max) = (inv.ticket_size_min, inv.ticket_size_max);
+        let founder_fit = |f: &FounderCandidate| ticket_fit(f.raise.as_deref().and_then(parse_amount), inv_min, inv_max);
 
         #[derive(sqlx::FromRow, Serialize)]
         struct FounderCandidate {
@@ -1149,6 +1237,7 @@ pub(crate) async fn generate_for(
                 display_sector: f.sector.clone(),
                 display_stage: f.stage.clone(),
                 display_country: f.country.clone(),
+                ticket_fit: founder_fit(f),
             });
         }
 
@@ -1157,6 +1246,7 @@ pub(crate) async fn generate_for(
             .map(|f| {
                 let mut v = serde_json::to_value(f).unwrap_or_default();
                 v["id"] = Value::String(f.user_id.to_string());
+                v["ticket_fit"] = Value::String(founder_fit(f).label().into());
                 v
             })
             .collect();
@@ -1169,9 +1259,11 @@ pub(crate) async fn generate_for(
                 display_sector: c.sector_focus.clone(),
                 display_stage: c.stage_focus.clone(),
                 display_country: c.geography.clone(),
+                ticket_fit: TicketFit::Unknown,
             });
             all.push(serde_json::json!({
                 "id": id,
+                "ticket_fit": TicketFit::Unknown.label(),
                 "company_name": c.name,
                 "one_liner": c.one_liner,
                 "sector": c.sector_focus,
@@ -1221,7 +1313,7 @@ Score each candidate on four parts:
 - Sector (0-30): 30 = the founder's sector is a stated focus of the investor; 15 = adjacent; 0 = outside their focus.
 - Stage (0-25): 25 = the investor invests at the founder's stage; 10 = one stage either side; 0 = otherwise.
 - Region (0-25): the founder's region is where their customers and market are, not only where the company is registered (a US-registered company serving Africa counts as Africa). 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
-- Ticket size (0-20): 20 = the founder's raise fits the investor's ticket range; 10 = unknown; 0 = clearly outside it.
+- Ticket size (0-20): each candidate has a ticket_fit worked out for you: fits = 20, unknown = 10, too_big or too_small = 0. Use it as given. An investor's cheque can be one part of a bigger round, so a $200K-$1M cheque fits a $3.5M round.
 Missing information never counts as a strong fit. Use only the values listed for each part.
 
 For each candidate, return:
@@ -1272,7 +1364,8 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let id_str = item["id"].as_str().unwrap_or("");
         let Some(info) = candidate_info.get(id_str) else { continue; };
         let Ok(candidate_uuid) = Uuid::parse_str(id_str) else { continue; };
-        let fit = MatchFit::from_item(item);
+        let mut fit = MatchFit::from_item(item);
+        fit.ticket = info.ticket_fit.points();
         let score = fit.total();
         let reasoning = item["reasoning"].as_str().map(str::to_owned);
         let intro_reasoning = item["intro_reasoning"].as_str().map(str::to_owned);
@@ -2672,6 +2765,23 @@ async fn decline_suggestion(
 #[cfg(test)]
 mod tests {
     use super::MatchFit;
+
+    #[test]
+    fn ticket_fit_and_amounts() {
+        assert_eq!(parse_amount("$1 Million investment via an Angel Round (SAFE)."), Some(1e6));
+        assert_eq!(parse_amount("€500k"), Some(5e5));
+        assert_eq!(parse_amount("Raising $3.5M seed"), Some(3.5e6));
+        assert_eq!(parse_amount("1,500,000 USD"), Some(1.5e6));
+        assert_eq!(parse_amount("2 founders, 18 months runway"), None);
+        assert_eq!(ticket_fit(Some(1e6), Some(200_000), Some(1_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(1e6), Some(100_000), Some(300_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(3.5e6), Some(200_000), Some(1_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(1e6), Some(1_000_000), Some(5_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(5e5), Some(1_000_000), Some(5_000_000)), TicketFit::TooBig);
+        assert_eq!(ticket_fit(Some(1e7), Some(10_000), Some(25_000)), TicketFit::TooSmall);
+        assert_eq!(ticket_fit(None, Some(1), Some(2)), TicketFit::Unknown);
+        assert_eq!(ticket_fit(Some(1e6), None, None), TicketFit::Unknown);
+    }
 
     #[test]
     fn fit_totals_and_hard_fit() {

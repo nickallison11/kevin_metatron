@@ -12,6 +12,8 @@ import type { StartupPublicSummary } from "@/components/StartupPublicCard";
 type KevinMatch = {
   id: string;
   matched_user_id: string | null;
+  score: number;
+  reasoning: string | null;
   firm_name: string | null;
   one_liner: string | null;
   stage: string | null;
@@ -38,7 +40,13 @@ export function StartupBrowse({
 
   const load = useCallback(async () => {
     if (!token || !kevinPicks) return;
-    const r = await fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) }).catch(() => null);
+    const get = () => fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) }).catch(() => null);
+    const first = await get();
+    if (first?.ok) setMatches((await first.json()) as KevinMatch[]);
+    // Then ask Kevin to refresh them: cached unless out of date (6 hours on
+    // paid plans, or after a profile change). A refresh also looks for new
+    // startups outside metatron, so it can take a few seconds.
+    const r = await fetch(`${API_BASE}/kevin-matches`, { method: "POST", headers: authHeaders(token) }).catch(() => null);
     if (r?.ok) setMatches((await r.json()) as KevinMatch[]);
   }, [token, kevinPicks]);
   useEffect(() => {
@@ -85,6 +93,7 @@ export function StartupBrowse({
     <BrowseViews
       storageKey="startups"
       items={[...items, ...outside]}
+      matchList={kevinPicks ? matches : undefined}
       token={token}
       kind="startups"
       searchPlaceholder="Search name, sector or country"

@@ -146,6 +146,7 @@ export function BrowseViews({
   emptyText,
   kind,
   searchPlaceholder,
+  matchList,
 }: {
   storageKey: string;
   items: BrowseItem[];
@@ -156,6 +157,8 @@ export function BrowseViews({
   /** Startups get "Has deck"; investors get "Cheque size". */
   kind: "startups" | "investors";
   searchPlaceholder: string;
+  /** Kevin's matches when the page already loads them; otherwise fetched here. */
+  matchList?: Match[];
 }) {
   const [q, setQ] = useState("");
   const [onlyMatches, setOnlyMatches] = useState(false);
@@ -178,12 +181,16 @@ export function BrowseViews({
   }, []);
 
   useEffect(() => {
-    if (!token) return;
+    if (matchList) setMatches(Object.fromEntries(matchList.map((m) => [matchKey(m), m])));
+  }, [matchList]);
+
+  useEffect(() => {
+    if (!token || matchList) return;
     void fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) })
       .then((r) => (r.ok ? (r.json() as Promise<Match[]>) : []))
       .then((list) => setMatches(Object.fromEntries(list.map((m) => [matchKey(m), m]))))
       .catch(() => {});
-  }, [token]);
+  }, [token, matchList]);
 
   const hasMatches = Object.keys(matches).length > 0;
   const views = VIEWS.filter((v) => !v.needsMatches || token);

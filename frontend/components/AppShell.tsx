@@ -144,8 +144,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <AccountMenu token={token} role={role} me={me} theme={theme} onToggleTheme={toggleTheme} onLogout={logOut} />
   ) : null;
 
-  // Match pages (/m/...) are opened from WhatsApp/Telegram: no site chrome.
-  if (pathname?.startsWith("/m/")) {
+  // Match pages (/m/...) are opened from WhatsApp/Telegram, intro pages
+  // (/intro/...) from email: no site chrome.
+  if (pathname?.startsWith("/m/") || pathname?.startsWith("/intro/")) {
     return <UpgradeProvider>{children}</UpgradeProvider>;
   }
 

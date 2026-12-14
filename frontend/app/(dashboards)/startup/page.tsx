@@ -10,6 +10,7 @@ import StartupReviewsCard, { type MyReview } from "@/components/startup/StartupR
 import { btn, btnPrimary, card, eyebrow } from "@/components/startup/dashboardStyles";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
+import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
@@ -134,6 +135,8 @@ export default function StartupDashboardPage() {
             </span>
           )}
         </header>
+
+        <FirmClaimCard token={token} />
 
         {/* Two columns on desktop: what to act on (left), scores (right). On a
             phone the score column sits between Kevin's next step and the rest. */}

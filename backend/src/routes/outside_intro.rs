@@ -71,9 +71,6 @@ struct Link {
     contact_name: String,
     contact_firm: Option<String>,
     contact_email: Option<String>,
-    contact_website: Option<String>,
-    contact_linkedin: Option<String>,
-    contact_one_liner: Option<String>,
 }
 
 async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String)> {
@@ -82,8 +79,7 @@ async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String
                   km.for_user_id AS requester_id, u.role::text AS requester_role, u.email AS requester_email,
                   km.intro_reasoning, km.reasoning, km.intro_accepted_at, km.intro_passed_at,
                   c.role AS contact_role, c.name AS contact_name, c.firm_or_company AS contact_firm,
-                  c.email AS contact_email, c.website AS contact_website, c.linkedin_url AS contact_linkedin,
-                  c.one_liner AS contact_one_liner
+                  c.email AS contact_email
              FROM outside_intro_links l
              JOIN kevin_matches km ON km.id = l.match_id
              JOIN users u ON u.id = km.for_user_id
@@ -100,41 +96,13 @@ async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String
 /// Days an intro link can be used to claim the profile.
 const CLAIM_DAYS: i64 = 30;
 
-/// Webmail domains: anyone can get an address there, so a match on the
-/// domain proves nothing and only the exact address can claim.
-const FREE_MAIL: &[&str] = &[
-    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
-    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
-    "gmx.de", "gmx.at", "web.de", "mail.com", "zoho.com", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com",
-    "mail.ru", "hey.com", "fastmail.com", "tutanota.com", "tuta.io", "duck.com",
-];
-
-fn domain_of(email: &str) -> Option<String> {
-    let e = email.trim().to_lowercase();
-    let (local, domain) = e.rsplit_once('@')?;
-    (!local.is_empty() && domain.contains('.')).then(|| domain.to_string())
-}
-
-fn is_free_mail(domain: &str) -> bool {
-    FREE_MAIL.contains(&domain)
-        || ["yahoo.", "hotmail.", "outlook.", "live.", "gmx.", "aol."].iter().any(|p| domain.starts_with(p))
-}
-
-/// The address without a "+tag": kevin.metatron.testing+claim1@gmail.com ->
-/// kevin.metatron.testing@gmail.com.
-fn base_address(email: &str) -> String {
-    let e = email.trim().to_lowercase();
-    match e.rsplit_once('@') {
-        Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
-        None => e,
-    }
-}
-
 /// The company domain that may claim, or None when only the exact address
 /// can (a webmail address).
 fn claim_domain(contact_email: &str) -> Option<String> {
     domain_of(contact_email).filter(|d| !is_free_mail(d))
 }
+
+use crate::domains::{base_address, domain_of, is_free_mail};
 
 /// Whether an account with this email may claim a contact Kevin emailed at
 /// `contact_email`. Every way to make an account confirms its email (code,
@@ -279,6 +247,99 @@ async fn answer(
     Ok(Json(view(&state, &l).await))
 }
 
+#[derive(sqlx::FromRow)]
+struct ContactFill {
+    role: String,
+    name: String,
+    firm: Option<String>,
+    website: Option<String>,
+    linkedin: Option<String>,
+    one_liner: Option<String>,
+}
+
+/// Links an outside contact to the account that proved it is theirs: every
+/// match pointing at the contact moves to the account, and an empty profile
+/// is filled in. Only the first claim wins. Callers check the proof and the
+/// role first.
+pub(crate) async fn link_contact(state: &AppState, contact_id: Uuid, user_id: Uuid) -> Result<(), (StatusCode, String)> {
+    let c: ContactFill = sqlx::query_as(
+        "SELECT role, name, firm_or_company AS firm, website, linkedin_url AS linkedin, one_liner FROM connector_network_contacts WHERE id = $1",
+    )
+    .bind(contact_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
+    let mut tx = state.db.begin().await.map_err(internal)?;
+    sqlx::query("UPDATE outside_intro_links SET claimed_by = $2 WHERE contact_id = $1")
+        .bind(contact_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    // Only the first claim wins, even when two arrive at once.
+    let taken = sqlx::query(
+        "UPDATE connector_network_contacts SET joined_user_id = $2 WHERE id = $1 AND joined_user_id IS NULL",
+    )
+    .bind(contact_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if taken.rows_affected() != 1 {
+        return Err((StatusCode::CONFLICT, "This profile has already been claimed.".to_string()));
+    }
+    // Matches that pointed at the contact now point at the account, so
+    // waiting intros show on their dashboard. A founder who already has a
+    // match with this account keeps that one.
+    sqlx::query(
+        r#"UPDATE kevin_matches km SET matched_user_id = $2
+            WHERE km.contact_id = $1 AND km.matched_user_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM kevin_matches o
+                               WHERE o.for_user_id = km.for_user_id AND o.matched_user_id = $2)"#,
+    )
+    .bind(contact_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+
+    let firm = c.firm.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| c.name.clone());
+    if c.role != "founder" {
+        sqlx::query(
+            r#"INSERT INTO investor_profiles (user_id, firm_name, website) VALUES ($1, $2, $3)
+               ON CONFLICT (user_id) DO UPDATE SET
+                 firm_name = COALESCE(NULLIF(TRIM(investor_profiles.firm_name), ''), EXCLUDED.firm_name),
+                 website = COALESCE(NULLIF(TRIM(investor_profiles.website), ''), EXCLUDED.website)"#,
+        )
+        .bind(user_id)
+        .bind(&firm)
+        .bind(&c.website)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    } else {
+        sqlx::query(
+            r#"INSERT INTO profiles (user_id, company_name, one_liner, website, company_linkedin_url) VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (user_id) DO UPDATE SET
+                 company_name = COALESCE(NULLIF(TRIM(profiles.company_name), ''), EXCLUDED.company_name),
+                 one_liner = COALESCE(NULLIF(TRIM(profiles.one_liner), ''), EXCLUDED.one_liner),
+                 website = COALESCE(NULLIF(TRIM(profiles.website), ''), EXCLUDED.website),
+                 company_linkedin_url = COALESCE(NULLIF(TRIM(profiles.company_linkedin_url), ''), EXCLUDED.company_linkedin_url)"#,
+        )
+        .bind(user_id)
+        .bind(&firm)
+        .bind(&c.one_liner)
+        .bind(&c.website)
+        .bind(&c.linkedin)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    }
+    tx.commit().await.map_err(internal)?;
+    tracing::info!("outside contact {} claimed by {}", contact_id, user_id);
+    Ok(())
+}
+
 /// Links the new account to the contact: every match pointing at the
 /// contact moves to the account, and an empty profile is filled in.
 async fn claim(
@@ -321,74 +382,16 @@ async fn claim(
         ));
     }
 
-    let mut tx = state.db.begin().await.map_err(internal)?;
-    sqlx::query("UPDATE outside_intro_links SET claimed_by = $2 WHERE contact_id = $1")
-        .bind(l.contact_id)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    // Only the first claim wins, even when two arrive at once.
-    let taken = sqlx::query(
-        "UPDATE connector_network_contacts SET joined_user_id = $2 WHERE id = $1 AND joined_user_id IS NULL",
-    )
-    .bind(l.contact_id)
-    .bind(user.id)
-    .execute(&mut *tx)
-    .await
-    .map_err(internal)?;
-    if taken.rows_affected() != 1 {
-        return Err((StatusCode::CONFLICT, "This profile has already been claimed.".to_string()));
+    link_contact(&state, l.contact_id, user.id).await?;
+    // Their email at the firm's domain also shows them as Verified.
+    if let (Some(mine), Some(theirs)) = (
+        crate::domains::company_domain_of_email(&account_email),
+        claim_domain(&contact_email),
+    ) {
+        if crate::domains::at_domain(&mine, &theirs) {
+            super::firm_claim::record_domain(&state, user.id, &theirs, "intro_link").await;
+        }
     }
-    // Matches that pointed at the contact now point at the account, so
-    // waiting intros show on their dashboard. A founder who already has a
-    // match with this account keeps that one.
-    sqlx::query(
-        r#"UPDATE kevin_matches km SET matched_user_id = $2
-            WHERE km.contact_id = $1 AND km.matched_user_id IS NULL
-              AND NOT EXISTS (SELECT 1 FROM kevin_matches o
-                               WHERE o.for_user_id = km.for_user_id AND o.matched_user_id = $2)"#,
-    )
-    .bind(l.contact_id)
-    .bind(user.id)
-    .execute(&mut *tx)
-    .await
-    .map_err(internal)?;
-
-    let firm = l.contact_firm.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| l.contact_name.clone());
-    if want == "INVESTOR" {
-        sqlx::query(
-            r#"INSERT INTO investor_profiles (user_id, firm_name, website) VALUES ($1, $2, $3)
-               ON CONFLICT (user_id) DO UPDATE SET
-                 firm_name = COALESCE(NULLIF(TRIM(investor_profiles.firm_name), ''), EXCLUDED.firm_name),
-                 website = COALESCE(NULLIF(TRIM(investor_profiles.website), ''), EXCLUDED.website)"#,
-        )
-        .bind(user.id)
-        .bind(&firm)
-        .bind(&l.contact_website)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    } else {
-        sqlx::query(
-            r#"INSERT INTO profiles (user_id, company_name, one_liner, website, company_linkedin_url) VALUES ($1, $2, $3, $4, $5)
-               ON CONFLICT (user_id) DO UPDATE SET
-                 company_name = COALESCE(NULLIF(TRIM(profiles.company_name), ''), EXCLUDED.company_name),
-                 one_liner = COALESCE(NULLIF(TRIM(profiles.one_liner), ''), EXCLUDED.one_liner),
-                 website = COALESCE(NULLIF(TRIM(profiles.website), ''), EXCLUDED.website),
-                 company_linkedin_url = COALESCE(NULLIF(TRIM(profiles.company_linkedin_url), ''), EXCLUDED.company_linkedin_url)"#,
-        )
-        .bind(user.id)
-        .bind(&firm)
-        .bind(&l.contact_one_liner)
-        .bind(&l.contact_website)
-        .bind(&l.contact_linkedin)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    }
-    tx.commit().await.map_err(internal)?;
-    tracing::info!("outside contact {} claimed by {}", l.contact_id, user.id);
     Ok(Json(json!({"ok": true})))
 }
 

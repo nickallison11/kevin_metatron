@@ -97,6 +97,9 @@ pub struct InvestorPublicDto {
     /// Profile completeness; breakdown only for Basic/Pro viewers.
     #[sqlx(skip)]
     pub investor_score: Option<crate::investor_score::InvestorScore>,
+    /// Proved they belong to the firm at their website's domain.
+    #[sqlx(skip)]
+    pub verified: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -296,8 +299,10 @@ async fn list_all(
     let ids: Vec<Uuid> = rows.iter().map(|r| r.user_id).collect();
     let mut scores = crate::investor_score::for_users(&state.db, &ids).await;
     let paid = crate::investor_score::viewer_is_paid(&state.db, viewer.id).await;
+    let verified = super::firm_claim::verified_users(&state.db, &ids).await;
     for r in &mut rows {
         r.investor_score = scores.remove(&r.user_id).map(|s| s.for_viewer(paid || r.user_id == viewer.id));
+        r.verified = verified.contains(&r.user_id);
     }
 
     Ok(Json(rows))

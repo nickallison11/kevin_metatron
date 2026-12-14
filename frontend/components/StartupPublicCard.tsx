@@ -15,6 +15,7 @@ export type StartupPublicSummary = {
   logo_url?: string | null;
   company_size?: string | null;
   founded?: string | null;
+  verified?: boolean;
 };
 
 /**

@@ -11,6 +11,7 @@ import type { MeResponse } from "@/lib/me";
 import { LogoTile } from "@/components/LogoTile";
 import { YourDeals, column, type Deal } from "@/components/dashboard/YourDeals";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
+import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
 
 type Request = {
   id: string;
@@ -172,6 +173,8 @@ export default function InvestorDashboardPage() {
             )}
           </div>
         </header>
+
+        <FirmClaimCard token={token} />
 
         {checklist && me && (
           <GetStartedChecklist

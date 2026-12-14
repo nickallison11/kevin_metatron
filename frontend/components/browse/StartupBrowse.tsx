@@ -58,6 +58,7 @@ export function StartupBrowse({
   const items: BrowseItem[] = startups.map((s) => ({
     id: s.user_id,
     name: s.company_name || "Unnamed company",
+    verified: s.verified,
     logoUrl: s.logo_url,
     place: [s.country, s.stage].filter(Boolean).join(" · ") || null,
     text: s.one_liner,

@@ -98,6 +98,9 @@ struct StartupPublicSummary {
     company_size: Option<String>,
     #[sqlx(default)]
     founded: Option<String>,
+    /// Proved they belong to the company at their website's domain.
+    #[sqlx(skip)]
+    verified: bool,
 }
 
 async fn list_startups(
@@ -109,7 +112,7 @@ async fn list_startups(
     let offset = (page - 1) * page_size;
     let sort = q.sort.as_deref().unwrap_or("newest");
 
-    let rows = sqlx::query_as::<_, StartupPublicSummary>(
+    let mut rows = sqlx::query_as::<_, StartupPublicSummary>(
         r#"
         SELECT
             p.user_id,
@@ -155,6 +158,11 @@ async fn list_startups(
     .await
     .map_err(internal)?;
 
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.user_id).collect();
+    let verified = super::firm_claim::verified_users(&state.db, &ids).await;
+    for r in &mut rows {
+        r.verified = verified.contains(&r.user_id);
+    }
     // Angel Score sub-scores are never returned by this row shape at all
     // (only the overall `score`), so anonymous viewers already get the
     // free-tier-equivalent view -- nothing further to redact here.

@@ -10,6 +10,8 @@ import { STAGES } from "@/lib/stages";
 export type BrowseItem = {
   id: string;
   name: string;
+  /** Proved they belong to the firm or startup (its domain). */
+  verified?: boolean;
   logoUrl?: string | null;
   place?: string | null;
   text?: string | null;
@@ -115,19 +117,25 @@ function FitBadge({ fit, big }: { fit?: number; big?: boolean }) {
 }
 
 function Name({ item, className }: { item: BrowseItem; className: string }) {
-  if (item.onOpen) {
-    return (
-      <button type="button" onClick={item.onOpen} className={`${className} text-left hover:underline`}>
-        {item.name}
-      </button>
-    );
-  }
-  return item.href ? (
+  const name = item.onOpen ? (
+    <button type="button" onClick={item.onOpen} className={`${className} text-left hover:underline`}>
+      {item.name}
+    </button>
+  ) : item.href ? (
     <Link href={item.href} className={`${className} hover:underline`}>
       {item.name}
     </Link>
   ) : (
     <span className={className}>{item.name}</span>
+  );
+  if (!item.verified) return name;
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      {name}
+      <span className="shrink-0 text-[11px] font-medium text-[var(--good)]" title="Proved they belong to this company">
+        Verified
+      </span>
+    </span>
   );
 }
 

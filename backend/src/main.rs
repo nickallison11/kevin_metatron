@@ -11,6 +11,7 @@ mod cleanup;
 mod compliance;
 mod cost;
 mod deck_store;
+mod domains;
 mod countries;
 mod crypto;
 mod email;

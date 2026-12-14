@@ -20,6 +20,7 @@ type InvestorPublic = {
   country?: string | null;
   logo_url?: string | null;
   investor_score?: InvestorScore | null;
+  verified?: boolean;
 };
 type ReviewSummary = { investor_user_id: string; review_count: number; avg_stars: number | null };
 /** One of Kevin's matches for this founder (GET /kevin-matches). */
@@ -84,6 +85,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
     return {
       id: inv.user_id,
       name: inv.firm_name || "Independent investor",
+      verified: inv.verified,
       logoUrl: inv.logo_url,
       place: inv.country ?? null,
       text: inv.bio?.trim() || null,

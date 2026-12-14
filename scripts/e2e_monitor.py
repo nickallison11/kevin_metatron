@@ -276,6 +276,10 @@ def fetch_usage_report(base_url=None, cron_secret=None):
     return r.json()
 
 
+# Usage reports per environment tag, kept for the spend section of the email.
+SPEND_REPORTS = {}
+
+
 def render_usage_report_check(lines, drifts, number, tag, base_url, cron_secret):
     """Shared body for Check 11 -- called once per environment so dev and
     production always show their own real (or genuinely zero) numbers side
@@ -284,6 +288,7 @@ def render_usage_report_check(lines, drifts, number, tag, base_url, cron_secret)
     lines.append(f"## Check {number} — Subscribers per tier + model usage (last 7 days) [{tag}]")
     try:
         report = fetch_usage_report(base_url=base_url, cron_secret=cron_secret)
+        SPEND_REPORTS[tag] = report
 
         lines.append("Subscribers by role/tier:")
         by_role = {}
@@ -1383,6 +1388,73 @@ def render_html_report(now_utc, overall_tag, dev, shared, production):
 </html>"""
 
 
+def compact_spend_lines(tag):
+    """LLM spend for one environment, last 7 days: by model, by feature, total."""
+    report = SPEND_REPORTS.get(tag)
+    if report is None:
+        return ["(spend report unavailable)"]
+    by_model = report.get("spend_by_model", [])
+    by_feature = report.get("spend_by_feature", [])
+    total = sum(r["cost_usd"] for r in by_model)
+    out = [f"Total: ${total:.2f}"]
+    if not by_model:
+        return out
+    out.append("By model:")
+    out += [f"- {r['provider']}/{r['model']}: ${r['cost_usd']:.4f}" for r in by_model]
+    out.append("By feature:")
+    out += [f"- {r['feature']}: ${r['cost_usd']:.4f}" for r in by_feature]
+    return out
+
+
+def build_compact_report(now_utc, dev, shared, production):
+    """Plain + HTML email: problems only (or one line if all is well), then
+    LLM spend for dev and production. Passing checks are not shown."""
+    checks = sorted(dev + shared + production, key=lambda c: c["order"])
+    problems = [c for c in checks if c["status"] == "drift"]
+    n = len(checks)
+    env = lambda c: "Dev" if c["tag"].startswith("DEV") else ("Production" if c["tag"].startswith("PRODUCTION") else "Server")
+
+    plain = [f"metatron monitor · {now_utc.strftime('%Y-%m-%d %H:%M')} UTC", ""]
+    plain.append("PROBLEMS")
+    if problems:
+        for c in problems:
+            plain.append(f"{env(c)} · {c['number']} — {c['title']}")
+            plain += [f"  {b}" for b in c["body"] if "⚠" in b]
+    else:
+        plain.append(f"All {n} checks passed (dev {len(dev)}, production {len(production)}, server {len(shared)}).")
+    spend = {"Dev": compact_spend_lines("DEV"), "Production": compact_spend_lines("PRODUCTION")}
+    for name, sl in spend.items():
+        plain += ["", f"LLM SPEND, LAST 7 DAYS — {name.upper()}"] + sl
+
+    font = "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+    mono = "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;color:#4b5563;"
+    if problems:
+        rows = "".join(
+            f"<div style=\"padding:10px 0;border-bottom:1px solid #e5e7eb;\">"
+            f"<div style=\"{font}font-size:13.5px;font-weight:600;color:#991b1b;\">{_html_escape(env(c))} · {_html_escape(c['number'])} — {_html_escape(c['title'])}</div>"
+            f"<div style=\"{mono}\">{'<br>'.join(_html_escape(b) for b in c['body'] if '⚠' in b)}</div></div>"
+            for c in problems)
+    else:
+        rows = f"<div style=\"{font}font-size:14px;color:#166534;\">All {n} checks passed (dev {len(dev)}, production {len(production)}, server {len(shared)}).</div>"
+    spend_html = "".join(
+        f"<div style=\"{font}font-size:15px;font-weight:700;color:#111827;margin:22px 0 6px;\">LLM spend, last 7 days — {name}</div>"
+        f"<div style=\"{mono}\">{'<br>'.join(_html_escape(x) for x in sl)}</div>"
+        for name, sl in spend.items())
+    badge_bg = "#dc2626" if problems else "#16a34a"
+    badge = f"{len(problems)} PROBLEM{'S' if len(problems) != 1 else ''}" if problems else "ALL OK"
+    html = f"""<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#f3f4f6;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 0;"><tr><td align="center">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:92vw;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;"><tr><td style="padding:20px 22px;">
+<div style="{font}font-size:20px;font-weight:800;color:#111827;">metatron monitor
+<span style="display:inline-block;margin-left:10px;padding:5px 12px;border-radius:8px;background:{badge_bg};color:#ffffff;font-size:12px;font-weight:700;vertical-align:middle;">{badge}</span></div>
+<div style="{font}font-size:13px;color:#6b7280;margin:2px 0 16px;">{now_utc.strftime('%Y-%m-%d %H:%M')} UTC</div>
+{rows}
+{spend_html}
+</td></tr></table></td></tr></table></body></html>"""
+    return "\n".join(plain), html, len(problems)
+
+
 def main():
     today = datetime.date.today()
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -1519,21 +1591,20 @@ def main():
     else:
         lines.append("- all checks pass")
 
-    body = "\n".join(lines)
-    subject = f"{today.strftime('%Y-%m-%d')} | metatron e2e monitor | {tag}"
-
-    try:
-        dev_checks, shared_checks, production_checks = parse_report_sections(lines)
-        html_body = render_html_report(now_utc, tag, dev_checks, shared_checks, production_checks)
-    except Exception as e:
-        # The plain-text body is the source of truth; a rendering bug in the
-        # HTML layer should never cost Nick the actual report.
-        print(f"HTML render failed, sending plain-text only: {e}")
-        html_body = None
+    full_body = "\n".join(lines)
+    dev_checks, shared_checks, production_checks = parse_report_sections(lines)
+    body, html_body, n_problems = build_compact_report(now_utc, dev_checks, shared_checks, production_checks)
+    if drifts and not n_problems:
+        # A drift without a ⚠ line in any check body: fall back to the full report.
+        body, html_body = full_body, None
+    state = f"{n_problems or len(drifts)} problem{'s' if (n_problems or len(drifts)) != 1 else ''}" if drifts or n_problems else "all OK"
+    subject = f"metatron: {state} · {today.strftime('%Y-%m-%d')}"
 
     if os.environ.get("E2E_DRY_RUN"):
         # Manual test runs: print the report instead of emailing it.
         print(body)
+        if os.environ.get("E2E_FULL"):
+            print(full_body)
         print(f"(dry run, not sent: {subject})")
         return
     send_report(subject, body, html_body)

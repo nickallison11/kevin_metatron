@@ -133,6 +133,9 @@ async fn code(state: &AppState, kind: &str, name: &str) -> Option<(&'static str,
     let endpoint = if kind == "sector" { "/industry/search" } else { "/location/search" };
     let out = monid::run(state, "fundable", endpoint, json!({"queryParams": {"name": name.trim()}}), WHO).await.ok()?;
     let found = pick_code(kind, name, &out);
+    if found.is_none() {
+        tracing::info!("outside founders: no Fundable {kind} for {name}");
+    }
     if let Ok(mut c) = cache.lock() {
         c.insert(k, found.clone());
     }
@@ -144,7 +147,8 @@ async fn code(state: &AppState, kind: &str, name: &str) -> Option<(&'static str,
 /// else the first result.
 fn pick_code(kind: &str, name: &str, out: &Value) -> Option<(&'static str, String)> {
     let key = if kind == "sector" { "industries" } else { "locations" };
-    let rows = out[key].as_array()?;
+    // Fundable replies `{"success": true, "data": {...}}`.
+    let rows = out["data"][key].as_array().or_else(|| out[key].as_array())?;
     let same = |r: &&Value| r["name"].as_str().is_some_and(|n| {
         let n = n.to_lowercase();
         let want = name.trim().to_lowercase();
@@ -370,7 +374,7 @@ mod tests {
             {"permalink": "artificial-intelligence", "name": "Artificial Intelligence (AI)", "industry_type": "INDUSTRY"},
             {"permalink": "artificial-intelligence-e551", "name": "Artificial Intelligence (AI)", "industry_type": "SUPER_CATEGORY"}]});
         assert_eq!(pick_code("sector", "Artificial Intelligence", &ai), Some(("super_categories", "artificial-intelligence-e551".into())));
-        let fin = json!({"industries": [{"permalink": "fintech-e067", "name": "FinTech", "industry_type": "INDUSTRY"}]});
+        let fin = json!({"success": true, "data": {"industries": [{"permalink": "fintech-e067", "name": "FinTech", "industry_type": "INDUSTRY"}]}});
         assert_eq!(pick_code("sector", "Fintech", &fin), Some(("industries", "fintech-e067".into())));
         let af = json!({"locations": [
             {"permalink": "na---south-africa-south-africa", "name": "NA - South Africa"},

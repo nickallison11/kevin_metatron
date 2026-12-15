@@ -1512,26 +1512,8 @@ def main():
         recent_week = []
     lines.append("")
 
-    moderate_msg = (
-        "What is the typical timeline for a seed-stage fintech startup to "
-        "close a funding round after first meeting investors?"
-    )
-    deepcomplex_msg = (
-        "I'm currently preparing for my seed fundraising round and would like "
-        "your help thinking through several interconnected questions at once. "
-        "First, how many investors should I realistically plan to include in my "
-        "first outreach batch given typical response rates at the seed stage? "
-        "Second, what does a healthy response and meeting-conversion rate usually "
-        "look like for fintech founders at this stage? Third, how long should I "
-        "expect the overall process to take, from the very first investor contact "
-        "through to a signed term sheet? And finally, what are the most common "
-        "reasons seed-stage fintech deals tend to fall through during diligence?"
-    )
-    render_kevin_chat_check(lines, drifts, "9a", "DEV", DEV_BACKEND_URL,
-                             "Kevin reply, WhatsApp/Telegram path, short question (Pro)", moderate_msg,
-                             reset_first=True)
-    render_kevin_chat_check(lines, drifts, "10a", "DEV", DEV_BACKEND_URL,
-                             "Kevin reply, WhatsApp/Telegram path, long question (Pro)", deepcomplex_msg, timeout=90)
+    # Checks 9a/10a (live Kevin replies on the Pro test account) removed
+    # 2026-12-14: they cost Claude credit every day; check 20 covers keys/models.
 
     render_kevin_learning_check(lines, drifts, "11a", "DEV", DEV_BACKEND_URL)
     render_kevin_learning_check(lines, drifts, "11b", "PRODUCTION", BACKEND_URL)
@@ -1580,7 +1562,7 @@ def main():
     tag = "DRIFT" if drifts else "OK"
     lines.append(f"## Summary: {tag}")
     lines.append(
-        "(Dev: 1a,2a,5a,9a,10a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
+        "(Dev: 1a,2a,5a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
         "Production: 1b,11b,12b,13b,14b,17b,22b,23b · "
         "Shared: 8,20,21,24,25,26. Production has no test accounts by design, "
         "so account-based checks run on dev only.)"

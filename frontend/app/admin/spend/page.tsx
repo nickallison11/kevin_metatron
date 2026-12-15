@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import MetatronLoader from "@/components/MetatronLoader";
+import AdminHeader from "@/components/admin/AdminHeader";
 
 type Provider = {
   provider: string;
@@ -47,13 +48,31 @@ function status(p: Provider): "ok" | "low" | "unknown" {
   return p.headroom < p.warn_at ? "low" : "ok";
 }
 
+function Meter({ value, max, label, right }: { value: number; max: number; label: string; right: string }) {
+  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+  return (
+    <div>
+      <div className="flex justify-between text-xs">
+        <span className="text-[var(--text-muted)]">{label}</span>
+        <span className="font-mono text-[var(--text)]">{right}</span>
+      </div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--overlay-6)]">
+        <div
+          className={`h-full rounded-full ${pct >= 80 ? "bg-[var(--danger)]" : "bg-[var(--accent)]"}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function ProviderCard({ p, token, onSaved }: { p: Provider; token: string; onSaved: () => void }) {
   const isEl = p.provider === "elevenlabs";
   const [warn, setWarn] = useState(String(p.warn_at));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const st = status(p);
-  const changed = Number(warn) !== p.warn_at;
+  const changed = warn !== "" && Number(warn) !== p.warn_at;
 
   async function save() {
     setSaving(true);
@@ -73,11 +92,10 @@ function ProviderCard({ p, token, onSaved }: { p: Provider; token: string; onSav
     }
   }
 
-  const headline = isEl
-    ? p.headroom == null
-      ? "—"
-      : `${p.headroom.toFixed(0)}%`
-    : usd(p.headroom);
+  const capLeft = p.monthly_limit != null && p.month_spend != null ? p.monthly_limit - p.month_spend : null;
+  const capBinding = !isEl && capLeft != null && (p.balance == null || capLeft < p.balance);
+  const headline = isEl ? (p.headroom == null ? "—" : `${p.headroom.toFixed(0)}%`) : usd(p.headroom);
+  const sub = isEl ? "characters left" : capBinding ? "left this month" : "credit left";
 
   const chip =
     st === "low"
@@ -87,54 +105,71 @@ function ProviderCard({ p, token, onSaved }: { p: Provider; token: string; onSav
         : "bg-[var(--overlay-6)] text-[var(--text-muted)]";
 
   return (
-    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)] p-5">
+    <div
+      className={`flex flex-col rounded-[12px] border bg-[var(--bg-card)] p-5 ${
+        st === "low" ? "border-[var(--danger)]" : "border-[var(--border)]"
+      }`}
+    >
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-[var(--text)]">{p.label}</h2>
+        <h2 className="text-sm font-medium text-[var(--text-muted)]">{p.label}</h2>
         <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${chip}`}>
           {st === "low" ? "Low" : st === "ok" ? "OK" : "No data"}
         </span>
       </div>
-      <div className="mt-3 text-3xl font-semibold text-[var(--text)]">{headline}</div>
-      <div className="mt-0.5 text-xs text-[var(--text-muted)]">{isEl ? "characters left" : "left"}</div>
+      <div className="mt-4 text-[34px] font-semibold leading-none tracking-tight text-[var(--text)]">{headline}</div>
+      <div className="mt-1.5 text-xs text-[var(--text-muted)]">{sub}</div>
 
-      <dl className="mt-4 space-y-1 text-xs">
-        {isEl ? (
-          <>
-            <Line k="Used" v={p.month_spend != null && p.total != null ? `${Math.round(p.month_spend).toLocaleString()} of ${Math.round(p.total).toLocaleString()}` : "—"} />
-            <Line k="Plan" v={p.plan ?? "—"} />
-          </>
-        ) : (
-          <>
-            {p.provider !== "monid" && <Line k="Credit" v={usd(p.balance)} />}
-            {p.monthly_limit != null && <Line k="This month" v={`${usd(p.month_spend)} of ${usd(p.monthly_limit, 0)}`} />}
-          </>
-        )}
-        {p.resets_at && <Line k="Resets" v={shortDate(p.resets_at)} />}
-        <Line k="Checked" v={time(p.checked_at)} />
-      </dl>
-      {p.last_error && <p className="mt-2 text-xs text-[var(--danger)]">{p.last_error}</p>}
-
-      <div className="mt-4 flex items-end gap-2 border-t border-[var(--border)] pt-4">
-        <label className="flex-1 text-xs text-[var(--text-muted)]">
-          Warn me at {isEl ? "(% left)" : "($)"}
-          <input
-            type="number"
-            min={0}
-            step={isEl ? 1 : 0.5}
-            value={warn}
-            onChange={(e) => setWarn(e.target.value)}
-            className="mt-1 w-full rounded-[8px] border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm text-[var(--text)]"
+      <div className="mt-5 space-y-3">
+        {isEl && p.total != null && p.month_spend != null && (
+          <Meter
+            value={p.month_spend}
+            max={p.total}
+            label="Used"
+            right={`${Math.round(p.month_spend).toLocaleString()} / ${Math.round(p.total).toLocaleString()}`}
           />
-        </label>
-        <button
-          onClick={save}
-          disabled={!changed || saving || warn === ""}
-          className="rounded-[12px] bg-metatron-accent px-3 py-1.5 text-sm text-white disabled:opacity-40"
-        >
-          {saving ? "Saving" : "Save"}
-        </button>
+        )}
+        {!isEl && p.monthly_limit != null && p.month_spend != null && (
+          <Meter value={p.month_spend} max={p.monthly_limit} label="This month" right={`${usd(p.month_spend)} / ${usd(p.monthly_limit, 0)}`} />
+        )}
+        <dl className="space-y-1 text-xs">
+          {capBinding && <Line k="Credit" v={usd(p.balance)} />}
+          {isEl && p.plan && <Line k="Plan" v={p.plan[0].toUpperCase() + p.plan.slice(1)} />}
+          {p.resets_at && <Line k="Resets" v={shortDate(p.resets_at)} />}
+        </dl>
       </div>
-      {err && <p className="mt-2 text-xs text-[var(--danger)]">{err}</p>}
+      {p.last_error && <p className="mt-3 text-xs text-[var(--danger)]">{p.last_error}</p>}
+
+      <div className="mt-auto pt-5">
+        <div className="flex items-center gap-2 border-t border-[var(--border)] pt-4">
+          <label htmlFor={`warn-${p.provider}`} className="flex-1 text-xs text-[var(--text-muted)]">
+            Warn me at
+          </label>
+          <div className="flex items-center rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-2 focus-within:border-[var(--accent)]">
+            {!isEl && <span className="text-sm text-[var(--text-muted)]">$</span>}
+            <input
+              id={`warn-${p.provider}`}
+              type="number"
+              min={0}
+              step={isEl ? 1 : 0.5}
+              value={warn}
+              onChange={(e) => setWarn(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && changed && save()}
+              className="w-14 bg-transparent py-1.5 text-right text-sm text-[var(--text)] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            {isEl && <span className="text-sm text-[var(--text-muted)]">%</span>}
+          </div>
+          {changed && (
+            <button
+              onClick={save}
+              disabled={saving}
+              className="rounded-[10px] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              {saving ? "Saving" : "Save"}
+            </button>
+          )}
+        </div>
+        {err && <p className="mt-2 text-xs text-[var(--danger)]">{err}</p>}
+      </div>
     </div>
   );
 }
@@ -153,20 +188,20 @@ function Breakdown({ title, rows }: { title: string; rows: Row[] }) {
   const total = rows.reduce((s, r) => s + r.cost_usd, 0);
   return (
     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)] p-5">
-      <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="text-sm font-semibold text-[var(--text)]">{title}</h3>
+      <div className="mb-4 flex items-baseline justify-between">
+        <h3 className="text-sm font-medium text-[var(--text)]">{title}</h3>
         <span className="font-mono text-xs text-[var(--text-muted)]">{usd(total)}</span>
       </div>
       {rows.length === 0 && <p className="text-xs text-[var(--text-muted)]">No spend</p>}
-      <ul className="space-y-2">
+      <ul className="space-y-3">
         {rows.slice(0, 12).map((r) => (
           <li key={r.key} title={`${r.key}: $${r.cost_usd.toFixed(4)}`}>
             <div className="flex justify-between gap-3 text-xs">
               <span className="truncate text-[var(--text)]">{r.key}</span>
               <span className="shrink-0 font-mono text-[var(--text-muted)]">{usd(r.cost_usd, r.cost_usd < 0.1 ? 4 : 2)}</span>
             </div>
-            <div className="mt-1 h-1.5 rounded-full bg-[var(--overlay-4)]">
-              <div className="h-1.5 rounded-full bg-metatron-accent" style={{ width: `${max ? (r.cost_usd / max) * 100 : 0}%` }} />
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--overlay-6)]">
+              <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${max ? (r.cost_usd / max) * 100 : 0}%` }} />
             </div>
           </li>
         ))}
@@ -191,16 +226,16 @@ function DailyChart({ days, n }: { days: Day[]; n: number }) {
   return (
     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)] p-5">
       <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="text-sm font-semibold text-[var(--text)]">Spend per day</h3>
+        <h3 className="text-sm font-medium text-[var(--text)]">Per day</h3>
         <span className="font-mono text-xs text-[var(--text-muted)]">
           {h ? `${shortDate(h.day)} · ${usd(h.cost, 4)}` : `max ${usd(max)}`}
         </span>
       </div>
-      <div className="flex h-32 items-end gap-[2px]" onMouseLeave={() => setHover(null)}>
+      <div className="flex h-40 items-end gap-[2px]" onMouseLeave={() => setHover(null)}>
         {series.map((s, i) => (
           <div key={s.day} className="flex h-full flex-1 items-end" onMouseEnter={() => setHover(i)}>
             <div
-              className={`w-full rounded-t-[4px] ${hover === i ? "bg-metatron-accent-hover" : "bg-metatron-accent"}`}
+              className={`w-full rounded-t-[4px] transition-colors ${hover === i ? "bg-[var(--accent-hover)]" : "bg-[var(--accent)]"}`}
               style={{ height: `${Math.max(s.cost > 0 ? 2 : 0, (s.cost / max) * 100)}%` }}
             />
           </div>
@@ -249,49 +284,87 @@ export default function AdminSpendPage() {
     }
   }
 
+  const total = data ? data.by_provider.reduce((t, r) => t + r.cost_usd, 0) : 0;
+  const top = data?.by_provider[0];
+  const checked = data?.providers.map((p) => p.checked_at).filter(Boolean).sort().pop() ?? null;
+
+  const header = (
+    <AdminHeader
+      title="Kevin Spend Console"
+      action={
+        <div className="flex items-center gap-3">
+          {checked && <span className="text-xs text-[var(--text-muted)]">Checked {time(checked)}</span>}
+          <button
+            onClick={refresh}
+            disabled={refreshing}
+            className="rounded-[12px] border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50"
+          >
+            {refreshing ? "Checking…" : "Check now"}
+          </button>
+        </div>
+      }
+    />
+  );
+
   if (!data) {
-    return <div className="p-8 md:p-10">{err ? <p className="text-sm text-[var(--danger)]">{err}</p> : <MetatronLoader />}</div>;
+    return (
+      <main>
+        {header}
+        <div className="p-6 md:p-10">{err ? <p className="text-sm text-[var(--danger)]">{err}</p> : <MetatronLoader />}</div>
+      </main>
+    );
   }
 
   return (
-    <div className="space-y-8 p-6 md:p-10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-[var(--text)]">Kevin Spend Console</h1>
-        <button
-          onClick={refresh}
-          disabled={refreshing}
-          className="rounded-[12px] border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50"
-        >
-          {refreshing ? "Checking" : "Check now"}
-        </button>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {data.providers.map((p) => (
-          <ProviderCard key={`${p.provider}-${p.warn_at}`} p={p} token={token!} onSaved={load} />
-        ))}
-      </div>
-
-      <div className="space-y-4">
-        <div className="flex items-center gap-1">
-          {[7, 30].map((n) => (
-            <button
-              key={n}
-              onClick={() => setDays(n)}
-              className={`rounded-[8px] px-3 py-1 text-xs ${days === n ? "bg-[var(--overlay-8)] text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"}`}
-            >
-              {n} days
-            </button>
+    <main className="min-w-0">
+      {header}
+      <div className="space-y-10 p-6 md:p-10">
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {data.providers.map((p) => (
+            <ProviderCard key={`${p.provider}-${p.warn_at}`} p={p} token={token!} onSaved={load} />
           ))}
-        </div>
-        <DailyChart days={data.by_day} n={data.days} />
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Breakdown title="By provider" rows={data.by_provider} />
-          <Breakdown title="By plan" rows={data.by_plan} />
-          <Breakdown title="By model" rows={data.by_model} />
-          <Breakdown title="By feature" rows={data.by_feature} />
-        </div>
+        </section>
+
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[var(--text)]">Spend</h2>
+            <div className="flex rounded-[10px] border border-[var(--border)] p-0.5">
+              {[7, 30].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setDays(n)}
+                  className={`rounded-[8px] px-3 py-1 text-xs transition-colors ${
+                    days === n ? "bg-[var(--overlay-8)] text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {n} days
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Stat label="Total" value={usd(total)} />
+            <Stat label="Per day" value={usd(total / data.days)} />
+            <Stat label="Largest" value={top ? `${top.key} · ${usd(top.cost_usd)}` : "—"} />
+          </div>
+          <DailyChart days={data.by_day} n={data.days} />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Breakdown title="By provider" rows={data.by_provider} />
+            <Breakdown title="By plan" rows={data.by_plan} />
+            <Breakdown title="By model" rows={data.by_model} />
+            <Breakdown title="By feature" rows={data.by_feature} />
+          </div>
+        </section>
       </div>
+    </main>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)] px-5 py-4">
+      <div className="text-xs text-[var(--text-muted)]">{label}</div>
+      <div className="mt-1 truncate text-lg font-semibold text-[var(--text)]">{value}</div>
     </div>
   );
 }

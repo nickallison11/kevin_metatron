@@ -865,6 +865,11 @@ pub(crate) async fn generate_for(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GEMINI_API_KEY not set".to_string()))?;
 
     let (user_context, candidates_json, candidate_info, match_type) = if role == "STARTUP" {
+        // Paid founders: investors Kevin finds outside metatron fill their
+        // weekly matches (in the background; they join the next refresh).
+        if !rescore && (user.is_basic || user.is_pro) {
+            crate::outside_investors::spawn_discover(state.clone(), user.id);
+        }
         let profile: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
             sqlx::query_as(
                 "SELECT company_name, one_liner, stage, sector, country, deck_text FROM profiles WHERE user_id = $1",
@@ -1028,7 +1033,7 @@ pub(crate) async fn generate_for(
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
                    ) END
-                 ORDER BY RANDOM() LIMIT $3"#,
+                 ORDER BY (found_for IS NOT DISTINCT FROM $1) DESC, RANDOM() LIMIT $3"#,
         )
         .bind(user.id)
         .bind(rescore)
@@ -1227,7 +1232,7 @@ pub(crate) async fn generate_for(
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
                    ) END
-                 ORDER BY created_at DESC LIMIT $3"#,
+                 ORDER BY (found_for IS NOT DISTINCT FROM $1) DESC, created_at DESC LIMIT $3"#,
         )
         .bind(user.id)
         .bind(rescore)

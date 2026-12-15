@@ -120,8 +120,10 @@ pub async fn record_llm_usage(
 /// Records a call with a known price (data providers such as Monid, which
 /// bill per call, not per token). Same table as the LLM calls, so the daily
 /// spend email and the admin reports see it.
+#[allow(clippy::too_many_arguments)]
 pub async fn record_cost(
     db: &PgPool,
+    user_id: Option<Uuid>,
     role: Option<&str>,
     subscription_tier: Option<&str>,
     feature: &str,
@@ -129,15 +131,17 @@ pub async fn record_cost(
     model: &str,
     cost_usd: f64,
 ) {
-    // No user_id: data costs are not part of a paid account's AI budget
-    // (ai_budget.rs sums llm_usage per user).
+    // With a user_id the cost counts in that paid account's monthly budget
+    // (ai_budget.rs sums llm_usage per user): their plan pays for the
+    // matches found for them.
     let _ = sqlx::query(
         r#"
         INSERT INTO llm_usage
             (user_id, role, subscription_tier, feature, provider, model, input_tokens, output_tokens, cost_usd)
-        VALUES (NULL, $1, $2, $3, $4, $5, 0, 0, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7)
         "#,
     )
+    .bind(user_id)
     .bind(role)
     .bind(subscription_tier)
     .bind(feature)

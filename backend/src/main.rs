@@ -22,6 +22,7 @@ mod ipfs_snapshot;
 mod kevin_context;
 mod linkedin;
 mod outside_founders;
+mod outside_investors;
 mod logo;
 mod monid;
 mod spend_console;

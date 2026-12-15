@@ -279,7 +279,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         return Ok(());
     }
 
-    let who = crate::monid::For { role: Some(&l.role), tier: Some(&l.tier), feature: "linkedin" };
+    let who = crate::monid::For { user: None, role: Some(&l.role), tier: Some(&l.tier), feature: "linkedin" };
     let mut person = None;
     if let (Some(u), Some(_)) = (&l.person_url, &person_slug) {
         if free_left {

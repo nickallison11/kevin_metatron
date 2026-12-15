@@ -15,6 +15,7 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::state::AppState;
 
@@ -47,6 +48,9 @@ fn key() -> Option<String> {
 /// Who the call is for, for the usage table.
 #[derive(Clone, Copy, Default)]
 pub struct For<'a> {
+    /// The paying user whose plan pays for the call: their monthly AI budget
+    /// (ai_budget.rs) counts it. None for platform costs (profiles).
+    pub user: Option<Uuid>,
     pub role: Option<&'a str>,
     /// "free", "basic" or "pro"; None for platform jobs.
     pub tier: Option<&'a str>,
@@ -124,7 +128,8 @@ pub async fn run(state: &AppState, provider: &str, endpoint: &str, input: Value,
         tracing::info!("monid {provider}{endpoint}: {status} {msg}");
         return Err(Error::Failed(msg));
     }
-    crate::cost::record_cost(&state.db, who.role, who.tier, who.feature, "monid", &model(provider, endpoint), cost_usd(&d)).await;
+    crate::cost::record_cost(&state.db, who.user, who.role, who.tier, who.feature, "monid", &model(provider, endpoint), cost_usd(&d))
+        .await;
     Ok(d["output"].clone())
 }
 

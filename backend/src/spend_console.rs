@@ -180,7 +180,13 @@ async fn anthropic_cost_since(state: &AppState, key: &str, since: DateTime<Utc>)
             .get("https://api.anthropic.com/v1/organizations/cost_report")
             .header("x-api-key", key)
             .header("anthropic-version", "2023-06-01")
-            .query(&[("starting_at", start.format("%Y-%m-%dT%H:%M:%SZ").to_string()), ("bucket_width", "1d".into()), ("limit", "31".into())]);
+            .query(&[
+                ("starting_at", start.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+                // Through the end of today: buckets are whole UTC days.
+                ("ending_at", (Utc::now() + chrono::Duration::days(1)).format("%Y-%m-%dT00:00:00Z").to_string()),
+                ("bucket_width", "1d".into()),
+                ("limit", "31".into()),
+            ]);
         if let Some(p) = &page {
             req = req.query(&[("page", p)]);
         }

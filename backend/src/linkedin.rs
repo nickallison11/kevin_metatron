@@ -192,6 +192,9 @@ pub fn domain(website: &str) -> Option<String> {
 struct Found {
     linkedin_url: Option<String>,
     domain: Option<String>,
+    /// The name's capitals are a guess (Data Legion writes lowercase):
+    /// it is stored, but never written onto the profile.
+    name_guessed: bool,
 }
 
 async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
@@ -290,7 +293,8 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
                 .and_then(|v| v["matches"].get(0).map(dl_person));
         }
     }
-    let known = person.as_ref().and_then(|p| p.current_company.clone());
+    // Spellings we know: the LinkedIn profile's company, then the user's own.
+    let known: Vec<String> = person.as_ref().and_then(|p| p.current_company.clone()).into_iter().chain(l.name.clone()).collect();
     let (mut company, mut found) = (None, Found::default());
     let company_input = if let Some(u) = &l.company_url.as_ref().filter(|_| company_slug.is_some()) {
         Some(json!({ "social_url": u }))
@@ -300,7 +304,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     if let Some(input) = company_input {
         if let Ok(v) = crate::monid::run(state, "datalegion", "/company/enrich/base", input, who).await {
             if let Some(m) = v["matches"].get(0) {
-                let (c, f) = dl_company(m, known.as_deref());
+                let (c, f) = dl_company(m, &known);
                 company = Some(c);
                 found = f;
             }
@@ -315,7 +319,7 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         if let Ok(v) = crate::monid::run(state, "datalegion", "/company/enrich/base", input, who).await {
             // Only the same name, in the same country.
             if let Some(m) = v["matches"].get(0).filter(|m| same_company(m, name, country)) {
-                let (c, f) = dl_company(m, Some(name));
+                let (c, f) = dl_company(m, std::slice::from_ref(name));
                 company = Some(c);
                 found = f;
             } else {
@@ -367,6 +371,12 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
                 }
             }
         }
+    }
+    if found.name_guessed {
+        let _ = sqlx::query("UPDATE linkedin_enrichment SET name_applied_at = NOW() WHERE user_id = $1 AND name_applied_at IS NULL")
+            .bind(user_id)
+            .execute(&state.db)
+            .await;
     }
     apply_name(state, user_id).await;
     // The match card's notes are rewritten with the new facts.
@@ -526,17 +536,15 @@ fn dl_person(m: &Value) -> Person {
     }
 }
 
-/// Data Legion's company record. `known` is the name as the user or their
-/// LinkedIn profile writes it: used when it is the same name, so "metatron
+/// Data Legion's company record. `known` holds names as the user or their
+/// LinkedIn profile writes them: used when it is the same name, so "metatron
 /// Labs" isn't turned into "Metatron Labs".
-fn dl_company(m: &Value, known: Option<&str>) -> (Company, Found) {
+fn dl_company(m: &Value, known: &[String]) -> (Company, Found) {
     let d = if m["company"].is_object() { &m["company"] } else { m };
     let raw = cleaned(&d["name"]);
-    let name = match (raw.as_deref(), known) {
-        (Some(r), Some(k)) if r.eq_ignore_ascii_case(k.trim()) => Some(k.trim().to_string()),
-        (Some(r), _) => Some(title_case(r)),
-        _ => None,
-    };
+    let same = raw.as_deref().and_then(|r| known.iter().map(|k| k.trim()).find(|k| r.eq_ignore_ascii_case(k)));
+    let name_guessed = same.is_none();
+    let name = same.map(str::to_string).or_else(|| raw.as_deref().map(title_case));
     let loc = d["locations"].as_array().and_then(|a| a.iter().find(|l| l["primary"].as_bool().unwrap_or(false)).or(a.first()));
     let hq = loc.map(|l| {
         [s(&l["city"]), s(&l["country"])].into_iter().flatten().map(|x| title_case(&x)).collect::<Vec<_>>().join(", ")
@@ -553,7 +561,7 @@ fn dl_company(m: &Value, known: Option<&str>) -> (Company, Found) {
         website: domain.as_ref().map(|x| format!("https://{x}")),
         followers: None,
     };
-    (company, Found { linkedin_url: s(&d["linkedin_url"]), domain })
+    (company, Found { linkedin_url: s(&d["linkedin_url"]), domain, name_guessed })
 }
 
 /// The name lookup's match is kept only for the same name in the same country.
@@ -601,14 +609,17 @@ mod tests {
             "founded": 2021, "description": {"cleaned": "eliminating information asymmetry. globally"},
             "domains": [{"domain": "metatron.id"}], "linkedin_url": "https://www.linkedin.com/company/metatron-labs",
             "locations": [{"city": "linz", "country": "austria", "primary": true}]}});
-        let (c, f) = dl_company(&m, Some("metatron Labs"));
+        let (c, f) = dl_company(&m, &["Other".into(), "metatron Labs".into()]);
         assert_eq!(c.name.as_deref(), Some("metatron Labs"));
         assert_eq!(c.description.as_deref(), Some("Eliminating information asymmetry. Globally"));
         assert_eq!(c.industry.as_deref(), Some("Software development"));
         assert_eq!(c.hq.as_deref(), Some("Linz, Austria"));
         assert_eq!(c.size.as_deref(), Some("1-10 employees"));
         assert_eq!(f.domain.as_deref(), Some("metatron.id"));
-        assert_eq!(dl_company(&m, None).0.name.as_deref(), Some("Metatron Labs"));
+        assert!(!f.name_guessed);
+        let (c2, f2) = dl_company(&m, &[]);
+        assert_eq!(c2.name.as_deref(), Some("Metatron Labs"));
+        assert!(f2.name_guessed);
         assert!(same_company(&m, "Metatron Labs", "Austria"));
         assert!(!same_company(&m, "Metatron Labs", "Kenya"));
         assert!(!same_company(&m, "Metatron", "Austria"));

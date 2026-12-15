@@ -1388,13 +1388,103 @@ def render_html_report(now_utc, overall_tag, dev, shared, production):
 </html>"""
 
 
+MONID_API = "https://api.monid.ai/v1"
+MONID_LOW_BALANCE_USD = 2.0
+# Filled by render_monid_check, used by the email's data enrichment section.
+MONID = {}
+
+
+def monid_spend_by_feature(db_url, days=7):
+    """Monid spend per feature from one environment's llm_usage table."""
+    if not db_url:
+        return {}
+    sql = ("SELECT COALESCE(feature, '?'), SUM(cost_usd)::float8 FROM llm_usage "
+           f"WHERE provider = 'monid' AND created_at > now() - interval '{int(days)} days' GROUP BY 1")
+    r = subprocess.run(["psql", db_url, "-qAtF", "\t", "-c", sql], capture_output=True, text=True, timeout=30)
+    out = {}
+    for row in r.stdout.splitlines():
+        if "\t" in row:
+            f, c = row.split("\t", 1)
+            out[f] = float(c or 0)
+    return out
+
+
+def render_monid_check(lines, drifts, number, tag):
+    """Check 27: Monid (LinkedIn + startup data). One account and key for
+    dev and production. Balance left, spend over the last 7 days per data
+    source (Monid's own usage report), and per feature (our llm_usage)."""
+    lines.append(f"## Check {number} — Data enrichment: Monid balance + spend [{tag}]")
+    key = os.environ.get("MONID_API_KEY") or read_env_file_value(DEV_ENV_FILE, "MONID_API_KEY")
+    if not key:
+        lines.append("- ⚠ DRIFT — no MONID_API_KEY set")
+        drifts.append("Monid: no API key")
+        lines.append("")
+        return
+    h = {"Authorization": f"Bearer {key}"}
+    try:
+        b = requests.get(f"{MONID_API}/wallet/balance", headers=h, timeout=15)
+        b.raise_for_status()
+        balance = float(b.json()["balance"]["value"])
+        MONID["balance"] = balance
+        if balance < MONID_LOW_BALANCE_USD:
+            lines.append(f"- ⚠ DRIFT — balance ${balance:.2f}, under ${MONID_LOW_BALANCE_USD:.0f}: top up at app.monid.ai/wallet")
+            drifts.append(f"Monid balance low (${balance:.2f})")
+        else:
+            lines.append(f"- balance ${balance:.2f}: ✓")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — balance request failed: {e}")
+        drifts.append(f"Monid balance request failed: {e}")
+    try:
+        u = requests.get(f"{MONID_API}/usage", params={"range": "7d"}, headers=h, timeout=15)
+        u.raise_for_status()
+        d = u.json()
+        MONID["runs"] = d.get("totals", {}).get("runs", 0)
+        MONID["cost"] = float(d.get("totals", {}).get("cost", 0) or 0)
+        MONID["providers"] = [(p.get("providerName") or p.get("provider"), float(p.get("cost") or 0), p.get("runs", 0))
+                              for p in d.get("providers", [])]
+        lines.append(f"- spent last 7 days: ${MONID['cost']:.2f} ({MONID['runs']} calls)")
+    except Exception as e:
+        # Monid's usage report isn't in its public docs; don't alarm if it goes.
+        lines.append(f"- note: usage report unavailable: {e}")
+    try:
+        MONID["features"] = {
+            "Dev": monid_spend_by_feature(read_env_file_value(DEV_ENV_FILE, "BACKEND_DATABASE_URL")),
+            "Production": monid_spend_by_feature(os.environ.get("BACKEND_DATABASE_URL")),
+        }
+    except Exception as e:
+        lines.append(f"- note: per-feature spend unavailable: {e}")
+    lines.append("")
+
+
+def monid_lines():
+    if not MONID:
+        return ["(Monid report unavailable)"]
+    out = []
+    if "balance" in MONID:
+        out.append(f"Balance left: ${MONID['balance']:.2f}")
+    if "cost" in MONID:
+        out.append(f"Spent, last 7 days: ${MONID['cost']:.2f} ({MONID['runs']} calls)")
+        out += [f"- {name}: ${cost:.4f} ({runs} call{'s' if runs != 1 else ''})" for name, cost, runs in sorted(MONID["providers"], key=lambda x: -x[1]) if runs]
+    for env, feats in MONID.get("features", {}).items():
+        if feats:
+            out.append(f"By feature, {env}: " + ", ".join(f"{f} ${c:.4f}" for f, c in sorted(feats.items(), key=lambda x: -x[1])))
+    return out
+
+
 def compact_spend_lines(tag):
     """LLM spend for one environment, last 7 days: by model, by feature, total."""
     report = SPEND_REPORTS.get(tag)
     if report is None:
         return ["(spend report unavailable)"]
-    by_model = report.get("spend_by_model", [])
-    by_feature = report.get("spend_by_feature", [])
+    # Monid (data, not AI) has its own section.
+    by_model = [r for r in report.get("spend_by_model", []) if r["provider"] != "monid"]
+    env = "Dev" if tag == "DEV" else "Production"
+    monid_feats = MONID.get("features", {}).get(env, {})
+    by_feature = []
+    for r in report.get("spend_by_feature", []):
+        c = r["cost_usd"] - monid_feats.get(r["feature"], 0)
+        if c > 0.00005:
+            by_feature.append({"feature": r["feature"], "cost_usd": c})
     total = sum(r["cost_usd"] for r in by_model)
     out = [f"Total: ${total:.2f}"]
     if not by_model:
@@ -1425,6 +1515,7 @@ def build_compact_report(now_utc, dev, shared, production):
     spend = {"Dev": compact_spend_lines("DEV"), "Production": compact_spend_lines("PRODUCTION")}
     for name, sl in spend.items():
         plain += ["", f"LLM SPEND, LAST 7 DAYS — {name.upper()}"] + sl
+    plain += ["", "DATA ENRICHMENT (MONID, DEV + PRODUCTION)"] + monid_lines()
 
     font = "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
     mono = "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;color:#4b5563;"
@@ -1440,6 +1531,8 @@ def build_compact_report(now_utc, dev, shared, production):
         f"<div style=\"{font}font-size:15px;font-weight:700;color:#111827;margin:22px 0 6px;\">LLM spend, last 7 days — {name}</div>"
         f"<div style=\"{mono}\">{'<br>'.join(_html_escape(x) for x in sl)}</div>"
         for name, sl in spend.items())
+    spend_html += (f"<div style=\"{font}font-size:15px;font-weight:700;color:#111827;margin:22px 0 6px;\">Data enrichment (Monid, dev + production)</div>"
+                   f"<div style=\"{mono}\">{'<br>'.join(_html_escape(x) for x in monid_lines())}</div>")
     badge_bg = "#dc2626" if problems else "#16a34a"
     badge = f"{len(problems)} PROBLEM{'S' if len(problems) != 1 else ''}" if problems else "ALL OK"
     html = f"""<!DOCTYPE html>
@@ -1557,6 +1650,7 @@ def main():
     render_gotenberg_check(lines, drifts, "24", "SHARED — both environments")
     render_elevenlabs_check(lines, drifts, "25", "SHARED — both environments")
     render_server_basics_check(lines, drifts, "26", "SHARED — both environments")
+    render_monid_check(lines, drifts, "27", "SHARED — both environments")
 
     # ── Summary ───────────────────────────────────────────────────────────────
     tag = "DRIFT" if drifts else "OK"
@@ -1564,7 +1658,7 @@ def main():
     lines.append(
         "(Dev: 1a,2a,5a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
         "Production: 1b,11b,12b,13b,14b,17b,22b,23b · "
-        "Shared: 8,20,21,24,25,26. Production has no test accounts by design, "
+        "Shared: 8,20,21,24,25,26,27. Production has no test accounts by design, "
         "so account-based checks run on dev only.)"
     )
     if drifts:

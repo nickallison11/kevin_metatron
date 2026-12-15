@@ -3,9 +3,9 @@
 //! drops under his warning limit. Nick only sets the limits (admin page).
 //!
 //! - Claude: no balance API. Balance = Nick's starting figure + top-ups from
-//!   receipts − spend on every key since then (Anthropic Admin API cost report,
-//!   `ANTHROPIC_ADMIN_KEY`). Daily buckets, so the anchor day's spend before
-//!   the anchor is subtracted too: the figure errs low, never high.
+//!   receipts − spend since then: past days on every key from the Anthropic
+//!   Admin API cost report (`ANTHROPIC_ADMIN_KEY`, whole UTC days only), today
+//!   from Kevin's own records. The figure errs low, never high.
 //! - Gemini: no balance API. Same sum, with spend from Kevin's own `llm_usage`
 //!   in both environments (one key, one Google account).
 //! - Monid: `GET /v1/wallet/balance`.
@@ -169,8 +169,24 @@ fn pacific_month_start(now: DateTime<Utc>) -> DateTime<Utc> {
     month_start_utc(pt) + chrono::Duration::hours(8)
 }
 
-/// Claude spend on every key since `since` (daily buckets from that day's start).
-async fn anthropic_cost_since(state: &AppState, key: &str, since: DateTime<Utc>) -> Result<f64, String> {
+fn today_start() -> DateTime<Utc> {
+    let now = Utc::now();
+    Utc.with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0).single().unwrap_or(now)
+}
+
+/// Claude spend since `since`. Anthropic's cost report covers every key but
+/// only whole past UTC days (the anchor's day counts in full, so the figure
+/// errs low); today comes from Kevin's own records in both environments.
+async fn claude_spend_since(state: &AppState, key: &str, since: DateTime<Utc>) -> Result<f64, String> {
+    let today = today_start();
+    let past = if since < today { anthropic_cost_between(state, key, since, today).await? } else { 0.0 };
+    let from = since.max(today);
+    let today_part = local_spend_since(&state.db, "anthropic", from).await + other_spend_since(state, "anthropic", from).await;
+    Ok(past + today_part)
+}
+
+/// Anthropic Admin API cost report, whole UTC days from `since`'s day to `until`.
+async fn anthropic_cost_between(state: &AppState, key: &str, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<f64, String> {
     let start = since.date_naive().and_hms_opt(0, 0, 0).map(|d| Utc.from_utc_datetime(&d)).unwrap_or(since);
     let mut total_cents = 0.0;
     let mut page: Option<String> = None;
@@ -182,8 +198,7 @@ async fn anthropic_cost_since(state: &AppState, key: &str, since: DateTime<Utc>)
             .header("anthropic-version", "2023-06-01")
             .query(&[
                 ("starting_at", start.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
-                // Through the end of today: buckets are whole UTC days.
-                ("ending_at", (Utc::now() + chrono::Duration::days(1)).format("%Y-%m-%dT00:00:00Z").to_string()),
+                ("ending_at", until.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
                 ("bucket_width", "1d".into()),
                 ("limit", "31".into()),
             ]);
@@ -217,10 +232,10 @@ async fn claude(state: &AppState, p: &Provider) -> Result<Reading, String> {
     let key = env("ANTHROPIC_ADMIN_KEY").ok_or("ANTHROPIC_ADMIN_KEY not set")?;
     let now = Utc::now();
     let month = month_start_utc(now);
-    let month_spend = anthropic_cost_since(state, &key, month).await?;
+    let month_spend = claude_spend_since(state, &key, month).await?;
     let balance = match (p.anchor_balance, p.anchor_at) {
         (Some(b), Some(at)) => {
-            let spent = anthropic_cost_since(state, &key, at).await?;
+            let spent = claude_spend_since(state, &key, at).await?;
             Some(b + topups_since(state, "claude", at).await - spent)
         }
         _ => None,

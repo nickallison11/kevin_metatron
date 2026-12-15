@@ -24,6 +24,7 @@ mod linkedin;
 mod outside_founders;
 mod logo;
 mod monid;
+mod spend_console;
 mod memory;
 mod net;
 mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", routes::kevin::router())`).
@@ -57,6 +58,7 @@ async fn main() {
     routes::hello_triage::start_digest_task(shared_state.clone());
     routes::uploads::start_deck_text_backfill(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
+    spend_console::start_task(shared_state.clone());
 
     let port = settings.port;
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));

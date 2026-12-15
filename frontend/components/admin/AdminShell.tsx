@@ -62,6 +62,9 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           <Link href="/admin/kevin" className={navClass("/admin/kevin")}>
             Kevin Knowledge
           </Link>
+          <Link href="/admin/spend" className={navClass("/admin/spend")}>
+            Spend Console
+          </Link>
           <Link href="/" className={`${linkBase} ${linkInactive} mt-2 md:mt-4`}>
             ← Platform home
           </Link>

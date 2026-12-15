@@ -32,6 +32,121 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/kevin/knowledge/:id", delete(delete_kevin_knowledge))
         .route("/ratings/flagged", get(list_flagged_ratings))
         .route("/ratings/:id/moderate", put(moderate_rating))
+        .route("/spend", get(spend_console))
+        .route("/spend/refresh", post(spend_refresh))
+        .route("/spend/:provider", put(spend_set_warn))
+}
+
+#[derive(Deserialize)]
+struct SpendQuery {
+    days: Option<i32>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SpendRow {
+    key: String,
+    cost_usd: f64,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SpendDay {
+    day: chrono::NaiveDate,
+    provider: String,
+    cost_usd: f64,
+}
+
+#[derive(Serialize)]
+struct SpendProviderView {
+    #[serde(flatten)]
+    p: crate::spend_console::Provider,
+    label: &'static str,
+    headroom: Option<f64>,
+}
+
+/// Kevin Spend Console: provider balances plus this environment's recorded
+/// spend (llm_usage) by day, provider, model, feature and plan.
+async fn spend_console(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    axum::extract::Query(q): axum::extract::Query<SpendQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let _ = require_admin(&state, bearer.token()).await?;
+    let days = q.days.unwrap_or(7).clamp(1, 90);
+    let providers: Vec<SpendProviderView> = crate::spend_console::providers(&state.db)
+        .await
+        .into_iter()
+        .map(|p| SpendProviderView { label: crate::spend_console::label(&p.provider), headroom: crate::spend_console::headroom(&p), p })
+        .collect();
+    let db = |e: SqlxError| {
+        tracing::error!("admin spend: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
+    };
+    let since = "created_at > now() - make_interval(days => $1)";
+    let group = |col: &str| format!(
+        "SELECT {col} AS key, COALESCE(SUM(cost_usd), 0)::float8 AS cost_usd FROM llm_usage WHERE {since} GROUP BY 1 HAVING SUM(cost_usd) > 0 ORDER BY 2 DESC"
+    );
+    let by_provider: Vec<SpendRow> = sqlx::query_as(&group("provider")).bind(days).fetch_all(&state.db).await.map_err(db)?;
+    let by_model: Vec<SpendRow> = sqlx::query_as(&group("provider || '/' || model")).bind(days).fetch_all(&state.db).await.map_err(db)?;
+    let by_feature: Vec<SpendRow> = sqlx::query_as(&group("feature")).bind(days).fetch_all(&state.db).await.map_err(db)?;
+    let by_plan: Vec<SpendRow> = sqlx::query_as(&group("COALESCE(subscription_tier, 'platform')")).bind(days).fetch_all(&state.db).await.map_err(db)?;
+    let by_day: Vec<SpendDay> = sqlx::query_as(&format!(
+        "SELECT (created_at AT TIME ZONE 'UTC')::date AS day, provider, COALESCE(SUM(cost_usd), 0)::float8 AS cost_usd FROM llm_usage WHERE {since} GROUP BY 1, 2 ORDER BY 1, 2"
+    ))
+    .bind(days)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db)?;
+    Ok(Json(serde_json::json!({
+        "providers": providers,
+        "days": days,
+        "by_provider": by_provider,
+        "by_model": by_model,
+        "by_feature": by_feature,
+        "by_plan": by_plan,
+        "by_day": by_day,
+    })))
+}
+
+async fn spend_refresh(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let _ = require_admin(&state, bearer.token()).await?;
+    crate::spend_console::refresh(&state).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct WarnAt {
+    warn_at: f64,
+}
+
+async fn spend_set_warn(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Path(provider): Path<String>,
+    Json(body): Json<WarnAt>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let _ = require_admin(&state, bearer.token()).await?;
+    if !(body.warn_at >= 0.0 && body.warn_at <= 100_000.0) {
+        return Err((StatusCode::BAD_REQUEST, "Enter a number from 0.".into()));
+    }
+    if provider == "elevenlabs" && body.warn_at > 100.0 {
+        return Err((StatusCode::BAD_REQUEST, "ElevenLabs is a percentage, 0 to 100.".into()));
+    }
+    let r = sqlx::query("UPDATE spend_providers SET warn_at = $2 WHERE provider = $1")
+        .bind(&provider)
+        .bind(body.warn_at)
+        .execute(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("admin spend warn: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "database error".to_string())
+        })?;
+    if r.rows_affected() == 0 {
+        return Err((StatusCode::NOT_FOUND, "unknown provider".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize, sqlx::FromRow)]

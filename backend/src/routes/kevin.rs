@@ -282,6 +282,9 @@ async fn inbound_email_process(state: Arc<AppState>, body: InboundEmailRequest) 
     if crate::routes::hello_triage::is_hello_copy(&body.to) {
         return crate::routes::hello_triage::process(state, &body.from, &body.subject, &body.raw).await;
     }
+    if crate::spend_console::is_receipts_copy(&body.to) {
+        return crate::spend_console::process_receipt(state, &body.from, &body.subject, &body.raw).await;
+    }
     let from_addr = parse_email_address(&body.from);
     let resend_key = state.resend_api_key.as_deref().unwrap_or("");
 

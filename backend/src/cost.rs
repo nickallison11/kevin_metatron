@@ -116,3 +116,34 @@ pub async fn record_llm_usage(
     .execute(db)
     .await;
 }
+
+/// Records a call with a known price (data providers such as Monid, which
+/// bill per call, not per token). Same table as the LLM calls, so the daily
+/// spend email and the admin reports see it.
+pub async fn record_cost(
+    db: &PgPool,
+    role: Option<&str>,
+    subscription_tier: Option<&str>,
+    feature: &str,
+    provider: &str,
+    model: &str,
+    cost_usd: f64,
+) {
+    // No user_id: data costs are not part of a paid account's AI budget
+    // (ai_budget.rs sums llm_usage per user).
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO llm_usage
+            (user_id, role, subscription_tier, feature, provider, model, input_tokens, output_tokens, cost_usd)
+        VALUES (NULL, $1, $2, $3, $4, $5, 0, 0, $6)
+        "#,
+    )
+    .bind(role)
+    .bind(subscription_tier)
+    .bind(feature)
+    .bind(provider)
+    .bind(model)
+    .bind(cost_usd)
+    .execute(db)
+    .await;
+}

@@ -23,6 +23,7 @@ mod kevin_context;
 mod linkedin;
 mod outside_founders;
 mod logo;
+mod monid;
 mod memory;
 mod net;
 mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", routes::kevin::router())`).

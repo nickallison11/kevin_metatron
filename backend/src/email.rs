@@ -892,6 +892,115 @@ pub async fn send_review_verification_email(
     .await;
 }
 
+/// Links for an intro email to someone who isn't on metatron.
+pub struct OutsideContact<'a> {
+    /// The intro page: answer, then claim the profile.
+    pub intro_url: &'a str,
+    pub privacy_url: &'a str,
+    pub block_url: &'a str,
+}
+
+/// "I'd like to meet" / "Not for us": both open the intro page, which asks
+/// once more before saving (mail scanners open links).
+pub fn outside_buttons(o: &OutsideContact<'_>) -> String {
+    format!(
+        r#"<p style="margin:20px 0 0 0;">
+  <a href="{url}?answer=meet" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">I'd like to meet</a>
+  <a href="{url}?answer=pass" style="display:inline-block;margin-left:8px;color:#a29bfe;text-decoration:none;padding:10px 12px;font-weight:600;font-size:14px;">Not for us</a>
+</p>"#,
+        url = o.intro_url,
+    )
+}
+
+/// Tells the person who asked how someone outside metatron answered.
+pub fn outside_answer_html(name: &str, accepted: bool, email: Option<&str>) -> String {
+    let body = match (accepted, email) {
+        (true, Some(e)) => format!(
+            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> would like to meet.</p>
+<p style="margin:0;font-size:14px;color:#e8e8ed;">Reach them at <a href="mailto:{e}" style="color:#a29bfe;">{e}</a>. They have your email too.</p>"#
+        ),
+        _ => format!(r#"<p style="margin:0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> passed on this one.</p>"#),
+    };
+    shell_html(&format!("{name} answered your intro"), &format!("{body}\n<p style=\"margin:16px 0 0 0;font-size:14px;color:#8888a0;\">— Kevin</p>"))
+}
+
+/// Footer for an email to someone not on metatron: a way in, why they got
+/// it and where their details came from (GDPR Art. 14), and a way to stop
+/// for good.
+pub fn outside_footer(requester: &str, o: &OutsideContact<'_>) -> String {
+    format!(
+        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">Claim your profile on metatron →</a></p>
+<p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
+        join = o.intro_url,
+        privacy = o.privacy_url,
+        block = o.block_url,
+    )
+}
+
+/// An investor on metatron asked Kevin to introduce them to a startup that
+/// isn't on metatron. Sent to the startup's public company address.
+pub fn intro_outside_founder_html(
+    company_name: &str,
+    investor_name: &str,
+    investor_about: Option<&str>,
+    investor_website: Option<&str>,
+    reasoning: &str,
+    outside: &OutsideContact<'_>,
+) -> String {
+    let buttons = outside_buttons(outside);
+    // Who the investor is, so the startup can judge the request.
+    let about = investor_about.map(str::trim).filter(|s| !s.is_empty()).map(|a| {
+        format!(r#"<p style="margin:0 0 12px 0;font-size:14px;color:#8888a0;line-height:1.6;">{}</p>"#, html_escape(a))
+    }).unwrap_or_default();
+    let site = investor_website.map(str::trim).filter(|s| s.starts_with("http")).map(|w| {
+        format!(r#"<p style="margin:0 0 16px 0;font-size:14px;"><a href="{w}" style="color:#6c5ce7;text-decoration:none;">{investor_name} website →</a></p>"#)
+    }).unwrap_or_default();
+    let footer = outside_footer(investor_name, outside);
+    shell_html(
+        &format!("{investor_name} would like to meet {company_name}"),
+        &format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Hi {company_name} team,</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
+{about}
+{site}
+<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Why I made this match</p>
+  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
+</div>
+
+{buttons}
+<p style="margin:16px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+{footer}
+"#
+        ),
+    )
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// "seed" -> "Seed", "series-a" -> "Series A", "pre-seed" -> "Pre-seed".
+pub fn stage_label(stage: &str) -> String {
+    let k = stage.trim().to_lowercase().replace(['_', ' '], "-");
+    match k.as_str() {
+        "" => String::new(),
+        "idea" => "Idea".into(),
+        "pre-seed" => "Pre-seed".into(),
+        "seed" => "Seed".into(),
+        "series-a" => "Series A".into(),
+        "series-b" => "Series B".into(),
+        "series-c" => "Series C".into(),
+        "growth" => "Growth".into(),
+        _ => {
+            let t = stage.trim();
+            let mut c = t.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+    }
+}
+
 pub fn intro_investor_email_html(
     investor_name: &str,
     company_name: &str,
@@ -900,7 +1009,18 @@ pub fn intro_investor_email_html(
     sector: &str,
     reasoning: &str,
     deck_url: Option<&str>,
+    outside: Option<OutsideContact<'_>>,
 ) -> String {
+    // Someone not on metatron: say why they got this and where their details
+    // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
+    // Outside metatron: buttons instead of "reply", plus the footer.
+    let (reply_line, outside_block) = match &outside {
+        Some(o) => (outside_buttons(o), outside_footer(company_name, o)),
+        None => (
+            r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
+            String::new(),
+        ),
+    };
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:16px 0 0 0;">
@@ -910,6 +1030,7 @@ pub fn intro_investor_email_html(
         _ => String::new(),
     };
 
+    let stage_shown = stage_label(stage);
     shell_html(
         &format!("{} — a founder Kevin thinks you should meet", company_name),
         &format!(
@@ -925,15 +1046,16 @@ pub fn intro_investor_email_html(
 <table style="width:100%;border-collapse:collapse;margin:0 0 16px 0;">
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Company</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{company_name}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">About</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{one_liner}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{stage}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{stage_shown}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{sector}</td></tr>
 </table>
 
 {deck_block}
 
 <div style="margin:24px 0 0 0;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;">
-  <p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>
+  {reply_line}
   <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+  {outside_block}
 </div>
 "#
         ),
@@ -983,7 +1105,7 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1011,7 +1133,7 @@ pub fn intro_accepted_founder_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1047,7 +1169,7 @@ pub fn intro_accepted_investor_html(
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/investor/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
+  <a href="https://kevin.metatron.id/investor/startups?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
 </p>
 
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
@@ -1082,7 +1204,7 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str) -> String {
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;line-height:1.7;">{escaped}</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Kevin will keep working to find the right investors for your raise.</p>
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/matches" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#

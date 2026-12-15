@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
@@ -26,6 +26,65 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/kevin-learning", post(run_kevin_learning))
         .route("/usage-report", get(usage_report))
+        .route("/spend-since", get(spend_since))
+        .route("/spend-topup", post(spend_topup))
+        .route("/spend-topup-remove", post(spend_topup_remove))
+}
+
+#[derive(Deserialize)]
+struct SpendSinceQuery {
+    provider: String,
+    since: chrono::DateTime<chrono::Utc>,
+}
+
+/// Spend Console: this environment's recorded spend for one provider since a
+/// time, so the other environment can add it (one key, two databases).
+async fn spend_since(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<SpendSinceQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    verify_cron(&state, &headers)?;
+    let cost = crate::spend_console::local_spend_since(&state.db, &q.provider, q.since).await;
+    Ok(Json(serde_json::json!({ "cost_usd": cost })))
+}
+
+#[derive(Deserialize)]
+struct SpendTopup {
+    provider: String,
+    amount: f64,
+    message_id: Option<String>,
+    subject: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SpendTopupRemove {
+    message_id: String,
+}
+
+/// Spend Console: a top-up removed in the other environment.
+async fn spend_topup_remove(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(t): Json<SpendTopupRemove>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    verify_cron(&state, &headers)?;
+    crate::spend_console::remove_topup_by_message(&state, &t.message_id).await;
+    Ok(StatusCode::OK)
+}
+
+/// Spend Console: a top-up read from a receipt by the other environment.
+async fn spend_topup(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(t): Json<SpendTopup>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    verify_cron(&state, &headers)?;
+    if !matches!(t.provider.as_str(), "claude" | "gemini") || !(t.amount > 0.0 && t.amount < 100_000.0) {
+        return Err((StatusCode::BAD_REQUEST, "bad top-up".into()));
+    }
+    crate::spend_console::add_topup(&state, &t.provider, t.amount, t.message_id.as_deref(), t.subject.as_deref().unwrap_or("")).await;
+    Ok(StatusCode::OK)
 }
 
 fn verify_cron(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {

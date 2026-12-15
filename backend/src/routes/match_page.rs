@@ -91,13 +91,15 @@ struct MatchRow {
     display_sector: Option<String>,
     display_stage: Option<String>,
     display_country: Option<String>,
+    match_type: String,
 }
 
 async fn load_match(state: &AppState, match_id: Uuid) -> Result<MatchRow, (StatusCode, String)> {
     sqlx::query_as(
         r#"SELECT for_user_id, matched_user_id, score, reasoning, intro_reasoning,
                   intro_requested_at, intro_accepted_at, intro_passed_at, owner_passed_at,
-                  display_name, display_one_liner, display_sector, display_stage, display_country
+                  display_name, display_one_liner, display_sector, display_stage, display_country,
+                  match_type
              FROM kevin_matches WHERE id = $1"#,
     )
     .bind(match_id)
@@ -250,6 +252,16 @@ fn money(n: i64) -> String {
         format!("${}K", n / 1_000)
     } else {
         format!("${n}")
+    }
+}
+
+/// Stored numbers are often digits only ("27732611189"): show them as "+27732611189".
+fn international(p: &str) -> String {
+    let p = p.trim();
+    if p.starts_with(|c: char| c.is_ascii_digit()) && !p.starts_with('0') {
+        format!("+{p}")
+    } else {
+        p.to_string()
     }
 }
 
@@ -414,7 +426,19 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
             }
             card
         }
-        // A connector's investor contact: only what the match stored.
+        // Someone outside metatron (an imported investor, or a startup Kevin
+        // found): only what the match stored.
+        None if m.match_type == "investor_founder" => Card {
+            kind: "startup".into(),
+            name: clean(&m.display_name).unwrap_or_else(|| "Startup".into()),
+            headline: clean(&m.display_one_liner),
+            location: clean(&m.display_country),
+            details: [clean(&m.display_sector).map(|s| format!("Sector: {s}")), clean(&m.display_stage).map(|s| format!("Last round: {s}"))]
+                .into_iter()
+                .flatten()
+                .collect(),
+            ..Default::default()
+        },
         None => Card {
             kind: "investor".into(),
             name: clean(&m.display_name).unwrap_or_else(|| "Investor".into()),
@@ -456,6 +480,21 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         .flatten();
     let (viewer_name, viewer_role) = viewer_row.map_or((None, None), |(n, r)| (n, Some(r)));
 
+    // Once the intro is accepted, both sides see how to reach each other
+    // (the same details Kevin sends on accept).
+    let contact = match (status, other) {
+        ("accepted", Some(uid)) => sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT email, NULLIF(TRIM(COALESCE(shared_phone, phone_number)), '') FROM users WHERE id = $1",
+        )
+        .bind(uid)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .map(|(email, phone)| json!({ "email": email, "phone": phone.map(|p| international(&p)) })),
+        _ => None,
+    };
+
     Ok(json!({
         "viewer_name": viewer_name,
         "viewer_role": viewer_role,
@@ -467,6 +506,7 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         "deck_url": deck_url,
         "status": status,
         "actions": actions,
+        "contact": contact,
     }))
 }
 
@@ -565,11 +605,14 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
 
 #[cfg(test)]
 mod tests {
-    use super::money;
+    use super::{international, money};
 
     #[test]
     fn cheque_sizes() {
         assert_eq!(money(1_000_000), "$1M");
+        assert_eq!(international("27732611189"), "+27732611189");
+        assert_eq!(international("+43 660 1234"), "+43 660 1234");
+        assert_eq!(international("0821234567"), "0821234567");
         assert_eq!(money(2_500_000), "$2.5M");
         assert_eq!(money(250_000), "$250K");
     }

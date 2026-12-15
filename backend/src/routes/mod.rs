@@ -41,6 +41,8 @@ pub mod website_fill;
 pub mod deck_requests;
 pub mod deck_intake;
 pub mod hello_triage;
+pub mod outside_intro;
+pub mod firm_claim;
 pub mod unsubscribe;
 pub mod waitlist;
 pub mod weekly_matches;

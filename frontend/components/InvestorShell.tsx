@@ -14,6 +14,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import DashboardChrome, { type ChromeNavGroup, type ChromeNavItem } from "@/components/DashboardChrome";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
+import MetatronLoader from "@/components/MetatronLoader";
 
 // Portfolio was a locked placeholder for a page that doesn't exist; it comes
 // back to the nav when that page is built.
@@ -25,7 +26,7 @@ export default function InvestorShell({ children }: { children: ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

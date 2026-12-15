@@ -39,6 +39,8 @@ export type MatchData = {
   deck_url: string | null;
   status: "open" | "requested" | "accepted" | "declined" | "passed";
   actions: ("intro" | "pass" | "accept" | "decline")[];
+  /** How to reach them, once the intro is accepted. */
+  contact?: { email: string; phone: string | null } | null;
 };
 
 export type MatchAction = MatchData["actions"][number];
@@ -48,7 +50,7 @@ const REASONS = ["Sector", "Stage", "Cheque size", "Region", "Traction", "Not no
 const STATUS_TEXT: Record<MatchData["status"], string> = {
   open: "",
   requested: "Intro requested. Kevin will let you know when they reply.",
-  accepted: "Intro accepted. Kevin has shared your details with each other.",
+  accepted: "Intro accepted.",
   declined: "Declined.",
   passed: "Passed. Kevin will use this for your next matches.",
 };
@@ -228,6 +230,18 @@ export function MatchCard({
     <div className="text-sm">
       {error && <p className="text-[var(--danger)]">{error}</p>}
       {STATUS_TEXT[status] && <p className="text-[var(--text-muted)]">{STATUS_TEXT[status]}</p>}
+      {status === "accepted" && data.contact && (
+        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+          <a href={`mailto:${data.contact.email}`} className="font-medium text-[var(--accent-fg)] hover:underline">
+            {data.contact.email}
+          </a>
+          {data.contact.phone && (
+            <a href={`tel:${data.contact.phone.replace(/[^+\d]/g, "")}`} className="font-medium text-[var(--accent-fg)] hover:underline">
+              {data.contact.phone}
+            </a>
+          )}
+        </p>
+      )}
     </div>
   );
 

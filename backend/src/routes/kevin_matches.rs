@@ -50,6 +50,14 @@ pub struct KevinMatch {
     pub country: Option<String>,
     pub angel_score: Option<i32>,
     pub intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[sqlx(default)]
+    pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[sqlx(default)]
+    pub intro_passed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When Kevin first matched these two ("new this week" counts by this;
+    /// generated_at moves every time the match is re-checked).
+    #[sqlx(default)]
+    pub first_matched_at: Option<chrono::DateTime<chrono::Utc>>,
     pub deck_url: Option<String>,
     pub logo_url: Option<String>,
     /// False when the founder hid their deck (it can be requested).
@@ -111,6 +119,9 @@ fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
 }
 
+/// Lowest fit at which Kevin offers a startup that isn't on metatron.
+const OUTSIDE_STARTUP_MIN_FIT: i32 = 60;
+
 const FETCH_SQL: &str = r#"
     SELECT km.id, km.matched_user_id, km.match_type, km.score, km.reasoning, km.generated_at,
         COALESCE(km.display_name, ip.firm_name) AS firm_name,
@@ -121,6 +132,9 @@ const FETCH_SQL: &str = r#"
         COALESCE(km.display_country, ip.country, p.country) AS country,
         a.score AS angel_score,
         km.intro_requested_at,
+        km.intro_accepted_at,
+        km.intro_passed_at,
+        COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
@@ -152,6 +166,9 @@ const FETCH_TYPED_SQL: &str = r#"
         COALESCE(km.display_country, ip.country, p.country) AS country,
         a.score AS angel_score,
         km.intro_requested_at,
+        km.intro_accepted_at,
+        km.intro_passed_at,
+        COALESCE(km.first_matched_at, km.generated_at) AS first_matched_at,
         CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
         COALESCE(u.icon_url, u.logo_url) AS logo_url,
         COALESCE(p.deck_public, TRUE) AS deck_public
@@ -602,6 +619,86 @@ struct CandidateInfo {
     display_sector: Option<String>,
     display_stage: Option<String>,
     display_country: Option<String>,
+    /// Worked out in code from the raise and ticket range; overrides the
+    /// model's ticket part (see `ticket_fit`).
+    ticket_fit: TicketFit,
+}
+
+/// Does the investor's cheque fit the founder's round? A cheque can be a
+/// part of a bigger round, so it fits unless their smallest cheque is bigger
+/// than the whole round, or their largest is under 5% of it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TicketFit {
+    Fits,
+    TooBig,
+    TooSmall,
+    Unknown,
+}
+
+impl TicketFit {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Fits => "fits",
+            Self::TooBig => "too_big: their smallest cheque is larger than the whole round",
+            Self::TooSmall => "too_small: their largest cheque is under 5% of the round",
+            Self::Unknown => "unknown",
+        }
+    }
+    fn points(self) -> i32 {
+        match self {
+            Self::Fits => MatchFit::TICKET_MAX,
+            Self::Unknown => MatchFit::TICKET_MAX / 2,
+            Self::TooBig | Self::TooSmall => 0,
+        }
+    }
+}
+
+fn ticket_fit(raise: Option<f64>, min: Option<i64>, max: Option<i64>) -> TicketFit {
+    let Some(raise) = raise.filter(|r| *r > 0.0) else { return TicketFit::Unknown };
+    if min.is_none() && max.is_none() {
+        return TicketFit::Unknown;
+    }
+    if min.is_some_and(|m| m as f64 > raise) {
+        TicketFit::TooBig
+    } else if max.is_some_and(|m| (m as f64) < raise * 0.05) {
+        TicketFit::TooSmall
+    } else {
+        TicketFit::Fits
+    }
+}
+
+/// The first amount in free text like "$1 Million via SAFE", "€500k",
+/// "1,500,000 USD" or "$3.5M". Bare numbers under 1,000 aren't amounts.
+fn parse_amount(text: &str) -> Option<f64> {
+    let t = text.to_lowercase();
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b',' || b[i] == b'.') {
+                i += 1;
+            }
+            let num: f64 = t[start..i].replace(',', "").trim_end_matches('.').parse().ok()?;
+            let rest = t[i..].trim_start();
+            let word = |w: &str| rest.starts_with(w) && !rest[w.len()..].starts_with(|c: char| c.is_ascii_alphabetic());
+            let mult = if word("k") || word("thousand") {
+                1e3
+            } else if word("m") || word("mn") || word("mil") || word("million") {
+                1e6
+            } else if word("b") || word("bn") || word("billion") {
+                1e9
+            } else {
+                1.0
+            };
+            let v = num * mult;
+            if v >= 1000.0 {
+                return Some(v);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 fn repair_double_encoded_utf8(input: &str) -> String {
@@ -768,6 +865,11 @@ pub(crate) async fn generate_for(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GEMINI_API_KEY not set".to_string()))?;
 
     let (user_context, candidates_json, candidate_info, match_type) = if role == "STARTUP" {
+        // Paid founders: investors Kevin finds outside metatron fill their
+        // weekly matches (in the background; they join the next refresh).
+        if !rescore && (user.is_basic || user.is_pro) {
+            crate::outside_investors::spawn_discover(state.clone(), user.id);
+        }
         let profile: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
             sqlx::query_as(
                 "SELECT company_name, one_liner, stage, sector, country, deck_text FROM profiles WHERE user_id = $1",
@@ -806,6 +908,7 @@ pub(crate) async fn generate_for(
             .await
             .map_err(internal)?;
 
+        let founder_raise = pitch.as_ref().and_then(|p| p.4.as_deref()).and_then(parse_amount);
         let ctx = if let Some((problem, solution, traction, market_size, funding_ask)) = pitch {
             let mut parts = vec![format!(
                 "Founder: {}, {}, Stage: {}, Sector: {}, Country: {}",
@@ -872,11 +975,12 @@ pub(crate) async fn generate_for(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            geographies: Option<Vec<String>>,
             background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country, le.summary AS background
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
                  LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
@@ -921,6 +1025,7 @@ pub(crate) async fn generate_for(
             r#"SELECT id, name, firm_or_company, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
                  WHERE role = 'investor' AND is_archived = false
+                   AND (email IS NULL OR LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions))
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
@@ -928,7 +1033,7 @@ pub(crate) async fn generate_for(
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
                    ) END
-                 ORDER BY RANDOM() LIMIT $3"#,
+                 ORDER BY (found_for IS NOT DISTINCT FROM $1) DESC, RANDOM() LIMIT $3"#,
         )
         .bind(user.id)
         .bind(rescore)
@@ -942,6 +1047,7 @@ pub(crate) async fn generate_for(
 
         for inv in &registered {
             let id = inv.user_id.to_string();
+            let fit = ticket_fit(founder_raise, inv.ticket_size_min, inv.ticket_size_max);
             info.insert(id.clone(), CandidateInfo {
                 source: "user",
                 display_name: inv.firm_name.clone(),
@@ -949,6 +1055,7 @@ pub(crate) async fn generate_for(
                 display_sector: None,
                 display_stage: None,
                 display_country: inv.country.clone(),
+                ticket_fit: fit,
             });
             all.push(serde_json::json!({
                 "id": id,
@@ -960,7 +1067,9 @@ pub(crate) async fn generate_for(
                 "stages": inv.stages,
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
+                "ticket_fit": fit.label(),
                 "country": inv.country,
+                "regions": inv.geographies,
                 "background": inv.background,
             }));
         }
@@ -982,10 +1091,12 @@ pub(crate) async fn generate_for(
                 display_sector: c.sector_focus.clone(),
                 display_stage: c.stage_focus.clone(),
                 display_country: c.geography.clone(),
+                ticket_fit: TicketFit::Unknown,
             });
             all.push(serde_json::json!({
                 "id": id,
                 "name": display_name,
+                "ticket_fit": TicketFit::Unknown.label(),
                 "one_liner": c.one_liner,
                 "sector": sector,
                 "stage": stage,
@@ -996,24 +1107,57 @@ pub(crate) async fn generate_for(
         let json = serde_json::to_string(&all).unwrap_or_default();
         (ctx, json, info, "founder_investor")
     } else {
-        // Investor → find founders (unchanged logic, no connector contacts for this direction)
-        let inv_profile: Option<(Option<String>, Option<String>, Option<Vec<String>>, Option<Vec<String>>)> =
-            sqlx::query_as(
-                "SELECT firm_name, investment_thesis, sectors, stages FROM investor_profiles WHERE user_id = $1",
-            )
-            .bind(user.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(internal)?;
-
-        let (firm, thesis, sectors, stages) = inv_profile.unwrap_or((None, None, None, None));
+        // Investor → find founders: founders on metatron, plus startups
+        // Kevin found outside it (paid investors look for a few new ones in
+        // the background; they join the next refresh).
+        if !rescore && (user.is_basic || user.is_pro) {
+            crate::outside_founders::spawn_discover(state.clone(), user.id);
+        }
+        // Everything the four parts are scored on: without the ticket range
+        // and regions the model guessed full marks (2026-12-14).
+        #[derive(sqlx::FromRow, Default)]
+        struct InvSubject {
+            firm_name: Option<String>,
+            bio: Option<String>,
+            investment_thesis: Option<String>,
+            sectors: Option<Vec<String>>,
+            stages: Option<Vec<String>>,
+            geographies: Option<Vec<String>>,
+            country: Option<String>,
+            ticket_size_min: Option<i64>,
+            ticket_size_max: Option<i64>,
+        }
+        let inv: InvSubject = sqlx::query_as(
+            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, country,
+                    ticket_size_min, ticket_size_max
+               FROM investor_profiles WHERE user_id = $1",
+        )
+        .bind(user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .unwrap_or_default();
+        let ticket = match (inv.ticket_size_min, inv.ticket_size_max) {
+            (Some(a), Some(b)) => format!("${a}-${b}"),
+            (Some(a), None) => format!("from ${a}"),
+            (None, Some(b)) => format!("up to ${b}"),
+            (None, None) => "not stated".into(),
+        };
+        let regions = inv.geographies.clone().filter(|g| !g.is_empty()).map(|g| g.join(", ")).unwrap_or_else(|| "not stated".into());
         let ctx = format!(
-            "Investor: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}",
-            firm.unwrap_or_default(),
-            thesis.unwrap_or_default(),
-            sectors.clone().unwrap_or_default(),
-            stages.clone().unwrap_or_default()
+            "Investor: {}, Based in: {}, Bio: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}, Regions: {}, Ticket size: {}",
+            inv.firm_name.clone().unwrap_or_default(),
+            inv.country.clone().unwrap_or_else(|| "not stated".into()),
+            inv.bio.clone().unwrap_or_default(),
+            inv.investment_thesis.clone().unwrap_or_default(),
+            inv.sectors.clone().unwrap_or_default(),
+            inv.stages.clone().unwrap_or_default(),
+            regions,
+            ticket,
         );
+        let (sectors, stages) = (inv.sectors.clone(), inv.stages.clone());
+        let (inv_min, inv_max) = (inv.ticket_size_min, inv.ticket_size_max);
+        let founder_fit = |f: &FounderCandidate| ticket_fit(f.raise.as_deref().and_then(parse_amount), inv_min, inv_max);
 
         #[derive(sqlx::FromRow, Serialize)]
         struct FounderCandidate {
@@ -1025,6 +1169,8 @@ pub(crate) async fn generate_for(
             country: Option<String>,
             angel_score: Option<i32>,
             deck_excerpt: Option<String>,
+            /// What they're raising, from their latest pitch.
+            raise: Option<String>,
             /// The founder's LinkedIn headline and past roles, when fetched.
             founder_background: Option<String>,
         }
@@ -1032,6 +1178,9 @@ pub(crate) async fn generate_for(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
                       a.score AS angel_score,
                       NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
+                      (SELECT COALESCE(NULLIF(TRIM(pi.funding_ask), ''), pi.target_raise::text || ' ' || COALESCE(pi.currency, ''))
+                         FROM pitches pi WHERE pi.created_by = p.user_id
+                         ORDER BY pi.updated_at DESC NULLS LAST LIMIT 1) AS raise,
                       le.summary AS founder_background
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
@@ -1061,6 +1210,37 @@ pub(crate) async fn generate_for(
         .await
         .map_err(internal)?;
 
+        #[derive(sqlx::FromRow)]
+        struct OutsideCandidate {
+            id: Uuid,
+            name: String,
+            one_liner: Option<String>,
+            sector_focus: Option<String>,
+            stage_focus: Option<String>,
+            geography: Option<String>,
+        }
+        let outside: Vec<OutsideCandidate> = sqlx::query_as(
+            r#"SELECT id, name, one_liner, sector_focus, stage_focus, geography
+                 FROM connector_network_contacts
+                 WHERE role = 'founder' AND is_archived = false AND email IS NOT NULL
+                   AND COALESCE(email_status, 'ok') NOT IN ('invalid', 'no_mail', 'bounced')
+                   AND LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions)
+                   AND CASE WHEN $2 THEN id IN (
+                     SELECT contact_id FROM kevin_matches
+                     WHERE for_user_id = $1 AND contact_id IS NOT NULL
+                   ) ELSE id NOT IN (
+                     SELECT contact_id FROM kevin_matches
+                     WHERE for_user_id = $1 AND contact_id IS NOT NULL
+                   ) END
+                 ORDER BY (found_for IS NOT DISTINCT FROM $1) DESC, created_at DESC LIMIT $3"#,
+        )
+        .bind(user.id)
+        .bind(rescore)
+        .bind(if rescore { 1000_i64 } else { 20 })
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal)?;
+
         let mut info: HashMap<String, CandidateInfo> = HashMap::new();
         for f in &founders {
             let id = f.user_id.to_string();
@@ -1071,10 +1251,42 @@ pub(crate) async fn generate_for(
                 display_sector: f.sector.clone(),
                 display_stage: f.stage.clone(),
                 display_country: f.country.clone(),
+                ticket_fit: founder_fit(f),
             });
         }
 
-        let json = serde_json::to_string(&founders).unwrap_or_default();
+        let mut all: Vec<Value> = founders
+            .iter()
+            .map(|f| {
+                let mut v = serde_json::to_value(f).unwrap_or_default();
+                v["id"] = Value::String(f.user_id.to_string());
+                v["ticket_fit"] = Value::String(founder_fit(f).label().into());
+                v
+            })
+            .collect();
+        for c in &outside {
+            let id = c.id.to_string();
+            info.insert(id.clone(), CandidateInfo {
+                source: "contact",
+                display_name: Some(c.name.clone()),
+                display_one_liner: c.one_liner.clone(),
+                display_sector: c.sector_focus.clone(),
+                display_stage: c.stage_focus.clone(),
+                display_country: c.geography.clone(),
+                ticket_fit: TicketFit::Unknown,
+            });
+            all.push(serde_json::json!({
+                "id": id,
+                "ticket_fit": TicketFit::Unknown.label(),
+                "company_name": c.name,
+                "one_liner": c.one_liner,
+                "sector": c.sector_focus,
+                "stage": c.stage_focus,
+                "country": c.geography,
+                "not_on_metatron": true,
+            }));
+        }
+        let json = serde_json::to_string(&all).unwrap_or_default();
         (ctx, json, info, "investor_founder")
     };
 
@@ -1114,15 +1326,21 @@ pub(crate) async fn generate_for(
 Score each candidate on four parts:
 - Sector (0-30): 30 = the founder's sector is a stated focus of the investor; 15 = adjacent; 0 = outside their focus.
 - Stage (0-25): 25 = the investor invests at the founder's stage; 10 = one stage either side; 0 = otherwise.
-- Region (0-25): the founder's region is where their customers and market are, not only where the company is registered (a US-registered company serving Africa counts as Africa). 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
-- Ticket size (0-20): 20 = the founder's raise fits the investor's ticket range; 10 = unknown; 0 = clearly outside it.
+- Region (0-25): the founder's region is where their customers and market are, not only where the company is registered (a US-registered company serving Africa counts as Africa). 25 = the investor explicitly invests in, or has portfolio companies in, the founder's country or region (a global investor counts when they state a focus or portfolio there); 10 = global or no stated region, with nothing said about the founder's region; 0 = their focus excludes it. Where the investor is based is not where they invest: never call a founder "outside your base". "Global" or "invests globally" alone is 10, not 25. Investors based only in the US who focus on US/European markets get 0 or 10 for founders in Africa, Southeast Asia, LATAM or other emerging markets unless their thesis explicitly includes those regions.
+- Ticket size (0-20): each candidate has a ticket_fit worked out for you: fits = 20, unknown = 10, too_big or too_small = 0. Use it as given. An investor's cheque can be one part of a bigger round, so a $200K-$1M cheque fits a $3.5M round.
 Missing information never counts as a strong fit. Use only the values listed for each part.
 
 For each candidate, return:
 - sector, stage, region, ticket: the part scores
 - reasoning: max 40 words, {reasoning_rule}
 - intro_reasoning: max 40 words, {intro_rule}
-Both texts: be specific (stage, sector, problem, region, ticket size), name a real mismatch honestly, always include currency symbols for amounts (e.g. $100K, $1M), never be generic.
+Both texts:
+- Be specific (stage, sector, problem, region, ticket size) and use only facts in the data above. Never be generic.
+- Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
+- Don't mention missing data (e.g. "ticket size is unstated").
+- A funding ask or round size is the raise, never traction. Traction is revenue, users, customers, growth or money already raised.
+- No hype words (massive, huge, incredible, game-changing).
+- Always include currency symbols for amounts (e.g. $100K, $1M).
 
 Return ONLY a valid JSON array, no markdown, no code fences:
 [{{"id":"...","sector":0,"stage":0,"region":0,"ticket":0,"reasoning":"...","intro_reasoning":"..."}}]
@@ -1160,13 +1378,28 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let id_str = item["id"].as_str().unwrap_or("");
         let Some(info) = candidate_info.get(id_str) else { continue; };
         let Ok(candidate_uuid) = Uuid::parse_str(id_str) else { continue; };
-        let fit = MatchFit::from_item(item);
+        let mut fit = MatchFit::from_item(item);
+        fit.ticket = info.ticket_fit.points();
         let score = fit.total();
         let reasoning = item["reasoning"].as_str().map(str::to_owned);
         let intro_reasoning = item["intro_reasoning"].as_str().map(str::to_owned);
         let hard_fit = fit.hard_fit();
 
         let id_column = if info.source == "user" { "matched_user_id" } else { "contact_id" };
+        // A startup outside metatron is only offered when the fit is good:
+        // an intro to it emails a company that never signed up. A weaker one
+        // is dropped (kept once an intro was asked for).
+        if match_type == "investor_founder" && info.source == "contact" && score < OUTSIDE_STARTUP_MIN_FIT {
+            let _ = sqlx::query(
+                "DELETE FROM kevin_matches WHERE for_user_id = $1 AND contact_id = $2 AND match_type = $3 AND intro_requested_at IS NULL",
+            )
+            .bind(user.id)
+            .bind(candidate_uuid)
+            .bind(match_type)
+            .execute(&state.db)
+            .await;
+            continue;
+        }
         if rescore {
             let _ = sqlx::query(&format!(
                 "UPDATE kevin_matches SET score = $1, reasoning = $2, intro_reasoning = $3, hard_fit = $4, generated_at = NOW()
@@ -1463,9 +1696,9 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         "{}{}",
         crate::email::frontend_url(),
         match r.role.as_str() {
-            "INVESTOR" => "/investor/matches",
+            "INVESTOR" => "/investor/startups?mine=1",
             "INTERMEDIARY" => "/connector/network",
-            _ => "/startup/matches",
+            _ => "/startup/investors?mine=1",
         }
     );
     let detail = m
@@ -1555,6 +1788,103 @@ async fn request_intro(
 
 /// The owner of a match asks for the intro: from the Matches page or the
 /// match page Kevin links to.
+/// The contact's email failed the checks in `email_check` (malformed, a
+/// domain that takes no mail, or a hard bounce).
+async fn contact_email_bad(state: &AppState, contact_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, Option<String>>("SELECT email_status FROM connector_network_contacts WHERE id = $1")
+        .bind(contact_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+        .is_some_and(|s| crate::email_check::BAD.contains(&s.as_str()))
+}
+
+/// An investor asked to meet a startup Kevin found outside metatron: Kevin
+/// emails the startup's company address on the investor's behalf.
+async fn intro_outside_founder(
+    state: &Arc<AppState>,
+    investor_id: Uuid,
+    match_id: Uuid,
+    contact_id: Uuid,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let contact: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, email FROM connector_network_contacts WHERE id = $1 AND role = 'founder'")
+            .bind(contact_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal)?;
+    let (company, email) = contact.ok_or((StatusCode::NOT_FOUND, "contact not found".to_string()))?;
+    let email = email
+        .map(|e| e.trim().to_lowercase())
+        .filter(|e| !e.is_empty())
+        .ok_or((StatusCode::BAD_REQUEST, "We have no address for this startup.".to_string()))?;
+    if crate::routes::unsubscribe::is_suppressed(&state.db, &email).await {
+        return Err((StatusCode::CONFLICT, "This startup has asked not to be contacted.".to_string()));
+    }
+    if contact_email_bad(state, contact_id).await {
+        return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
+    }
+
+    let (_investor_email, firm, investor_about, investor_website): (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT u.email, NULLIF(TRIM(ip.firm_name), ''), COALESCE(NULLIF(TRIM(ip.investment_thesis), ''), NULLIF(TRIM(ip.bio), '')), NULLIF(TRIM(ip.website), '')
+           FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(investor_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
+    let investor_name = firm.unwrap_or_else(|| "An investor".to_string());
+    let reasoning: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(intro_reasoning), ''), reasoning) FROM kevin_matches WHERE id = $1",
+    )
+    .bind(match_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
+
+    let block_url = crate::routes::unsubscribe::contact_block_url(state, &email)
+        .await
+        .ok_or_else(|| internal("opt-out link not saved"))?;
+    let intro_url = super::outside_intro::create_link(state, match_id, contact_id)
+        .await
+        .ok_or_else(|| internal("intro link not saved"))?;
+    let privacy_url = format!("{}/privacy", state.frontend_url);
+    let investor_about = investor_about.map(|a| crate::outside_founders::short_description(&a, 300));
+    let html = email::intro_outside_founder_html(
+        &company,
+        &investor_name,
+        investor_about.as_deref(),
+        investor_website.as_deref(),
+        reasoning.as_deref().unwrap_or_default(),
+        &email::OutsideContact { intro_url: &intro_url, privacy_url: &privacy_url, block_url: &block_url },
+    );
+    let to = intro_test_email().unwrap_or_else(|| email.clone());
+    email::send_email(
+        &state.http_client,
+        state.resend_api_key.as_deref(),
+        &state.email_from,
+        &to,
+        &format!("{investor_name} would like to meet {company}"),
+        &html,
+    )
+    .await;
+
+    sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
+        .bind(match_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal)?;
+    Ok(serde_json::json!({"ok": true}))
+}
+
+/// Test address that takes every investor intro instead of the real investor.
+/// Unset or empty means live: intros go to the investor.
+pub(crate) fn intro_test_email() -> Option<String> {
+    std::env::var("INTRO_TEST_EMAIL").ok().filter(|s| !s.trim().is_empty())
+}
+
 pub(crate) async fn request_intro_for(
     state: &Arc<AppState>,
     user_id: Uuid,
@@ -1580,7 +1910,7 @@ pub(crate) async fn request_intro_for(
             .await
             .map_err(internal)?;
 
-        let (matched_user_id, _contact_id, intro_requested_at) =
+        let (matched_user_id, contact_id, intro_requested_at) =
             row.ok_or((StatusCode::NOT_FOUND, "match not found".to_string()))?;
 
         if intro_requested_at.is_some() {
@@ -1588,10 +1918,10 @@ pub(crate) async fn request_intro_for(
         }
 
         let Some(founder_id) = matched_user_id else {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "intro requests only available for platform founders".to_string(),
-            ));
+            let Some(contact_id) = contact_id else {
+                return Err((StatusCode::BAD_REQUEST, "This match has no one to introduce.".to_string()));
+            };
+            return intro_outside_founder(&state, user.id, match_id, contact_id).await;
         };
 
         let investor_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
@@ -1788,15 +2118,27 @@ pub(crate) async fn request_intro_for(
             .await
             .map_err(internal)?;
 
-        let is_metatron_connect = connector_email.ends_with("@metatrondao.io");
+        // metatron's own list: Kevin emails the investor directly. Other
+        // connectors pass the intro on themselves.
+        let is_metatron_connect = crate::outside_founders::is_metatron_address(&connector_email);
 
         let investor_name: String = contact_firm.clone().unwrap_or_else(|| contact_name.clone());
         investor_display_name = investor_name.clone();
 
         if is_metatron_connect {
             // Direct email to investor (test override via env var)
-            let to_email = std::env::var("INTRO_TEST_EMAIL")
-                .unwrap_or_else(|_| contact_email.clone().unwrap_or_default());
+            let real_email = contact_email.clone().unwrap_or_default();
+            // They asked never to be contacted (GDPR Art. 21): stop before
+            // anything is sent or saved.
+            if !real_email.trim().is_empty()
+                && crate::routes::unsubscribe::is_suppressed(&state.db, &real_email).await
+            {
+                return Err((StatusCode::CONFLICT, "This investor has asked not to be contacted.".to_string()));
+            }
+            if real_email.trim().is_empty() || contact_email_bad(&state, contact_id).await {
+                return Err((StatusCode::CONFLICT, "We don't have a working email for this investor yet.".to_string()));
+            }
+            let to_email = intro_test_email().unwrap_or_else(|| real_email.clone());
 
             let mut sent_email = false;
             let mut sent_telegram = false;
@@ -1810,7 +2152,9 @@ pub(crate) async fn request_intro_for(
                 sqlx::query_as(
                     "SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
                 )
-                .bind(&to_email)
+                // The contact's own address: with INTRO_TEST_EMAIL set this
+                // used to find the test account and message its WhatsApp.
+                .bind(&real_email)
                 .fetch_optional(&state.db)
                 .await
                 .unwrap_or(None)
@@ -1823,6 +2167,14 @@ pub(crate) async fn request_intro_for(
 
             // Send investor email using the new template — always include deck URL
             if !to_email.trim().is_empty() {
+                // Links go to the real address, so a test send shows them as sent.
+                let block_url = crate::routes::unsubscribe::contact_block_url(&state, &real_email)
+                    .await
+                    .ok_or_else(|| internal("opt-out link not saved"))?;
+                let intro_url = super::outside_intro::create_link(&state, match_id, contact_id)
+                    .await
+                    .ok_or_else(|| internal("intro link not saved"))?;
+                let privacy_url = format!("{}/privacy", state.frontend_url);
                 let html = email::intro_investor_email_html(
                     &investor_name,
                     &company_name,
@@ -1831,6 +2183,11 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     &reasoning,
                     founder_deck_url.as_deref(),
+                    Some(email::OutsideContact {
+                        intro_url: &intro_url,
+                        privacy_url: &privacy_url,
+                        block_url: &block_url,
+                    }),
                 );
                 email::send_email(
                     &state.http_client,
@@ -2015,8 +2372,7 @@ pub(crate) async fn request_intro_for(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| investor_email.clone());
 
-            let to_email = std::env::var("INTRO_TEST_EMAIL")
-                .unwrap_or_else(|_| investor_email.clone());
+            let to_email = intro_test_email().unwrap_or_else(|| investor_email.clone());
 
             // Build investor_channels string
             let mut channels: Vec<&str> = vec!["email"];
@@ -2054,13 +2410,14 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     reasoning_str,
                     deck_url,
+                    None,
                 ),
             )
             .await;
 
             // Investor Telegram — when INTRO_TEST_EMAIL is set, re-resolve to the
             // test recipient's Telegram instead of the real investor's.
-            let effective_telegram = if std::env::var("INTRO_TEST_EMAIL").is_ok() {
+            let effective_telegram = if intro_test_email().is_some() {
                 sqlx::query_scalar::<_, Option<String>>(
                     "SELECT telegram_id FROM users WHERE LOWER(email) = LOWER($1)",
                 )
@@ -2098,7 +2455,7 @@ pub(crate) async fn request_intro_for(
             }
 
             // Investor WhatsApp
-            let effective_whatsapp = if std::env::var("INTRO_TEST_EMAIL").is_ok() {
+            let effective_whatsapp = if intro_test_email().is_some() {
                 sqlx::query_scalar::<_, Option<String>>(
                     "SELECT whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
                 )
@@ -2416,7 +2773,7 @@ async fn approve_suggestion(
             &state.email_from,
             &inv_email,
             &format!("{company} wants to connect via Kevin"),
-            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref()),
+            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None),
         )
         .await;
     }
@@ -2448,7 +2805,24 @@ async fn decline_suggestion(
 
 #[cfg(test)]
 mod tests {
-    use super::MatchFit;
+    use super::{parse_amount, ticket_fit, MatchFit, TicketFit};
+
+    #[test]
+    fn ticket_fit_and_amounts() {
+        assert_eq!(parse_amount("$1 Million investment via an Angel Round (SAFE)."), Some(1e6));
+        assert_eq!(parse_amount("€500k"), Some(5e5));
+        assert_eq!(parse_amount("Raising $3.5M seed"), Some(3.5e6));
+        assert_eq!(parse_amount("1,500,000 USD"), Some(1.5e6));
+        assert_eq!(parse_amount("2 founders, 18 months runway"), None);
+        assert_eq!(ticket_fit(Some(1e6), Some(200_000), Some(1_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(1e6), Some(100_000), Some(300_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(3.5e6), Some(200_000), Some(1_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(1e6), Some(1_000_000), Some(5_000_000)), TicketFit::Fits);
+        assert_eq!(ticket_fit(Some(5e5), Some(1_000_000), Some(5_000_000)), TicketFit::TooBig);
+        assert_eq!(ticket_fit(Some(1e7), Some(10_000), Some(25_000)), TicketFit::TooSmall);
+        assert_eq!(ticket_fit(None, Some(1), Some(2)), TicketFit::Unknown);
+        assert_eq!(ticket_fit(Some(1e6), None, None), TicketFit::Unknown);
+    }
 
     #[test]
     fn fit_totals_and_hard_fit() {

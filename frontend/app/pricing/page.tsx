@@ -16,6 +16,7 @@ import {
 } from "@/lib/pricing";
 import { getAccessToken } from "@/lib/tokenStore";
 import { usePaymentsEnabled } from "@/lib/payments";
+import MetatronLoader from "@/components/MetatronLoader";
 
 const CURRENCY_LABELS: Record<Currency, string> = {
   ZAR: "ZAR (R)",
@@ -38,7 +39,7 @@ const basicFeatures = [
   "10 investor matches/week",
   "Strong-match alerts",
   "20 search results with details",
-  "Kevin fills in your profile from your deck",
+  "Kevin fills in your profile from your deck, website or LinkedIn",
   "Full Angel Score breakdown",
 ];
 
@@ -47,14 +48,12 @@ const founderProFeatures = [
   "Kevin on our most capable AI models",
   "25 investor matches/week",
   "50 search results",
-  "Call recording + AI analysis",
 ];
 
 const investorFreeFeatures = [
   "Kevin on WhatsApp, Telegram or your own AI",
   "Kevin on fast AI models · daily limit",
   "Browse founder profiles + decks",
-  "3 investment memos/month",
   "1 founder match/week",
 ];
 
@@ -63,8 +62,9 @@ const investorBasicFeatures = [
   "Kevin on stronger AI models",
   "10 founder matches/week",
   "Strong-match alerts",
-  "Unlimited investment memos",
   "20 search results with details",
+  "Startups outside metatron, found by Kevin",
+  "Kevin fills in your profile from your website or LinkedIn",
 ];
 
 const investorProFeatures = [
@@ -72,7 +72,6 @@ const investorProFeatures = [
   "Kevin on our most capable AI models",
   "25 founder matches/week",
   "50 search results",
-  "Call recording + AI analysis",
 ];
 
 const connectorFreeFeatures = [
@@ -269,6 +268,14 @@ function PricingPageInner() {
             You&apos;ll be redirected shortly.
           </p>
         </div>
+      </main>
+    );
+  }
+
+  if (paymentsEnabled === null) {
+    return (
+      <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-5">
+        <MetatronLoader />
       </main>
     );
   }

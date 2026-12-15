@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { PasswordInput } from "@/components/PasswordInput";
+import MetatronLoader from "@/components/MetatronLoader";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -130,7 +131,7 @@ export default function ResetPasswordPage() {
       <Suspense
         fallback={
           <div className="relative z-[1] w-full max-w-sm rounded-metatron border border-[var(--border)] bg-[var(--bg-card)] p-6 text-sm text-[var(--text-muted)]">
-            Loading…
+            <MetatronLoader compact />
           </div>
         }
       >

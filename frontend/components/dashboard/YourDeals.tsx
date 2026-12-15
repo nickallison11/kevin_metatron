@@ -1,0 +1,118 @@
+"use client";
+
+// Every intro in three columns (requested, connected, closed), on both the
+// investor and the founder dashboard. One row per person. Hidden until there
+// is at least one intro.
+
+import Link from "next/link";
+import { LogoTile } from "@/components/LogoTile";
+
+const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
+
+function ago(iso: string): string {
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  return `${days} days ago`;
+}
+
+export type Deal = {
+  id: string;
+  other_user_id: string;
+  direction: "sent" | "received";
+  status: "requested" | "connected" | "declined" | "passed";
+  requested_at: string;
+  updated_at: string;
+  name: string | null;
+  one_liner: string | null;
+  stage: string | null;
+  sector: string | null;
+  country: string | null;
+  angel_score: number | null;
+  logo_url: string | null;
+  outcome: string | null;
+  outcome_reason: string | null;
+};
+
+// What the investor told Kevin that closes a deal, and how each reads.
+const CLOSING: Record<string, string> = { investing: "Invested", passed: "Passed", declined: "Passed", poor_match: "Passed", no_meeting: "No meeting" };
+const OPEN_OUTCOME: Record<string, string> = { met: "Met", good_match: "Good fit", follow_up: "Following up", not_met_yet: "Not met yet" };
+const REASON: Record<string, string> = {
+  too_early: "too early",
+  too_late: "too late",
+  sector: "sector",
+  ticket_size: "cheque size",
+  traction: "traction",
+  team: "team",
+  geography: "geography",
+  not_now: "not now",
+};
+
+export function column(d: Deal): "requested" | "connected" | "closed" {
+  if (d.status === "declined" || d.status === "passed" || (d.outcome && CLOSING[d.outcome])) return "closed";
+  return d.status === "connected" ? "connected" : "requested";
+}
+
+function dealNote(d: Deal, otherSide: string): string {
+  const col = column(d);
+  if (col === "requested") return `Requested ${ago(d.requested_at)}`;
+  if (col === "connected") return d.outcome && OPEN_OUTCOME[d.outcome] ? OPEN_OUTCOME[d.outcome] : `Connected ${ago(d.updated_at)}`;
+  const label = d.outcome && CLOSING[d.outcome] ? CLOSING[d.outcome] : d.status === "declined" ? `${otherSide} declined` : "You passed";
+  const why = d.outcome_reason && REASON[d.outcome_reason];
+  return why ? `${label} · ${why}` : label;
+}
+
+export function YourDeals({
+  deals,
+  base,
+  title = "Your deals",
+  otherSide,
+}: {
+  deals: Deal[] | null;
+  /** Where a row links, e.g. "/investor/startups/". */
+  base: string;
+  title?: string;
+  /** "Founder" or "Investor", for "Founder declined". */
+  otherSide: string;
+}) {
+  if (!deals || deals.length === 0) return null;
+  return (
+  <section id="deals" className="flex scroll-mt-6 flex-col gap-3">
+    <h2 className="text-base font-semibold">{title}</h2>
+    {(
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {(
+          [
+            ["requested", "Intro requested"],
+            ["connected", "Connected"],
+            ["closed", "Closed"],
+          ] as const
+        ).map(([col, title]) => {
+          const rows = deals.filter((d) => column(d) === col);
+          return (
+            <div key={col} className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--overlay-3)] p-3">
+              <span className={eyebrow}>
+                {title} · {rows.length}
+              </span>
+              {rows.map((d) => {
+                const nm = d.name || "Startup";
+                return (
+                  <div key={d.id} className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
+                    <LogoTile name={nm} url={d.logo_url} size={36} />
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <Link href={`${base}${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
+                        {nm}
+                      </Link>
+                      <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{dealNote(d, otherSide)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </section>
+  );
+}

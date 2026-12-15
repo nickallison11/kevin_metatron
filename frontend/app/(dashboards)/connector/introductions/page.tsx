@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import ConnectorUpgradeGate from "@/components/ConnectorUpgradeGate";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Profile = { connector_tier?: string | null };
 
@@ -126,7 +127,7 @@ export default function ConnectorIntroductionsPage() {
   if (loading || dataLoading) {
     return (
       <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

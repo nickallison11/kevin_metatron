@@ -35,7 +35,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/register", post(signup))
+        .route("/register", post(register_closed))
         .route("/signup/start", post(signup_start))
         .route("/signup/resend", post(signup_resend))
         .route("/signup/verify", post(signup_verify))
@@ -204,6 +204,15 @@ fn require_registration_open(state: &AppState) -> Result<(), (StatusCode, String
     }
 }
 
+/// The old sign-up made an account for any email without checking it. Every
+/// account's email is now confirmed (sign-up code, a provider's verified
+/// address, or a code over WhatsApp/Telegram): claims of outside profiles
+/// rely on that.
+async fn register_closed() -> (StatusCode, String) {
+    (StatusCode::GONE, "Sign up at kevin.metatron.id.".to_string())
+}
+
+#[allow(dead_code)]
 async fn signup(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SignupRequest>,

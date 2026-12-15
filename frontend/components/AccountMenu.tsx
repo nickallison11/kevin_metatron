@@ -136,7 +136,7 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
   const items: ReactNode[] = [];
   if (requests > 0) {
     items.push(
-      <Link key="requests" href={`${base}/matches`} className={`${row} py-2.5`}>
+      <Link key="requests" href={`${base}#requests`} className={`${row} py-2.5`}>
         <IconUsersPlus size={19} stroke={1.7} />
         <span className="flex-1">
           {requests} intro request{requests === 1 ? "" : "s"} waiting for you

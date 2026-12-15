@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { API_BASE, apiFetch } from "@/lib/api";
 import { rememberAfterLogin } from "@/lib/afterLogin";
 import { getAccessToken } from "@/lib/tokenStore";
+import MetatronLoader from "@/components/MetatronLoader";
 
 // An AI app (Claude, ChatGPT, Gemini, Grok...) asking to use Kevin for this
 // user. The backend's /mcp-auth/authorize sends the browser here with the
@@ -104,7 +105,7 @@ export default function ConnectAuthorizePage() {
             </Link>
           </>
         ) : !appName ? (
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader compact />
         ) : (
           <>
             <h1 className="text-[22px] font-semibold leading-snug">{appName} wants to use Kevin</h1>

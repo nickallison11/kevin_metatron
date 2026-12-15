@@ -6,10 +6,13 @@ import { API_BASE, authHeaders } from "@/lib/api";
 import { LogoTile } from "@/components/LogoTile";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export type BrowseItem = {
   id: string;
   name: string;
+  /** Proved they belong to the firm or startup (its domain). */
+  verified?: boolean;
   logoUrl?: string | null;
   place?: string | null;
   text?: string | null;
@@ -17,6 +20,10 @@ export type BrowseItem = {
   /** e.g. "Angel Score 75" or "Investor Score 100". */
   score?: string | null;
   href?: string;
+  /** No page of its own (an investor Kevin found outside metatron): the name opens this instead. */
+  onOpen?: () => void;
+  /** Only listed when "Your matches" is on. */
+  matchOnly?: boolean;
   /** What the filters look at. */
   facets?: {
     stages?: string[];
@@ -38,9 +45,9 @@ const CHEQUES: { id: string; label: string; min: number; max: number }[] = [
 ];
 
 const norm = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, "-");
-const stageName = (v: string) =>
+export const stageName = (v: string) =>
   STAGES.find((x) => x.v === norm(v))?.label ?? v.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Pre /, "Pre-");
-const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
+export const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
 
 function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
   const on = value !== "";
@@ -50,7 +57,7 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`min-h-11 cursor-pointer appearance-none rounded-xl border px-3.5 pr-8 text-sm outline-none ${on ? "border-metatron-accent/50 bg-metatron-accent/15 text-[var(--text)]" : "border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text)]"}`}
+        className={`min-h-11 max-w-[13rem] cursor-pointer appearance-none truncate rounded-xl border px-3.5 pr-8 text-sm outline-none ${on ? "border-metatron-accent/50 bg-metatron-accent/15 text-[var(--text)]" : "border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text)]"}`}
       >
         <option value="">{label}</option>
         {options.map(([v, l]) => (
@@ -80,7 +87,10 @@ function FilterToggle({ label, on, onClick }: { label: string; on: boolean; onCl
 }
 
 type View = "cards" | "list" | "feed" | "fit";
-type Match = { matched_user_id: string; score: number; reasoning: string | null };
+type Match = { id: string; matched_user_id: string | null; score: number; reasoning: string | null };
+
+/** How Browse keys a match: the other account, or the match itself when they have none. */
+export const matchKey = (m: { id: string; matched_user_id: string | null }) => m.matched_user_id ?? `match:${m.id}`;
 
 const VIEWS: { id: View; label: string; needsMatches: boolean }[] = [
   { id: "cards", label: "Cards", needsMatches: false },
@@ -108,12 +118,25 @@ function FitBadge({ fit, big }: { fit?: number; big?: boolean }) {
 }
 
 function Name({ item, className }: { item: BrowseItem; className: string }) {
-  return item.href ? (
+  const name = item.onOpen ? (
+    <button type="button" onClick={item.onOpen} className={`${className} text-left hover:underline`}>
+      {item.name}
+    </button>
+  ) : item.href ? (
     <Link href={item.href} className={`${className} hover:underline`}>
       {item.name}
     </Link>
   ) : (
     <span className={className}>{item.name}</span>
+  );
+  if (!item.verified) return name;
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      {name}
+      <span className="shrink-0 text-[11px] font-medium text-[var(--good)]" title="Proved they belong to this company">
+        Verified
+      </span>
+    </span>
   );
 }
 
@@ -130,8 +153,10 @@ export function BrowseViews({
   actions,
   wrap,
   emptyText,
+  loading = false,
   kind,
   searchPlaceholder,
+  matchList,
 }: {
   storageKey: string;
   items: BrowseItem[];
@@ -139,9 +164,13 @@ export function BrowseViews({
   actions?: (item: BrowseItem) => ReactNode;
   wrap?: (node: ReactNode, index: number) => ReactNode;
   emptyText: string;
+  /** Data still loading: show the loader instead of emptyText. */
+  loading?: boolean;
   /** Startups get "Has deck"; investors get "Cheque size". */
   kind: "startups" | "investors";
   searchPlaceholder: string;
+  /** Kevin's matches when the page already loads them; otherwise fetched here. */
+  matchList?: Match[];
 }) {
   const [q, setQ] = useState("");
   const [onlyMatches, setOnlyMatches] = useState(false);
@@ -158,13 +187,22 @@ export function BrowseViews({
     if (v && VIEWS.some((x) => x.id === v)) setView(v);
   }, [storageKey]);
 
+  // ?mine=1 (from "All matches" and links in emails): only Kevin's matches.
   useEffect(() => {
-    if (!token) return;
+    if (new URLSearchParams(window.location.search).get("mine") === "1") setOnlyMatches(true);
+  }, []);
+
+  useEffect(() => {
+    if (matchList) setMatches(Object.fromEntries(matchList.map((m) => [matchKey(m), m])));
+  }, [matchList]);
+
+  useEffect(() => {
+    if (!token || matchList) return;
     void fetch(`${API_BASE}/kevin-matches`, { headers: authHeaders(token) })
       .then((r) => (r.ok ? (r.json() as Promise<Match[]>) : []))
-      .then((list) => setMatches(Object.fromEntries(list.map((m) => [m.matched_user_id, m]))))
+      .then((list) => setMatches(Object.fromEntries(list.map((m) => [matchKey(m), m]))))
       .catch(() => {});
-  }, [token]);
+  }, [token, matchList]);
 
   const hasMatches = Object.keys(matches).length > 0;
   const views = VIEWS.filter((v) => !v.needsMatches || token);
@@ -208,6 +246,7 @@ export function BrowseViews({
       const f = it.facets ?? {};
       if (needle && ![it.name, it.text, it.place, it.searchText, ...it.chips].filter(Boolean).join(" ").toLowerCase().includes(needle)) return false;
       if (onlyMatches && !matches[it.id]) return false;
+      if (it.matchOnly && !onlyMatches) return false;
       if (stage && !(f.stages ?? []).some((v) => norm(v) === stage)) return false;
       if (sector && !(f.sectors ?? []).some((v) => v.trim().toLowerCase() === sector)) return false;
       if (country && (f.country ?? "").toUpperCase() !== country) return false;
@@ -248,7 +287,11 @@ export function BrowseViews({
 
   let body: ReactNode;
   if (sorted.length === 0) {
-    body = <p className="text-sm text-[var(--text-muted)]">{items.length > 0 ? "Nothing matches those filters." : emptyText}</p>;
+    body = loading ? (
+      <MetatronLoader />
+    ) : (
+      <p className="text-sm text-[var(--text-muted)]">{items.length > 0 ? "Nothing matches those filters." : emptyText}</p>
+    );
   } else if (shown === "list") {
     body = (
       <div className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]">

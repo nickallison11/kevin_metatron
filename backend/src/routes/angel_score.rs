@@ -149,6 +149,28 @@ async fn get_score_by_id(
     Ok(Json(row.map(|s| redact_breakdown_if_free(s, user.is_basic, user.is_pro))))
 }
 
+const NOTHING_TO_JUDGE: &str = "Add more to your pitch or upload your deck so Kevin can work out your Angel Score.";
+
+type Unscorable = std::sync::Mutex<std::collections::HashMap<Uuid, Option<chrono::DateTime<chrono::Utc>>>>;
+
+/// Founders Kevin found nothing to judge, with when their content last
+/// changed: they aren't sent to the AI again until it changes. In memory
+/// only; a restart allows one more try.
+fn unscorable_map() -> &'static Unscorable {
+    static MAP: std::sync::OnceLock<Unscorable> = std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+fn unscorable(user: Uuid) -> Option<Option<chrono::DateTime<chrono::Utc>>> {
+    unscorable_map().lock().ok().and_then(|m| m.get(&user).copied())
+}
+
+fn mark_unscorable(user: Uuid, changed: Option<chrono::DateTime<chrono::Utc>>) {
+    if let Ok(mut m) = unscorable_map().lock() {
+        m.insert(user, changed);
+    }
+}
+
 async fn generate_score(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -186,6 +208,9 @@ async fn generate_score(
             StatusCode::CONFLICT,
             "Add your pitch first; Kevin scores you once it's in.".to_string(),
         ));
+    } else if unscorable(user.id) == Some(changed) {
+        // Kevin found nothing to judge and nothing has changed since.
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, NOTHING_TO_JUDGE.to_string()));
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -259,14 +284,17 @@ Founder profile:
 Pitch data:
 {pitch_text}{site_section}
 
-The "reasoning" field is shown directly to the founder on their dashboard —
-write it as feedback from an analyst to a founder, not as internal notes.
+The "reasoning" field is shown on the startup's page, to the founder and to
+investors alike: write it as a neutral analyst's view of the company, about
+the company in the third person (name it, or say "the team"), not as advice
+addressed to the founder and not as internal notes.
 Never mention data sources, tables, "profile" vs "pitch data" as system
 concepts, or that anything is "missing," "confusing," or inconsistent
 between inputs. If the company name or details differ between the two
 sections, silently prefer whichever is more complete and score on that
-alone — don't narrate the discrepancy. Speak to the founder in second
-person, be specific and constructive, and keep it to 2-3 sentences.
+alone — don't narrate the discrepancy. Never write "you" or "your"; be
+specific and balanced, and keep it to 2-3 sentences. If there is too little
+to judge the company at all, return score 0.
 
 Return ONLY valid JSON, no markdown, no code fences:
 {{"score":0,"team":0,"market":0,"traction":0,"pitch":0,"reasoning":"2-3 sentence explanation"}}"#
@@ -345,6 +373,18 @@ Return ONLY valid JSON, no markdown, no code fences:
     let traction = parsed["traction"].as_i64().map(|v| v.clamp(0, 25) as i32);
     let pitch_s = parsed["pitch"].as_i64().map(|v| v.clamp(0, 25) as i32);
     let reasoning = parsed["reasoning"].as_str().map(str::to_owned);
+
+    // 0 means there was nothing to judge: no score is better than a 0 that
+    // reads as a terrible one. The startup shows as "Not scored yet".
+    if score == 0 {
+        sqlx::query("DELETE FROM angel_scores WHERE founder_user_id = $1")
+            .bind(user.id)
+            .execute(&state.db)
+            .await
+            .ok();
+        mark_unscorable(user.id, changed);
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, NOTHING_TO_JUDGE.to_string()));
+    }
 
     // Gemini's number is the base; each founder/company link filled in adds fixed points.
     let base = score;

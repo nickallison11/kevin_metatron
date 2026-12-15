@@ -3,6 +3,7 @@
 import SubscriptionInvoiceView from "@/components/SubscriptionInvoiceView";
 import { useAuth } from "@/lib/auth";
 import { useParams } from "next/navigation";
+import MetatronLoader from "@/components/MetatronLoader";
 
 export default function StartupInvoicePage() {
   const { token, loading } = useAuth();
@@ -12,7 +13,7 @@ export default function StartupInvoicePage() {
   if (loading) {
     return (
       <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

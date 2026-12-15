@@ -10,6 +10,7 @@ import type { MeResponse } from "@/lib/me";
 import { passwordMeetsRules } from "@/lib/passwordRules";
 import { PasswordRules } from "@/components/PasswordRules";
 import { PasswordInput } from "@/components/PasswordInput";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Tab = "account" | "security" | "notifications" | "listing" | "delete";
 
@@ -554,7 +555,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
   if (authLoading || !token || !me) {
     return (
       <main className="min-w-0 flex-1 p-6 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </main>
     );
   }
@@ -947,7 +948,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
               <>
                 <section className={card}>
                   {!emailPrefsLoaded ? (
-                    <p className="px-5 py-4 text-sm text-[var(--text-muted)]">Loading…</p>
+                    <MetatronLoader compact />
                   ) : (
                     <>
                       <Row title="Weekly matches" sub="Your investor or founder match digest, every Tuesday">
@@ -985,7 +986,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
               <>
                 <section className={card}>
                   {!publicListingLoaded ? (
-                    <p className="px-5 py-4 text-sm text-[var(--text-muted)]">Loading…</p>
+                    <MetatronLoader compact />
                   ) : (
                     <Row title="Show my startup in the public directory" sub="Investors and the public can find you on Browse Startups and leave reviews. On by default.">
                       <Switch label="Public listing" on={isPubliclyListed} disabled={publicListingSaving} onChange={() => void togglePublicListing()} />

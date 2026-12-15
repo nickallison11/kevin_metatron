@@ -11,15 +11,21 @@ mod cleanup;
 mod compliance;
 mod cost;
 mod deck_store;
+mod domains;
 mod countries;
 mod crypto;
 mod email;
+mod email_check;
 mod identity;
 mod inbound;
 mod ipfs_snapshot;
 mod kevin_context;
 mod linkedin;
+mod outside_founders;
+mod outside_investors;
 mod logo;
+mod monid;
+mod spend_console;
 mod memory;
 mod net;
 mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", routes::kevin::router())`).
@@ -49,9 +55,11 @@ async fn main() {
 
     let app = app::build_app(&settings, shared_state.clone());
     cleanup::start_cleanup_task(shared_state.clone());
+    email_check::start_task(shared_state.clone());
     routes::hello_triage::start_digest_task(shared_state.clone());
     routes::uploads::start_deck_text_backfill(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
+    spend_console::start_task(shared_state.clone());
 
     let port = settings.port;
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));

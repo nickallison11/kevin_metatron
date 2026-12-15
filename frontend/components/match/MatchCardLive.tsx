@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { MatchCard, type MatchData } from "@/components/match/MatchCard";
+import MetatronLoader from "@/components/MetatronLoader";
 
 /** The match card for the signed-in user, loaded by match id. */
 export function MatchCardLive({
@@ -31,7 +32,7 @@ export function MatchCardLive({
   }, [matchId, token]);
 
   if (error) return <p className="text-sm text-[var(--text-muted)]">{error}</p>;
-  if (!data) return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
+  if (!data) return <MetatronLoader />;
 
   return (
     <MatchCard

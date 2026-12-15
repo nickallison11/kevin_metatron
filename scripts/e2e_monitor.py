@@ -276,6 +276,10 @@ def fetch_usage_report(base_url=None, cron_secret=None):
     return r.json()
 
 
+# Usage reports per environment tag, kept for the spend section of the email.
+SPEND_REPORTS = {}
+
+
 def render_usage_report_check(lines, drifts, number, tag, base_url, cron_secret):
     """Shared body for Check 11 -- called once per environment so dev and
     production always show their own real (or genuinely zero) numbers side
@@ -284,6 +288,7 @@ def render_usage_report_check(lines, drifts, number, tag, base_url, cron_secret)
     lines.append(f"## Check {number} — Subscribers per tier + model usage (last 7 days) [{tag}]")
     try:
         report = fetch_usage_report(base_url=base_url, cron_secret=cron_secret)
+        SPEND_REPORTS[tag] = report
 
         lines.append("Subscribers by role/tier:")
         by_role = {}
@@ -1383,6 +1388,166 @@ def render_html_report(now_utc, overall_tag, dev, shared, production):
 </html>"""
 
 
+MONID_API = "https://api.monid.ai/v1"
+MONID_LOW_BALANCE_USD = 2.0
+# Filled by render_monid_check, used by the email's data enrichment section.
+MONID = {}
+
+
+def monid_spend_by_feature(db_url, days=7):
+    """Monid spend per feature from one environment's llm_usage table."""
+    if not db_url:
+        return {}
+    sql = ("SELECT COALESCE(feature, '?'), SUM(cost_usd)::float8 FROM llm_usage "
+           f"WHERE provider = 'monid' AND created_at > now() - interval '{int(days)} days' GROUP BY 1")
+    r = subprocess.run(["psql", db_url, "-qAtF", "\t", "-c", sql], capture_output=True, text=True, timeout=30)
+    out = {}
+    for row in r.stdout.splitlines():
+        if "\t" in row:
+            f, c = row.split("\t", 1)
+            out[f] = float(c or 0)
+    return out
+
+
+def render_monid_check(lines, drifts, number, tag):
+    """Check 27: Monid (LinkedIn + startup data). One account and key for
+    dev and production. Balance left, spend over the last 7 days per data
+    source (Monid's own usage report), and per feature (our llm_usage)."""
+    lines.append(f"## Check {number} — Data enrichment: Monid balance + spend [{tag}]")
+    key = os.environ.get("MONID_API_KEY") or read_env_file_value(DEV_ENV_FILE, "MONID_API_KEY")
+    if not key:
+        lines.append("- ⚠ DRIFT — no MONID_API_KEY set")
+        drifts.append("Monid: no API key")
+        lines.append("")
+        return
+    h = {"Authorization": f"Bearer {key}"}
+    try:
+        b = requests.get(f"{MONID_API}/wallet/balance", headers=h, timeout=15)
+        b.raise_for_status()
+        balance = float(b.json()["balance"]["value"])
+        MONID["balance"] = balance
+        if balance < MONID_LOW_BALANCE_USD:
+            lines.append(f"- ⚠ DRIFT — balance ${balance:.2f}, under ${MONID_LOW_BALANCE_USD:.0f}: top up at app.monid.ai/wallet")
+            drifts.append(f"Monid balance low (${balance:.2f})")
+        else:
+            lines.append(f"- balance ${balance:.2f}: ✓")
+    except Exception as e:
+        lines.append(f"- ⚠ DRIFT — balance request failed: {e}")
+        drifts.append(f"Monid balance request failed: {e}")
+    try:
+        u = requests.get(f"{MONID_API}/usage", params={"range": "7d"}, headers=h, timeout=15)
+        u.raise_for_status()
+        d = u.json()
+        MONID["runs"] = d.get("totals", {}).get("runs", 0)
+        MONID["cost"] = float(d.get("totals", {}).get("cost", 0) or 0)
+        MONID["providers"] = [(p.get("providerName") or p.get("provider"), float(p.get("cost") or 0), p.get("runs", 0))
+                              for p in d.get("providers", [])]
+        lines.append(f"- spent last 7 days: ${MONID['cost']:.2f} ({MONID['runs']} calls)")
+    except Exception as e:
+        # Monid's usage report isn't in its public docs; don't alarm if it goes.
+        lines.append(f"- note: usage report unavailable: {e}")
+    try:
+        MONID["features"] = {
+            "Dev": monid_spend_by_feature(read_env_file_value(DEV_ENV_FILE, "BACKEND_DATABASE_URL")),
+            "Production": monid_spend_by_feature(os.environ.get("BACKEND_DATABASE_URL")),
+        }
+    except Exception as e:
+        lines.append(f"- note: per-feature spend unavailable: {e}")
+    lines.append("")
+
+
+def monid_lines():
+    if not MONID:
+        return ["(Monid report unavailable)"]
+    out = []
+    if "balance" in MONID:
+        out.append(f"Balance left: ${MONID['balance']:.2f}")
+    if "cost" in MONID:
+        out.append(f"Spent, last 7 days: ${MONID['cost']:.2f} ({MONID['runs']} calls)")
+        out += [f"- {name}: ${cost:.4f} ({runs} call{'s' if runs != 1 else ''})" for name, cost, runs in sorted(MONID["providers"], key=lambda x: -x[1]) if runs]
+    for env, feats in MONID.get("features", {}).items():
+        if feats:
+            out.append(f"By feature, {env}: " + ", ".join(f"{f} ${c:.4f}" for f, c in sorted(feats.items(), key=lambda x: -x[1])))
+    return out
+
+
+def compact_spend_lines(tag):
+    """LLM spend for one environment, last 7 days: by model, by feature, total."""
+    report = SPEND_REPORTS.get(tag)
+    if report is None:
+        return ["(spend report unavailable)"]
+    # Monid (data, not AI) has its own section.
+    by_model = [r for r in report.get("spend_by_model", []) if r["provider"] != "monid"]
+    env = "Dev" if tag == "DEV" else "Production"
+    monid_feats = MONID.get("features", {}).get(env, {})
+    by_feature = []
+    for r in report.get("spend_by_feature", []):
+        c = r["cost_usd"] - monid_feats.get(r["feature"], 0)
+        if c > 0.00005:
+            by_feature.append({"feature": r["feature"], "cost_usd": c})
+    total = sum(r["cost_usd"] for r in by_model)
+    out = [f"Total: ${total:.2f}"]
+    if not by_model:
+        return out
+    out.append("By model:")
+    out += [f"- {r['provider']}/{r['model']}: ${r['cost_usd']:.4f}" for r in by_model]
+    out.append("By feature:")
+    out += [f"- {r['feature']}: ${r['cost_usd']:.4f}" for r in by_feature]
+    return out
+
+
+def build_compact_report(now_utc, dev, shared, production):
+    """Plain + HTML email: problems only (or one line if all is well), then
+    LLM spend for dev and production. Passing checks are not shown."""
+    checks = sorted(dev + shared + production, key=lambda c: c["order"])
+    problems = [c for c in checks if c["status"] == "drift"]
+    n = len(checks)
+    env = lambda c: "Dev" if c["tag"].startswith("DEV") else ("Production" if c["tag"].startswith("PRODUCTION") else "Server")
+
+    plain = [f"metatron monitor · {now_utc.strftime('%Y-%m-%d %H:%M')} UTC", ""]
+    plain.append("PROBLEMS")
+    if problems:
+        for c in problems:
+            plain.append(f"{env(c)} · {c['number']} — {c['title']}")
+            plain += [f"  {b}" for b in c["body"] if "⚠" in b]
+    else:
+        plain.append(f"All {n} checks passed (dev {len(dev)}, production {len(production)}, server {len(shared)}).")
+    spend = {"Dev": compact_spend_lines("DEV"), "Production": compact_spend_lines("PRODUCTION")}
+    for name, sl in spend.items():
+        plain += ["", f"LLM SPEND, LAST 7 DAYS — {name.upper()}"] + sl
+    plain += ["", "DATA ENRICHMENT (MONID, DEV + PRODUCTION)"] + monid_lines()
+
+    font = "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+    mono = "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;color:#4b5563;"
+    if problems:
+        rows = "".join(
+            f"<div style=\"padding:10px 0;border-bottom:1px solid #e5e7eb;\">"
+            f"<div style=\"{font}font-size:13.5px;font-weight:600;color:#991b1b;\">{_html_escape(env(c))} · {_html_escape(c['number'])} — {_html_escape(c['title'])}</div>"
+            f"<div style=\"{mono}\">{'<br>'.join(_html_escape(b) for b in c['body'] if '⚠' in b)}</div></div>"
+            for c in problems)
+    else:
+        rows = f"<div style=\"{font}font-size:14px;color:#166534;\">All {n} checks passed (dev {len(dev)}, production {len(production)}, server {len(shared)}).</div>"
+    spend_html = "".join(
+        f"<div style=\"{font}font-size:15px;font-weight:700;color:#111827;margin:22px 0 6px;\">LLM spend, last 7 days — {name}</div>"
+        f"<div style=\"{mono}\">{'<br>'.join(_html_escape(x) for x in sl)}</div>"
+        for name, sl in spend.items())
+    spend_html += (f"<div style=\"{font}font-size:15px;font-weight:700;color:#111827;margin:22px 0 6px;\">Data enrichment (Monid, dev + production)</div>"
+                   f"<div style=\"{mono}\">{'<br>'.join(_html_escape(x) for x in monid_lines())}</div>")
+    badge_bg = "#dc2626" if problems else "#16a34a"
+    badge = f"{len(problems)} PROBLEM{'S' if len(problems) != 1 else ''}" if problems else "ALL OK"
+    html = f"""<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#f3f4f6;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 0;"><tr><td align="center">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:92vw;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;"><tr><td style="padding:20px 22px;">
+<div style="{font}font-size:20px;font-weight:800;color:#111827;">metatron monitor
+<span style="display:inline-block;margin-left:10px;padding:5px 12px;border-radius:8px;background:{badge_bg};color:#ffffff;font-size:12px;font-weight:700;vertical-align:middle;">{badge}</span></div>
+<div style="{font}font-size:13px;color:#6b7280;margin:2px 0 16px;">{now_utc.strftime('%Y-%m-%d %H:%M')} UTC</div>
+{rows}
+{spend_html}
+</td></tr></table></td></tr></table></body></html>"""
+    return "\n".join(plain), html, len(problems)
+
+
 def main():
     today = datetime.date.today()
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -1440,26 +1605,8 @@ def main():
         recent_week = []
     lines.append("")
 
-    moderate_msg = (
-        "What is the typical timeline for a seed-stage fintech startup to "
-        "close a funding round after first meeting investors?"
-    )
-    deepcomplex_msg = (
-        "I'm currently preparing for my seed fundraising round and would like "
-        "your help thinking through several interconnected questions at once. "
-        "First, how many investors should I realistically plan to include in my "
-        "first outreach batch given typical response rates at the seed stage? "
-        "Second, what does a healthy response and meeting-conversion rate usually "
-        "look like for fintech founders at this stage? Third, how long should I "
-        "expect the overall process to take, from the very first investor contact "
-        "through to a signed term sheet? And finally, what are the most common "
-        "reasons seed-stage fintech deals tend to fall through during diligence?"
-    )
-    render_kevin_chat_check(lines, drifts, "9a", "DEV", DEV_BACKEND_URL,
-                             "Kevin reply, WhatsApp/Telegram path, short question (Pro)", moderate_msg,
-                             reset_first=True)
-    render_kevin_chat_check(lines, drifts, "10a", "DEV", DEV_BACKEND_URL,
-                             "Kevin reply, WhatsApp/Telegram path, long question (Pro)", deepcomplex_msg, timeout=90)
+    # Checks 9a/10a (live Kevin replies on the Pro test account) removed
+    # 2026-12-14: they cost Claude credit every day; check 20 covers keys/models.
 
     render_kevin_learning_check(lines, drifts, "11a", "DEV", DEV_BACKEND_URL)
     render_kevin_learning_check(lines, drifts, "11b", "PRODUCTION", BACKEND_URL)
@@ -1503,14 +1650,15 @@ def main():
     render_gotenberg_check(lines, drifts, "24", "SHARED — both environments")
     render_elevenlabs_check(lines, drifts, "25", "SHARED — both environments")
     render_server_basics_check(lines, drifts, "26", "SHARED — both environments")
+    render_monid_check(lines, drifts, "27", "SHARED — both environments")
 
     # ── Summary ───────────────────────────────────────────────────────────────
     tag = "DRIFT" if drifts else "OK"
     lines.append(f"## Summary: {tag}")
     lines.append(
-        "(Dev: 1a,2a,5a,9a,10a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
+        "(Dev: 1a,2a,5a,11a,12a,13a,14a,15a,16a,17a,18a,22a,23a · "
         "Production: 1b,11b,12b,13b,14b,17b,22b,23b · "
-        "Shared: 8,20,21,24,25,26. Production has no test accounts by design, "
+        "Shared: 8,20,21,24,25,26,27. Production has no test accounts by design, "
         "so account-based checks run on dev only.)"
     )
     if drifts:
@@ -1519,21 +1667,20 @@ def main():
     else:
         lines.append("- all checks pass")
 
-    body = "\n".join(lines)
-    subject = f"{today.strftime('%Y-%m-%d')} | metatron e2e monitor | {tag}"
-
-    try:
-        dev_checks, shared_checks, production_checks = parse_report_sections(lines)
-        html_body = render_html_report(now_utc, tag, dev_checks, shared_checks, production_checks)
-    except Exception as e:
-        # The plain-text body is the source of truth; a rendering bug in the
-        # HTML layer should never cost Nick the actual report.
-        print(f"HTML render failed, sending plain-text only: {e}")
-        html_body = None
+    full_body = "\n".join(lines)
+    dev_checks, shared_checks, production_checks = parse_report_sections(lines)
+    body, html_body, n_problems = build_compact_report(now_utc, dev_checks, shared_checks, production_checks)
+    if drifts and not n_problems:
+        # A drift without a ⚠ line in any check body: fall back to the full report.
+        body, html_body = full_body, None
+    state = f"{n_problems or len(drifts)} problem{'s' if (n_problems or len(drifts)) != 1 else ''}" if drifts or n_problems else "all OK"
+    subject = f"metatron: {state} · {today.strftime('%Y-%m-%d')}"
 
     if os.environ.get("E2E_DRY_RUN"):
         # Manual test runs: print the report instead of emailing it.
         print(body)
+        if os.environ.get("E2E_FULL"):
+            print(full_body)
         print(f"(dry run, not sent: {subject})")
         return
     send_report(subject, body, html_body)

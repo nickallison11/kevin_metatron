@@ -31,9 +31,11 @@ async function fetchStartups(searchParams: DirectoryParams) {
 export async function StartupDirectory({
   params,
   detailBase,
+  kevinPicks = false,
 }: {
   params: DirectoryParams;
   detailBase: string;
+  kevinPicks?: boolean;
 }) {
   const startups = await fetchStartups(params);
 
@@ -48,6 +50,7 @@ export async function StartupDirectory({
         <StartupBrowse
           startups={startups}
           detailBase={detailBase}
+          kevinPicks={kevinPicks}
         />
       </section>
     </main>

@@ -204,6 +204,31 @@ pub fn resolve(country: &str) -> Option<(&'static str, &'static str)> {
         .map(|(code, name)| (*code, *name))
 }
 
+/// The continent a country is on, as Fundable names its regions ("africa",
+/// "europe", "asia", "north-america", "south-america", "oceania").
+pub fn continent(code: &str) -> Option<&'static str> {
+    let code = code.trim().to_ascii_uppercase();
+    let in_region = |word: &str| {
+        REGIONS.iter().any(|(words, codes)| words.contains(word) && codes.split(' ').any(|c| c == code))
+    };
+    const SOUTH_AMERICA: &[&str] = &["AR", "BO", "BR", "CL", "CO", "EC", "GY", "PY", "PE", "SR", "UY", "VE"];
+    if in_region("africa") {
+        Some("africa")
+    } else if in_region("europe") {
+        Some("europe")
+    } else if in_region("asia") || in_region("middle east") {
+        Some("asia")
+    } else if SOUTH_AMERICA.contains(&code.as_str()) {
+        Some("south-america")
+    } else if in_region("north america") || in_region("latin america") {
+        Some("north-america")
+    } else if in_region("oceania") {
+        Some("oceania")
+    } else {
+        None
+    }
+}
+
 /// A case-insensitive Postgres regex for the region words that cover this
 /// country code ("Pan-African", "EMEA"...), if any.
 pub fn region_pattern(code: &str) -> Option<String> {

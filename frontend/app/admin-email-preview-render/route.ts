@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
                   angel_score: 74,
                   reason:
                     "They are a Seed-stage FinTech in your focus region, raising $500K within your ticket range.",
-                  deep_link: "/investor/deal-flow?focus=mock-1",
+                  deep_link: "/investor/startups/mock-1",
                   repeat: false,
                 },
               ],

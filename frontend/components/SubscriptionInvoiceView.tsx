@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type InvoiceDetail = {
   id: string;
@@ -109,7 +110,7 @@ export default function SubscriptionInvoiceView({
   if (!inv) {
     return (
       <div className="mx-auto max-w-lg px-5 py-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }

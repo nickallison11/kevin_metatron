@@ -7,6 +7,7 @@ import { Suspense, use, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { API_BASE } from "@/lib/api";
 import { MatchCard, type MatchData } from "@/components/match/MatchCard";
+import MetatronLoader from "@/components/MetatronLoader";
 
 function MatchPage({ id }: { id: string }) {
   const params = useSearchParams();
@@ -21,7 +22,7 @@ function MatchPage({ id }: { id: string }) {
   }, [id, query]);
 
   if (error) return <p className="text-sm text-[var(--text-muted)]">{error}</p>;
-  if (!data) return <p className="text-sm text-[var(--text-muted)]">Loading…</p>;
+  if (!data) return <MetatronLoader />;
 
   return (
     <MatchCard

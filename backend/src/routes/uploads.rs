@@ -33,7 +33,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/pitch-deck/cover", post(deck_cover))
         .route("/pitch-deck/visibility", put(set_deck_visibility))
         .route("/file/:cid", get(serve_ipfs_file))
-        .route("/logo", post(upload_logo))
+        .route("/logo", get(get_logo).post(upload_logo))
         .route("/logo/from-website", post(logo_from_website))
         .route("/icon", post(upload_icon).delete(delete_icon))
         .route("/ipfs-visibility", put(set_ipfs_visibility))
@@ -1188,6 +1188,22 @@ async fn upload_icon(
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
     Ok(Json(json!({ "icon_url": url })))
+}
+
+/// GET /uploads/logo — the signed-in user's logo and card icon, for any role
+/// (investors and connectors have no /profile to read them from).
+async fn get_logo(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let (logo_url, logo_source, icon_url): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT logo_url, logo_source, icon_url FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    Ok(Json(serde_json::json!({ "logo_url": logo_url, "logo_source": logo_source, "icon_url": icon_url })))
 }
 
 /// DELETE /uploads/icon — cards go back to the main logo.

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import SignupFlow, { type SignupRole } from "@/components/onboarding/SignupFlow";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type Role = "founder" | "investor" | "connector";
 
@@ -29,7 +30,6 @@ const ROLES: {
       "Pitch deck hosting — One link for investors, on every plan",
       "Kevin AI matching — Matched to investors by stage, sector and thesis",
       "Warm introductions — Kevin facilitates intros on your behalf. You click the button, so you have control over the intro.",
-      "Call Intelligence (Pro) — AI analysis of your investor conversations",
       "Kevin on WhatsApp, Telegram or your own AI — Ask Kevin anything about your raise",
     ],
     cta: "Get started as a Founder",
@@ -59,7 +59,6 @@ const ROLES: {
       "Match reasoning — See exactly why Kevin surfaced each founder",
       "Pitch deck access — View decks directly in the platform",
       "Intro requests — Accept or decline founder introduction requests",
-      "Call Intelligence (Pro) — AI-powered notes from investor conversations",
     ],
     cta: "Get started as an Investor",
   },
@@ -316,7 +315,7 @@ export default function HomeClient() {
     <Suspense
       fallback={
         <div className="flex min-h-[calc(100vh-72px)] items-center justify-center">
-          <p className="text-[13px] text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         </div>
       }
     >

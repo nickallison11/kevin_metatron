@@ -9,53 +9,9 @@ import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { LogoTile } from "@/components/LogoTile";
+import { YourDeals, column, type Deal } from "@/components/dashboard/YourDeals";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
-
-type Deal = {
-  id: string;
-  other_user_id: string;
-  direction: "sent" | "received";
-  status: "requested" | "connected" | "declined" | "passed";
-  requested_at: string;
-  updated_at: string;
-  name: string | null;
-  one_liner: string | null;
-  stage: string | null;
-  sector: string | null;
-  country: string | null;
-  angel_score: number | null;
-  logo_url: string | null;
-  outcome: string | null;
-  outcome_reason: string | null;
-};
-
-// What the investor told Kevin that closes a deal, and how each reads.
-const CLOSING: Record<string, string> = { investing: "Invested", passed: "Passed", declined: "Passed", poor_match: "Passed", no_meeting: "No meeting" };
-const OPEN_OUTCOME: Record<string, string> = { met: "Met", good_match: "Good fit", follow_up: "Following up", not_met_yet: "Not met yet" };
-const REASON: Record<string, string> = {
-  too_early: "too early",
-  too_late: "too late",
-  sector: "sector",
-  ticket_size: "cheque size",
-  traction: "traction",
-  team: "team",
-  geography: "geography",
-  not_now: "not now",
-};
-
-function column(d: Deal): "requested" | "connected" | "closed" {
-  if (d.status === "declined" || d.status === "passed" || (d.outcome && CLOSING[d.outcome])) return "closed";
-  return d.status === "connected" ? "connected" : "requested";
-}
-
-function dealNote(d: Deal): string {
-  const col = column(d);
-  if (col === "requested") return `Requested ${ago(d.requested_at)}`;
-  if (col === "connected") return d.outcome && OPEN_OUTCOME[d.outcome] ? OPEN_OUTCOME[d.outcome] : `Connected ${ago(d.updated_at)}`;
-  const label = d.outcome && CLOSING[d.outcome] ? CLOSING[d.outcome] : d.status === "declined" ? "Founder declined" : "You passed";
-  const why = d.outcome_reason && REASON[d.outcome_reason];
-  return why ? `${label} · ${why}` : label;
-}
+import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
 
 type Request = {
   id: string;
@@ -127,7 +83,7 @@ export default function InvestorDashboardPage() {
     const [m, ip, prof, reqs] = await Promise.all([
       get("/auth/me"),
       get("/investor-profile"),
-      get("/profile"),
+      get("/uploads/logo"),
       get("/kevin-matches/received-intros"),
     ]);
     const meRow = m as MeResponse | null;
@@ -146,6 +102,12 @@ export default function InvestorDashboardPage() {
     void load();
     void loadDeals();
   }, [load, loadDeals]);
+
+  // Links in emails and messages open one match here: /investor?match=<id>.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("match");
+    if (id) setOpenMatch(id);
+  }, []);
 
   if (loading || !token) return null;
 
@@ -176,21 +138,25 @@ export default function InvestorDashboardPage() {
             </h1>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/investor/matches?tab=requests" className={`${chip} hover:text-[var(--text)]`}>
-              <b className="text-[var(--text)]">{requests?.length ?? 0}</b> waiting on you
-            </Link>
-            <span className={chip}>
-              <b className="text-[var(--text)]">{deals ? openIntros : "…"}</b> open intros
-            </span>
-            {newMatches != null && (
-              <span className={chip}>
+            {requests && requests.length > 0 && (
+              <a href="#requests" className={`${chip} hover:text-[var(--text)]`}>
+                <b className="text-[var(--text)]">{requests.length}</b> waiting on you
+              </a>
+            )}
+            {deals && openIntros > 0 && (
+              <a href="#deals" className={`${chip} hover:text-[var(--text)]`}>
+                <b className="text-[var(--text)]">{openIntros}</b> open intros
+              </a>
+            )}
+            {newMatches != null && newMatches > 0 && (
+              <Link href="/investor/startups?mine=1" className={`${chip} hover:text-[var(--text)]`}>
                 <b className="text-[var(--text)]">{newMatches}</b> new this week
-              </span>
+              </Link>
             )}
             {rating && (
-              <span className={chip}>
+              <Link href="/investor/profile#reviews" className={`${chip} hover:text-[var(--text)]`}>
                 <b className="text-[var(--star)]">★ {rating.avg.toFixed(1)}</b> founder rating
-              </span>
+              </Link>
             )}
             {!checklist && profile && done < items.length && (
               <Link href="/investor/profile" className={`${chip} text-[var(--text)] hover:border-metatron-accent/50`}>
@@ -208,6 +174,8 @@ export default function InvestorDashboardPage() {
           </div>
         </header>
 
+        <FirmClaimCard token={token} />
+
         {checklist && me && (
           <GetStartedChecklist
             token={token}
@@ -220,14 +188,14 @@ export default function InvestorDashboardPage() {
               cta: "Set thesis",
             }}
             mainDone={thesisDone}
-            matchesHref="/investor/matches"
+            matchesHref="/investor/startups?mine=1"
             matchesTitle="See your first founders"
             connectHref="/investor/kevin"
           />
         )}
 
         {requests && requests.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section id="requests" className="flex scroll-mt-6 flex-col gap-3">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold">
               Waiting on you
@@ -235,11 +203,8 @@ export default function InvestorDashboardPage() {
                 <span className="rounded-full bg-metatron-accent px-2 py-0.5 text-[11px] font-semibold text-white">{requests.length}</span>
               )}
             </h2>
-            <Link href="/investor/matches?tab=requests" className="text-sm text-[var(--accent-fg)] hover:underline">
-              All requests
-            </Link>
           </div>
-          {requests.slice(0, 3).map((r) => {
+          {requests.map((r) => {
               const company = r.company_name || "A founder";
               return (
                 <article key={r.id} className={`${card} border-metatron-accent/40 md:flex-row md:flex-wrap md:items-center`}>
@@ -266,49 +231,11 @@ export default function InvestorDashboardPage() {
         </section>
         )}
 
-        <MatchSpotlight token={token} allHref="/investor/matches" onIntroRequested={loadDeals} onCount={setNewMatches} emptyText="Kevin brings new founders every week. Sharpen your thesis to get better picks." />
+        <MatchSpotlight token={token} allHref="/investor/startups?mine=1" onIntroRequested={loadDeals} onCount={setNewMatches} emptyText="Kevin brings new founders every week. Sharpen your thesis to get better picks." />
 
-        <section className="flex flex-col gap-3">
-          <h2 className="text-base font-semibold">Your deals</h2>
-          {!deals ? (
-            <p className="text-sm text-[var(--text-muted)]">Loading…</p>
-          ) : deals.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)]">No intros yet.</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {(
-                [
-                  ["requested", "Intro requested"],
-                  ["connected", "Connected"],
-                  ["closed", "Closed"],
-                ] as const
-              ).map(([col, title]) => {
-                const rows = deals.filter((d) => column(d) === col);
-                return (
-                  <div key={col} className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--overlay-3)] p-3">
-                    <span className={eyebrow}>
-                      {title} · {rows.length}
-                    </span>
-                    {rows.map((d) => {
-                      const nm = d.name || "Startup";
-                      return (
-                        <div key={d.id} className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
-                          <LogoTile name={nm} url={d.logo_url} size={36} />
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <Link href={`/investor/startups/${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
-                              {nm}
-                            </Link>
-                            <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{dealNote(d)}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        <div id="deals" className="scroll-mt-6">
+          <YourDeals deals={deals} base="/investor/startups/" otherSide="Founder" />
+        </div>
       </section>
       <MatchDialog
         matchId={openMatch}

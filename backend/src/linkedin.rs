@@ -1,8 +1,9 @@
-//! LinkedIn data for profiles, from a data provider (we never scrape LinkedIn
-//! ourselves). Paid accounts use Coresignal: fast, with headline and career
-//! history. Free accounts use Bright Data: cheaper and slower, often without
-//! the headline or past roles. Results are stored in `linkedin_enrichment`
-//! and refreshed after `REFRESH_DAYS`, when the links change, or when a Free
+//! LinkedIn data for profiles, from a data provider via Monid (we never
+//! scrape LinkedIn ourselves; see monid.rs). Paid accounts get the person's
+//! profile and their company's record at once. Free accounts get the profile
+//! only, as a bonus while Monid's free daily lookups last, else the next day,
+//! and never a paid lookup. Results are stored in `linkedin_enrichment` and
+//! refreshed after `REFRESH_DAYS`, when the links change, or when a Free
 //! account upgrades. What users type on metatron always wins over this data.
 
 use std::collections::HashSet;
@@ -16,14 +17,10 @@ use uuid::Uuid;
 use crate::state::AppState;
 
 const REFRESH_DAYS: i64 = 180;
-/// Coresignal profiles fetched per calendar month, at most (env CORESIGNAL_MONTHLY_LIMIT).
-const CORESIGNAL_MONTHLY_DEFAULT: i64 = 125;
-const CORESIGNAL: &str = "https://api.coresignal.com/cdapi/v2";
-const BRIGHTDATA: &str = "https://api.brightdata.com/datasets/v3";
-const BD_PEOPLE: &str = "gd_l1viktl72bvl7bjuj0";
-const BD_COMPANY: &str = "gd_l1vikfnt1wgvvqz95w";
-/// Coresignal's firewall refuses requests without a browser-like user agent.
-const USER_AGENT: &str = "metatron/1.0 (+https://metatron.id)";
+/// `linkedin_enrichment.provider`: fetched for a paid account, or for a Free
+/// one (profile only; fetched again in full after an upgrade).
+const PROVIDER: &str = "monid";
+const PROVIDER_FREE: &str = "monid-free";
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Role {
@@ -89,9 +86,11 @@ impl Person {
     }
 }
 
-/// " (2019–2024)" from "February 2019" / "February 2024".
+/// " (2019–2024)" from "February 2019" / "February 2024" or "2019-02" / "2024-02".
 pub fn years(r: &Role) -> String {
-    let y = |s: &Option<String>| s.as_deref().and_then(|s| s.split_whitespace().last()).map(str::to_string);
+    let y = |s: &Option<String>| {
+        s.as_deref().and_then(|s| s.split_whitespace().last()).and_then(|t| t.split('-').next()).map(str::to_string)
+    };
     match (y(&r.from), y(&r.to)) {
         (Some(a), Some(b)) if a == b => format!(" ({a})"),
         (Some(a), Some(b)) => format!(" ({a}–{b})"),
@@ -165,7 +164,8 @@ struct Links {
     company_url: Option<String>,
     website: Option<String>,
     has_logo: bool,
-    paid: bool,
+    /// "free", "basic" or "pro".
+    tier: String,
     stored_provider: Option<String>,
     stored_person_url: Option<String>,
     stored_company_url: Option<String>,
@@ -187,11 +187,14 @@ pub fn domain(website: &str) -> Option<String> {
     (host.contains('.') && !matches!(tld, "test" | "local" | "localhost" | "example" | "invalid")).then_some(host)
 }
 
-/// What the website lookup adds beyond the company record.
+/// What the company lookup adds beyond the company record.
 #[derive(Default)]
 struct Found {
     linkedin_url: Option<String>,
-    logo: Option<Vec<u8>>,
+    domain: Option<String>,
+    /// The name's capitals are a guess (Data Legion writes lowercase):
+    /// it is stored, but never written onto the profile.
+    name_guessed: bool,
 }
 
 async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
@@ -203,7 +206,8 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
                   NULLIF(TRIM(COALESCE(p.company_linkedin_url, '')), '') AS company_url,
                   NULLIF(TRIM(COALESCE(p.website, ip.website, cp.website, '')), '') AS website,
                   (u.logo_url IS NOT NULL AND COALESCE(u.logo_source, '') <> 'linkedin') AS has_logo,
-                  (COALESCE(u.is_basic, false) OR COALESCE(u.is_pro, false)) AS paid,
+                  CASE WHEN COALESCE(u.is_pro, false) THEN 'pro'
+                       WHEN COALESCE(u.is_basic, false) THEN 'basic' ELSE 'free' END AS tier,
                   le.provider AS stored_provider, le.person_url AS stored_person_url,
                   le.company_url AS stored_company_url, le.website AS stored_website,
                   le.fetched_at > NOW() - make_interval(days => $2::int) AS fresh,
@@ -223,13 +227,17 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let Some(l) = l else { return Ok(()) };
     apply_name(state, user_id).await;
+    if env_key("MONID_API_KEY").is_none() {
+        return Ok(());
+    }
+    let paid = l.tier != "free";
     let person_slug = l.person_url.as_deref().and_then(|u| slug(u, "in"));
-    let company_slug = l.company_url.as_deref().and_then(|u| slug(u, "company"));
+    // Company data is a paid lookup: paid accounts only.
+    let company_slug = if paid { l.company_url.as_deref().and_then(|u| slug(u, "company")) } else { None };
     // Without a company LinkedIn link, the company is looked up by website.
-    let site = if company_slug.is_none() { l.website.as_deref().and_then(domain) } else { None };
-    // Last resort: the company's exact name in its country, when exactly one
-    // company matches.
-    let by_name = if company_slug.is_none() && site.is_none() && !l.name_looked_up {
+    let site = if paid && company_slug.is_none() { l.website.as_deref().and_then(domain) } else { None };
+    // Last resort: the company's exact name in its country, when it matches.
+    let by_name = if paid && company_slug.is_none() && site.is_none() && !l.name_looked_up {
         match (&l.name, l.country.as_deref().and_then(crate::countries::resolve)) {
             (Some(n), Some((_, country))) if n.chars().count() >= 3 => Some((n.clone(), country.to_string())),
             _ => None,
@@ -241,34 +249,23 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         return Ok(());
     }
 
-    let cs_key = env_key("CORESIGNAL_API_KEY");
-    let bd_key = env_key("BRIGHTDATA_API_KEY");
-    let cs_ok = cs_key.is_some() && coresignal_room(state).await;
-    let mut provider = if l.paid && cs_ok {
-        "coresignal"
-    } else if bd_key.is_some() {
-        "brightdata"
-    } else if cs_ok && (site.is_some() || by_name.is_some()) {
-        "coresignal"
-    } else {
-        return Ok(());
-    };
-    // Paid accounts without Coresignal room fall back to Bright Data, but
-    // never replace better data already stored.
+    // Data fetched for a Free account ("monid-free": no company lookup) is
+    // fetched again in full once the account pays; older providers' data is
+    // replaced when it goes stale or the links change.
+    let provider = if paid { PROVIDER } else { PROVIDER_FREE };
     let same_links = l.stored_person_url == l.person_url
-        && (l.stored_company_url == l.company_url || company_slug.is_none())
+        && (l.stored_company_url == l.company_url || l.company_url.is_none())
         && l.stored_website == l.website;
-    let upgrade = provider == "coresignal" && l.stored_provider.as_deref() == Some("brightdata") && l.paid;
+    let upgrade = paid && matches!(l.stored_provider.as_deref(), Some(PROVIDER_FREE) | Some("brightdata"));
     if same_links && l.fresh == Some(true) && !upgrade {
         return Ok(());
     }
     if l.tried_recently == Some(true) && same_links && !upgrade {
         return Ok(());
     }
-    if provider == "brightdata" && same_links && l.stored_provider.as_deref() == Some("coresignal") && l.fresh == Some(true) {
-        return Ok(());
-    }
-
+    // Free accounts only get a free lookup: none left today means tomorrow
+    // (attempted_at makes the next try wait a day).
+    let free_left = crate::monid::free_profile_left(state, !paid).await;
     let _ = sqlx::query(
         r#"INSERT INTO linkedin_enrichment (user_id, provider, attempted_at) VALUES ($1, $2, NOW())
            ON CONFLICT (user_id) DO UPDATE SET attempted_at = NOW()"#,
@@ -277,50 +274,58 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     .bind(provider)
     .execute(&state.db)
     .await;
+    if !paid && !free_left {
+        tracing::info!("linkedin enrichment {user_id}: no free lookup left today, retried tomorrow");
+        return Ok(());
+    }
 
-    let (mut person, mut company) = (None, None);
-    let mut found = Found::default();
-    // Website lookup (Coresignal only; Bright Data needs a LinkedIn link).
-    if let (Some(site), true) = (&site, cs_ok) {
-        if let Some((c, f)) = coresignal_by_website(state, cs_key.as_deref().unwrap_or_default(), site).await {
-            company = Some(c);
-            found = f;
+    let who = crate::monid::For { user: None, role: Some(&l.role), tier: Some(&l.tier), feature: "linkedin" };
+    let mut person = None;
+    if let (Some(u), Some(_)) = (&l.person_url, &person_slug) {
+        if free_left {
+            let (p, e) = crate::monid::FREE_PROFILE;
+            person = crate::monid::run(state, p, e, json!({ "url": u }), who).await.ok().map(|v| sft_person(&v));
+        }
+        if person.is_none() && paid {
+            person = crate::monid::run(state, "datalegion", "/person/enrich/base/no-pii", json!({ "social_url": u }), who)
+                .await
+                .ok()
+                .and_then(|v| v["matches"].get(0).map(dl_person));
         }
     }
-    if let (Some((name, country)), true) = (&by_name, cs_ok) {
+    // Spellings we know: the LinkedIn profile's company, then the user's own.
+    let known: Vec<String> = person.as_ref().and_then(|p| p.current_company.clone()).into_iter().chain(l.name.clone()).collect();
+    let (mut company, mut found) = (None, Found::default());
+    let company_input = if let Some(u) = &l.company_url.as_ref().filter(|_| company_slug.is_some()) {
+        Some(json!({ "social_url": u }))
+    } else {
+        site.as_ref().map(|d| json!({ "domain": d }))
+    };
+    if let Some(input) = company_input {
+        if let Ok(v) = crate::monid::run(state, "datalegion", "/company/enrich/base", input, who).await {
+            if let Some(m) = v["matches"].get(0) {
+                let (c, f) = dl_company(m, &known);
+                company = Some(c);
+                found = f;
+            }
+        }
+    }
+    if let Some((name, country)) = &by_name {
         let _ = sqlx::query("UPDATE linkedin_enrichment SET name_lookup_at = NOW() WHERE user_id = $1")
             .bind(user_id)
             .execute(&state.db)
             .await;
-        if let Some((c, f)) = coresignal_by_name(state, cs_key.as_deref().unwrap_or_default(), name, country).await {
-            company = Some(c);
-            found = f;
+        let input = json!({ "name": name, "min_confidence": "high" });
+        if let Ok(v) = crate::monid::run(state, "datalegion", "/company/enrich/base", input, who).await {
+            // Only the same name, in the same country.
+            if let Some(m) = v["matches"].get(0).filter(|m| same_company(m, name, country)) {
+                let (c, f) = dl_company(m, std::slice::from_ref(name));
+                company = Some(c);
+                found = f;
+            } else {
+                tracing::info!("company name lookup {name} / {country}: no exact match");
+            }
         }
-    }
-    if provider == "coresignal" {
-        let key = cs_key.as_deref().unwrap_or_default();
-        if let Some(s) = &person_slug {
-            person = coresignal_person(state, key, s).await;
-        }
-        if let Some(s) = &company_slug {
-            company = coresignal_company(state, key, s).await;
-        }
-        if person.is_none() && company.is_none() && bd_key.is_some() && (person_slug.is_some() || company_slug.is_some()) {
-            provider = "brightdata";
-        }
-    }
-    if provider == "brightdata" {
-        let key = bd_key.as_deref().unwrap_or_default();
-        if let (Some(u), Some(_)) = (&l.person_url, &person_slug) {
-            person = brightdata(state, key, BD_PEOPLE, u).await.map(|v| bd_person(&v));
-        }
-        if let (Some(u), Some(_)) = (&l.company_url, &company_slug) {
-            company = brightdata(state, key, BD_COMPANY, u).await.map(|v| bd_company(&v));
-        }
-    }
-    if company.is_some() && (site.is_some() || by_name.is_some()) && person.is_none() && provider == "brightdata" {
-        // Only the website lookup found anything: that came from Coresignal.
-        provider = "coresignal";
     }
 
     // Stored even when nothing was found, so a wrong link isn't retried
@@ -357,24 +362,21 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         .execute(&state.db)
         .await;
     }
-    // The company logo becomes the profile logo when there is none.
-    if !l.has_logo && company.is_some() {
-        let bytes = match found.logo.take() {
-            Some(b) => Some(b),
-            None => match company.as_ref().and_then(|c| c.logo.clone()) {
-                Some(url) => download(state, &url).await,
-                None => None,
-            },
-        };
-        if let Some(bytes) = bytes {
-            if let Some((ext, mime)) = crate::net::sniff_image(&bytes).filter(|(ext, _)| *ext != "ico") {
-                if let Err((_, e)) =
-                    crate::routes::uploads::store_logo(state, user_id, bytes, ext, mime, "linkedin").await
-                {
+    // No logo yet: the company website's logo (Data Legion has no images).
+    if !l.has_logo {
+        if let Some(d) = found.domain.as_deref().or(site.as_deref()) {
+            if let Ok((bytes, ext, mime)) = crate::logo::find_logo(&format!("https://{d}")).await.map_err(|_| ()).and_then(|r| if r.1 == "ico" { Err(()) } else { Ok(r) }) {
+                if let Err((_, e)) = crate::routes::uploads::store_logo(state, user_id, bytes, ext, mime, "linkedin").await {
                     tracing::warn!("linkedin logo {user_id}: {e}");
                 }
             }
         }
+    }
+    if found.name_guessed {
+        let _ = sqlx::query("UPDATE linkedin_enrichment SET name_applied_at = NOW() WHERE user_id = $1 AND name_applied_at IS NULL")
+            .bind(user_id)
+            .execute(&state.db)
+            .await;
     }
     apply_name(state, user_id).await;
     // The match card's notes are rewritten with the new facts.
@@ -402,12 +404,13 @@ async fn apply_name(state: &AppState, user_id: Uuid) {
     .flatten()
     .flatten();
     let Some(name) = name else { return };
-    let _ = sqlx::query("UPDATE profiles SET company_name = $2, updated_at = NOW() WHERE user_id = $1 AND company_name IS DISTINCT FROM $2")
+    // A name that differs only in case keeps the user's spelling ("metatron Labs").
+    let _ = sqlx::query("UPDATE profiles SET company_name = $2, updated_at = NOW() WHERE user_id = $1 AND LOWER(COALESCE(company_name, '')) <> LOWER($2)")
         .bind(user_id)
         .bind(&name)
         .execute(&state.db)
         .await;
-    let _ = sqlx::query("UPDATE investor_profiles SET firm_name = $2, updated_at = NOW() WHERE user_id = $1 AND firm_name IS DISTINCT FROM $2")
+    let _ = sqlx::query("UPDATE investor_profiles SET firm_name = $2, updated_at = NOW() WHERE user_id = $1 AND LOWER(COALESCE(firm_name, '')) <> LOWER($2)")
         .bind(user_id)
         .bind(&name)
         .execute(&state.db)
@@ -418,230 +421,53 @@ async fn apply_name(state: &AppState, user_id: Uuid) {
         .await;
 }
 
-async fn download(state: &AppState, url: &str) -> Option<Vec<u8>> {
-    let r = state.http_client.get(url).timeout(Duration::from_secs(20)).send().await.ok()?;
-    if !r.status().is_success() {
-        return None;
-    }
-    let b = r.bytes().await.ok()?;
-    (b.len() <= 2 * 1024 * 1024).then(|| b.to_vec())
-}
-
-/// Company by website (Coresignal multi-source, 20 credits): the record plus
-/// its LinkedIn and X links and the logo image.
-async fn coresignal_by_website(state: &AppState, key: &str, site: &str) -> Option<(Company, Found)> {
-    let d = coresignal_get(state, key, &format!("/company_multi_source/enrich?website={}", urlencoding::encode(site))).await?;
-    Some(parse_multi(&d))
-}
-
-/// Company by exact name in a country: free search, then one record (20
-/// credits) only when exactly one company matches.
-async fn coresignal_by_name(state: &AppState, key: &str, name: &str, country: &str) -> Option<(Company, Found)> {
-    let body = json!({"query": {"bool": {"must": [
-        {"match_phrase": {"company_name": name}},
-        {"match_phrase": {"hq_country": country}}
-    ]}}});
-    let resp = state
-        .http_client
-        .post(format!("{CORESIGNAL}/company_multi_source/search/es_dsl"))
-        .header("apikey", key)
-        .header("user-agent", USER_AGENT)
-        .json(&body)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .ok()?;
-    let ids: Vec<i64> = resp.json().await.ok()?;
-    let [id] = ids.as_slice() else {
-        tracing::info!("coresignal name search {name} / {country}: {} matches", ids.len());
-        return None;
-    };
-    let d = coresignal_get(state, key, &format!("/company_multi_source/collect/{id}")).await?;
-    // match_phrase also matches longer names ("EDiA Solutions"): keep exact names only.
-    let got = d["company_name"].as_str().unwrap_or_default();
-    let norm = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    if norm(got) != norm(name) && !d["company_name_alias"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str().is_some_and(|v| norm(v) == norm(name)))) {
-        tracing::info!("coresignal name search {name}: found {got}, not the same name");
-        return None;
-    }
-    Some(parse_multi(&d))
-}
-
-fn parse_multi(d: &Value) -> (Company, Found) {
-    use base64::Engine;
-    let logo = d["company_logo"]
-        .as_str()
-        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
-        .filter(|b| !b.is_empty() && b.len() <= 2 * 1024 * 1024);
-    let company = Company {
-        name: s(&d["company_name"]),
-        description: s(&d["description"]),
-        industry: s(&d["industry"]),
-        size: s(&d["size_range"]),
-        founded: d["founded_year"].as_i64().or_else(|| d["founded_year"].as_str().and_then(|x| x.trim().parse().ok())),
-        hq: s(&d["hq_location"]).or_else(|| s(&d["hq_country"])),
-        logo: s(&d["company_logo_url"]),
-        website: s(&d["website"]),
-        followers: d["followers_count_linkedin"].as_i64(),
-    };
-    let found = Found {
-        linkedin_url: s(&d["linkedin_url"]).or_else(|| s(&d["canonical_linkedin_url"])),
-        logo,
-    };
-    (company, found)
-}
-
-fn env_key(name: &str) -> Option<String> {
+pub(crate) fn env_key(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
-}
-
-async fn coresignal_room(state: &AppState) -> bool {
-    let limit = std::env::var("CORESIGNAL_MONTHLY_LIMIT")
-        .ok()
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .unwrap_or(CORESIGNAL_MONTHLY_DEFAULT);
-    let used: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM linkedin_enrichment WHERE provider = 'coresignal' AND fetched_at >= date_trunc('month', NOW())",
-    )
-    .fetch_one(&state.db)
-    .await
-    .unwrap_or(i64::MAX);
-    used < limit
 }
 
 fn s(v: &Value) -> Option<String> {
     v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-async fn coresignal_get(state: &AppState, key: &str, path: &str) -> Option<Value> {
-    let resp = state
-        .http_client
-        .get(format!("{CORESIGNAL}{path}"))
-        .header("apikey", key)
-        .header("accept", "application/json")
-        .header("user-agent", USER_AGENT)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        tracing::info!("coresignal {path}: {}", resp.status());
-        return None;
-    }
-    resp.json().await.ok()
+/// Data Legion text is `{"cleaned": "..."}`, all lowercase.
+fn cleaned(v: &Value) -> Option<String> {
+    s(&v["cleaned"]).or_else(|| s(v))
 }
 
-async fn coresignal_person(state: &AppState, key: &str, slug: &str) -> Option<Person> {
-    let d = coresignal_get(state, key, &format!("/employee_base/collect/{}", urlencoding::encode(slug))).await?;
-    let mut exp: Vec<&Value> = d["experience"]
-        .as_array()
-        .map(|a| a.iter().filter(|e| e["deleted"].as_i64().unwrap_or(0) == 0).collect())
-        .unwrap_or_default();
-    exp.sort_by_key(|e| e["order_in_profile"].as_i64().unwrap_or(i64::MAX));
-    let roles: Vec<Role> = exp
-        .iter()
-        .filter_map(|e| {
-            Some(Role {
-                title: s(&e["title"])?,
-                company: s(&e["company_name"])?,
-                from: s(&e["date_from"]),
-                to: s(&e["date_to"]),
-            })
-        })
-        .take(12)
-        .collect();
-    let education = d["education"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter(|e| e["deleted"].as_i64().unwrap_or(0) == 0)
-                .filter_map(|e| s(&e["institution"]))
-                .take(4)
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(Person {
-        name: s(&d["full_name"]),
-        headline: s(&d["headline"]),
-        about: s(&d["summary"]),
-        location: s(&d["location"]),
-        photo: s(&d["profile_photo_url"]),
-        followers: d["follower_count"].as_i64(),
-        current_company: roles.iter().find(|r| r.to.is_none()).map(|r| r.company.clone()),
-        roles,
-        education,
-    })
-}
-
-async fn coresignal_company(state: &AppState, key: &str, slug: &str) -> Option<Company> {
-    let d = coresignal_get(state, key, &format!("/company_base/collect/{}", urlencoding::encode(slug))).await?;
-    Some(Company {
-        name: s(&d["name"]),
-        description: s(&d["description"]),
-        industry: s(&d["industry"]),
-        size: s(&d["size"]),
-        founded: d["founded"].as_i64().or_else(|| d["founded"].as_str().and_then(|x| x.trim().parse().ok())),
-        hq: s(&d["headquarters_new_address"]).or_else(|| s(&d["headquarters_country_parsed"])),
-        logo: s(&d["logo_url"]),
-        website: s(&d["website"]),
-        followers: d["followers"].as_i64(),
-    })
-}
-
-/// One Bright Data record: trigger a collection, wait for it (people take
-/// about a minute), then read it.
-async fn brightdata(state: &AppState, key: &str, dataset: &str, url: &str) -> Option<Value> {
-    let auth = format!("Bearer {key}");
-    let trig: Value = state
-        .http_client
-        .post(format!("{BRIGHTDATA}/trigger?dataset_id={dataset}&format=json"))
-        .header("authorization", &auth)
-        .json(&json!([{ "url": url }]))
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let Some(sid) = trig["snapshot_id"].as_str().map(str::to_string) else {
-        tracing::info!("brightdata trigger: {trig}");
-        return None;
-    };
-    for _ in 0..36 {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        let p: Value = state
-            .http_client
-            .get(format!("{BRIGHTDATA}/progress/{sid}"))
-            .header("authorization", &auth)
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        match p["status"].as_str() {
-            Some("ready") => break,
-            Some("failed") => return None,
-            _ => {}
+/// "eliminating asymmetry. globally" -> "Eliminating asymmetry. Globally".
+fn sentence_case(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut up = true;
+    for c in t.chars() {
+        if up && c.is_alphabetic() {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+        if matches!(c, '.' | '!' | '?' | '\n') {
+            up = true;
         }
     }
-    let v: Value = state
-        .http_client
-        .get(format!("{BRIGHTDATA}/snapshot/{sid}?format=json"))
-        .header("authorization", &auth)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let rec = v.as_array().and_then(|a| a.first()).cloned().unwrap_or(v);
-    (rec.is_object() && rec.get("error").is_none() && rec.get("name").is_some()).then_some(rec)
+    out
 }
 
-fn bd_person(d: &Value) -> Person {
+/// "metatron labs" -> "Metatron Labs"; "cape town" -> "Cape Town".
+fn title_case(t: &str) -> String {
+    t.split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The free tool's profile (`/free/linkedin/enrich`).
+fn sft_person(d: &Value) -> Person {
     let roles: Vec<Role> = d["experience"]
         .as_array()
         .map(|a| {
@@ -650,8 +476,8 @@ fn bd_person(d: &Value) -> Person {
                     Some(Role {
                         title: s(&e["title"])?,
                         company: s(&e["company"])?,
-                        from: s(&e["start_date"]),
-                        to: s(&e["end_date"]).filter(|t| !t.eq_ignore_ascii_case("present")),
+                        from: s(&e["startDate"]),
+                        to: s(&e["endDate"]),
                     })
                 })
                 .take(12)
@@ -660,32 +486,93 @@ fn bd_person(d: &Value) -> Person {
         .unwrap_or_default();
     Person {
         name: s(&d["name"]),
-        headline: s(&d["position"]),
-        about: s(&d["about"]),
-        location: s(&d["city"]).or_else(|| s(&d["country_code"])),
-        photo: s(&d["avatar"]).filter(|_| !d["default_avatar"].as_bool().unwrap_or(false)),
+        headline: s(&d["headline"]),
+        about: s(&d["bio"]),
+        location: s(&d["location"]),
+        photo: s(&d["avatarUrl"]),
         followers: d["followers"].as_i64(),
-        current_company: s(&d["current_company_name"]).or_else(|| s(&d["current_company"]["name"])),
+        current_company: s(&d["company"]).or_else(|| roles.iter().find(|r| r.to.is_none()).map(|r| r.company.clone())),
         roles,
         education: d["education"]
             .as_array()
-            .map(|a| a.iter().filter_map(|e| s(&e["title"])).take(4).collect())
+            .map(|a| a.iter().filter_map(|e| s(&e["school"])).take(4).collect())
             .unwrap_or_default(),
     }
 }
 
-fn bd_company(d: &Value) -> Company {
-    Company {
-        name: s(&d["name"]),
-        description: s(&d["about"]).or_else(|| s(&d["description"])),
-        industry: s(&d["industries"]),
-        size: s(&d["company_size"]),
-        founded: d["founded"].as_i64(),
-        hq: s(&d["headquarters"]),
-        logo: s(&d["logo"]),
-        website: s(&d["website"]),
-        followers: d["followers"].as_i64(),
+/// Data Legion's person record (paid fallback): older than the free tool's
+/// and lowercase, so names are title-cased and the bio sentence-cased.
+fn dl_person(m: &Value) -> Person {
+    let d = if m["person"].is_object() { &m["person"] } else { m };
+    let roles: Vec<Role> = d["experience"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    Some(Role {
+                        title: title_case(&cleaned(&e["title"])?),
+                        company: title_case(&cleaned(&e["organization"]["name"])?),
+                        from: s(&e["start_date"]),
+                        to: s(&e["end_date"]).filter(|_| !e["current"].as_bool().unwrap_or(false)),
+                    })
+                })
+                .take(12)
+                .collect()
+        })
+        .unwrap_or_default();
+    Person {
+        name: s(&d["full_name"]).map(|n| title_case(&n)),
+        headline: cleaned(&d["headline"]).map(|h| sentence_case(&h)),
+        about: cleaned(&d["summary"]).map(|h| sentence_case(&h)),
+        location: None,
+        photo: None,
+        followers: None,
+        current_company: s(&d["company_name"]).map(|n| title_case(&n)),
+        roles,
+        education: d["education"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| cleaned(&e["organization"]["name"]).map(|n| title_case(&n))).take(4).collect())
+            .unwrap_or_default(),
     }
+}
+
+/// Data Legion's company record. `known` holds names as the user or their
+/// LinkedIn profile writes them: used when it is the same name, so "metatron
+/// Labs" isn't turned into "Metatron Labs".
+fn dl_company(m: &Value, known: &[String]) -> (Company, Found) {
+    let d = if m["company"].is_object() { &m["company"] } else { m };
+    let raw = cleaned(&d["name"]);
+    let same = raw.as_deref().and_then(|r| known.iter().map(|k| k.trim()).find(|k| r.eq_ignore_ascii_case(k)));
+    let name_guessed = same.is_none();
+    let name = same.map(str::to_string).or_else(|| raw.as_deref().map(title_case));
+    let loc = d["locations"].as_array().and_then(|a| a.iter().find(|l| l["primary"].as_bool().unwrap_or(false)).or(a.first()));
+    let hq = loc.map(|l| {
+        [s(&l["city"]), s(&l["country"])].into_iter().flatten().map(|x| title_case(&x)).collect::<Vec<_>>().join(", ")
+    });
+    let domain = s(&d["domain"]).or_else(|| d["domains"].get(0).and_then(|x| s(&x["domain"])));
+    let company = Company {
+        name,
+        description: cleaned(&d["description"]).or_else(|| cleaned(&d["headline"])).map(|t| sentence_case(&t)),
+        industry: s(&d["industry"]).map(|i| sentence_case(&i)),
+        size: s(&d["size"]).map(|x| format!("{x} employees")),
+        founded: d["founded"].as_i64(),
+        hq: hq.filter(|h| !h.is_empty()),
+        logo: None,
+        website: domain.as_ref().map(|x| format!("https://{x}")),
+        followers: None,
+    };
+    (company, Found { linkedin_url: s(&d["linkedin_url"]), domain, name_guessed })
+}
+
+/// The name lookup's match is kept only for the same name in the same country.
+fn same_company(m: &Value, name: &str, country: &str) -> bool {
+    let d = if m["company"].is_object() { &m["company"] } else { m };
+    let norm = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let same_name = cleaned(&d["name"]).is_some_and(|n| norm(&n) == norm(name));
+    let in_country = d["locations"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|l| s(&l["country"]).is_some_and(|c| c.eq_ignore_ascii_case(country))));
+    same_name && in_country
 }
 
 #[cfg(test)]
@@ -700,6 +587,42 @@ mod tests {
         assert_eq!(slug("https://www.linkedin.com/company/x", "in"), None);
         assert_eq!(domain("https://www.tlcomcapital.com/about").as_deref(), Some("tlcomcapital.com"));
         assert_eq!(domain("https://lumiform.test"), None);
+    }
+
+    #[test]
+    fn reads_free_profile() {
+        let d = json!({"name": "Nick Allison", "headline": "Founder at metatron Labs", "company": "metatron Labs",
+            "followers": 1341, "bio": "Working on it.",
+            "experience": [{"title": "Founder", "company": "metatron Labs", "startDate": "2021-12", "endDate": null},
+                           {"title": "Tech Consultant", "company": "Alkebulan Health", "startDate": "2020-01", "endDate": "2024-02"}],
+            "education": [{"school": "St John's College", "degree": null}]});
+        let p = sft_person(&d);
+        assert_eq!(p.current_company.as_deref(), Some("metatron Labs"));
+        assert_eq!(p.education, vec!["St John's College".to_string()]);
+        assert_eq!(years(&p.roles[1]), " (2020–2024)");
+        assert_eq!(p.summary().as_deref(), Some("Founder at metatron Labs | before: Tech Consultant, Alkebulan Health (2020–2024)"));
+    }
+
+    #[test]
+    fn reads_company_record() {
+        let m = json!({"company": {"name": {"cleaned": "metatron labs"}, "industry": "software development", "size": "1-10",
+            "founded": 2021, "description": {"cleaned": "eliminating information asymmetry. globally"},
+            "domains": [{"domain": "metatron.id"}], "linkedin_url": "https://www.linkedin.com/company/metatron-labs",
+            "locations": [{"city": "linz", "country": "austria", "primary": true}]}});
+        let (c, f) = dl_company(&m, &["Other".into(), "metatron Labs".into()]);
+        assert_eq!(c.name.as_deref(), Some("metatron Labs"));
+        assert_eq!(c.description.as_deref(), Some("Eliminating information asymmetry. Globally"));
+        assert_eq!(c.industry.as_deref(), Some("Software development"));
+        assert_eq!(c.hq.as_deref(), Some("Linz, Austria"));
+        assert_eq!(c.size.as_deref(), Some("1-10 employees"));
+        assert_eq!(f.domain.as_deref(), Some("metatron.id"));
+        assert!(!f.name_guessed);
+        let (c2, f2) = dl_company(&m, &[]);
+        assert_eq!(c2.name.as_deref(), Some("Metatron Labs"));
+        assert!(f2.name_guessed);
+        assert!(same_company(&m, "Metatron Labs", "Austria"));
+        assert!(!same_company(&m, "Metatron Labs", "Kenya"));
+        assert!(!same_company(&m, "Metatron", "Austria"));
     }
 
     #[test]

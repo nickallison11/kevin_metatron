@@ -11,6 +11,8 @@ export const dynamic = "force-dynamic";
 
 const UPSTREAM = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const DROP_REQUEST = new Set(["host", "connection", "content-length", "accept-encoding", "origin", "referer"]);
+/** The API only reads the sign-in cookie from allowed origins; localhost:3000 is one. */
+const ORIGIN = "http://localhost:3000";
 const DROP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie"]);
 
 /** Moves the API's cookie onto this host: /auth -> /dev-api/auth, no Secure (plain http on the LAN), no Domain. */
@@ -34,6 +36,7 @@ async function pass(req: NextRequest, { params }: { params: Promise<{ path: stri
   req.headers.forEach((v, k) => {
     if (!DROP_REQUEST.has(k.toLowerCase())) headers.set(k, v);
   });
+  headers.set("origin", ORIGIN);
   const hasBody = !["GET", "HEAD"].includes(req.method);
   const res = await fetch(url, {
     method: req.method,

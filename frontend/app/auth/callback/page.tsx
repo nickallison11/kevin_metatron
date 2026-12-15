@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import { setAccessToken } from "@/lib/tokenStore";
+import { finishClaim } from "@/lib/claim";
 import { takeAfterLogin } from "@/lib/afterLogin";
 
 function decodeRoleFromJwt(token: string): string | null {
@@ -68,7 +69,8 @@ function OAuthCallbackContent() {
       return;
     }
 
-    router.replace(takeAfterLogin() ?? dashboardPathForRole(role));
+    // Signed in to an account they already had from an intro page's claim.
+    void finishClaim(token).then((refused) => router.replace(refused ?? takeAfterLogin() ?? dashboardPathForRole(role)));
   }, [router, searchParams]);
 
   return (

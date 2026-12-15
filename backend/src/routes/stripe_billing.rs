@@ -201,6 +201,9 @@ async fn create_checkout(
             ("customer", customer_id),
             ("line_items[0][price]", price_id),
             ("line_items[0][quantity]", "1".into()),
+            // Charge the currency the user picked, at our own EUR/USD price:
+            // no Stripe conversion (it added 4% and showed €9.67 for $9.99).
+            ("adaptive_pricing[enabled]", "false".into()),
             ("client_reference_id", user.id.to_string()),
             ("subscription_data[metadata][user_id]", user.id.to_string()),
             ("success_url", success_url),
@@ -592,13 +595,11 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
             let mut items = vec![per_week(limit, "founder"), messages];
             if paid {
                 items.push("Strong-match alerts".to_string());
-                items.push("Unlimited investment memos".to_string());
-            } else {
-                items.push("3 investment memos a month".to_string());
+                items.push("Startups outside metatron, found by Kevin".to_string());
             }
             items.push(search_results(plan));
-            if plan == "pro" {
-                items.push("Call Intelligence".to_string());
+            if paid {
+                items.push("Kevin fills in your profile from your website or LinkedIn".to_string());
             }
             items
         }
@@ -614,11 +615,8 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 items.push("Strong-match alerts".to_string());
             }
             items.push(search_results(plan));
-            if plan == "pro" {
-                items.push("Call Intelligence".to_string());
-            }
             if paid {
-                items.push("Kevin imports your deck into your profile".to_string());
+                items.push("Kevin fills in your profile from your deck, website or LinkedIn".to_string());
                 items.push("Full Angel Score breakdown".to_string());
             }
             items

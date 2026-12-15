@@ -14,6 +14,7 @@ import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
 import WebsiteFill, { type FoundValue } from "@/components/profile/WebsiteFill";
+import MetatronLoader from "@/components/MetatronLoader";
 
 type TeamMember = { name: string; role: string; linkedin: string };
 
@@ -82,7 +83,7 @@ export default function InvestorProfilePage() {
 
   const loadLogo = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/profile`, { headers: authHeaders(token) }).catch(() => null);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { headers: authHeaders(token) }).catch(() => null);
     if (res?.ok) {
       const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null; icon_url?: string | null };
       setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null, icon: d.icon_url ?? null });
@@ -254,7 +255,7 @@ export default function InvestorProfilePage() {
   if (loading) {
     return (
       <main className="min-w-0 flex-1 p-6 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </main>
     );
   }
@@ -476,7 +477,11 @@ export default function InvestorProfilePage() {
                 </div>
               )}
             </ProfileSection>
-          {me?.id && <InvestorReviewsCard token={token} userId={me.id} />}
+          {me?.id && (
+            <div id="reviews" className="scroll-mt-6">
+              <InvestorReviewsCard token={token} userId={me.id} />
+            </div>
+          )}
           </div>
           <div className="flex min-w-0 flex-col gap-5">
           {score && (

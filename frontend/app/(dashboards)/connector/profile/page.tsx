@@ -8,6 +8,7 @@ import { COUNTRIES } from "@/lib/countries";
 import { useAuth } from "@/lib/auth";
 import { LogoCard } from "@/components/profile/LogoCard";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import MetatronLoader from "@/components/MetatronLoader";
 
 const SPECIALITIES = ["VC Network", "Angel Network", "Accelerator", "Corporate VC", "Ecosystem Partner", "Family Office", "Other"] as const;
 
@@ -50,7 +51,7 @@ export default function ConnectorProfilePage() {
 
   const loadLogo = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/profile`, { headers: authHeaders(token) }).catch(() => null);
+    const res = await fetch(`${API_BASE}/uploads/logo`, { headers: authHeaders(token) }).catch(() => null);
     if (res?.ok) {
       const d = (await res.json()) as { logo_url?: string | null; logo_source?: string | null };
       setLogo({ url: d.logo_url ?? null, source: d.logo_source ?? null });
@@ -117,7 +118,7 @@ export default function ConnectorProfilePage() {
   if (loading) {
     return (
       <main className="min-w-0 flex-1 p-6 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </main>
     );
   }

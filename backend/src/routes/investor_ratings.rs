@@ -67,9 +67,26 @@ pub struct InvestorReview {
     pub would_pitch_again: bool,
     pub comment: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
-    /// "Verified founder · Seed · FinTech" — the reviewer's name is never shown.
+    /// "metatron · Founder" when the reviewer chose to show their name,
+    /// otherwise "Verified founder · Seed · FinTech".
     pub reviewer_label: String,
     pub is_mine: bool,
+    pub show_name: bool,
+}
+
+/// What metatron found on LinkedIn about the investor and their firm.
+#[derive(Serialize, Default)]
+pub struct PublicLinkedIn {
+    pub person_name: Option<String>,
+    pub headline: Option<String>,
+    /// Past roles: "Partner, Acme Ventures (2019–2024)".
+    pub career: Vec<String>,
+    pub firm_industry: Option<String>,
+    pub firm_size: Option<String>,
+    pub firm_founded: Option<i64>,
+    pub firm_hq: Option<String>,
+    pub person_url: Option<String>,
+    pub company_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -85,6 +102,10 @@ pub struct InvestorDetail {
     pub intro_requested: bool,
     /// Profile completeness; breakdown only for Basic/Pro viewers (and the investor).
     pub investor_score: Option<crate::investor_score::InvestorScore>,
+    pub linkedin: Option<PublicLinkedIn>,
+    /// For a founder viewer: how their review reads with their name shown, and hidden.
+    pub named_label: Option<String>,
+    pub hidden_label: Option<String>,
 }
 
 /// A founder may review an investor once they've actually connected: an
@@ -139,10 +160,12 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
     let reviews = sqlx::query_as::<_, InvestorReview>(
         r#"SELECT r.id, r.overall_stars, r.responded_fast, r.useful_feedback, r.founder_friendly,
                   r.would_pitch_again, r.comment, r.created_at,
-                  CONCAT_WS(' · ', 'Verified founder',
-                      NULLIF(INITCAP(REPLACE(p.stage, '-', ' ')), ''),
-                      NULLIF(TRIM(SPLIT_PART(p.sector, ',', 1)), '')) AS reviewer_label,
-                  (r.reviewer_user_id = $2) AS is_mine
+                  CASE WHEN r.show_name AND NULLIF(TRIM(p.company_name), '') IS NOT NULL
+                       THEN TRIM(p.company_name) || ' · Founder'
+                       ELSE CONCAT_WS(' · ', 'Verified founder',
+                           NULLIF(INITCAP(REPLACE(p.stage, '-', ' ')), ''),
+                           NULLIF(TRIM(SPLIT_PART(p.sector, ',', 1)), '')) END AS reviewer_label,
+                  (r.reviewer_user_id = $2) AS is_mine, r.show_name
            FROM investor_ratings r
            LEFT JOIN profiles p ON p.user_id = r.reviewer_user_id
            WHERE r.investor_user_id = $1
@@ -183,7 +206,112 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
         .await
         .map(|s| s.for_viewer(paid));
 
-    Ok(InvestorDetail { profile, summary, reviews, can_review, fit_score, intro_requested, investor_score })
+    let linkedin = public_linkedin(state, investor_id).await;
+
+    let (named_label, hidden_label) = if is_founder {
+        let me: Option<(Option<String>, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT company_name, stage, sector FROM profiles WHERE user_id = $1")
+                .bind(viewer)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(internal)?;
+        let (company, stage, sector) = me.unwrap_or_default();
+        let (named, hidden) = founder_labels(company.as_deref(), stage.as_deref(), sector.as_deref());
+        (Some(named), Some(hidden))
+    } else {
+        (None, None)
+    };
+
+    Ok(InvestorDetail {
+        profile,
+        summary,
+        reviews,
+        can_review,
+        fit_score,
+        intro_requested,
+        investor_score,
+        linkedin,
+        named_label,
+        hidden_label,
+    })
+}
+
+/// The two ways a founder's review can read: with the company name shown
+/// ("metatron · Founder") or hidden ("Verified founder · Seed · FinTech").
+/// Same rule as the SQL in `load_detail`.
+fn founder_labels(company: Option<&str>, stage: Option<&str>, sector: Option<&str>) -> (String, String) {
+    let clean = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let stage = clean(stage).map(|s| {
+        s.replace('-', " ")
+            .split_whitespace()
+            .map(|w| {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    let sector = clean(sector.and_then(|s| s.split(',').next()));
+    let hidden = std::iter::once("Verified founder".to_string()).chain(stage).chain(sector).collect::<Vec<_>>().join(" · ");
+    let named = clean(company).map(|c| format!("{c} · Founder")).unwrap_or_else(|| hidden.clone());
+    (named, hidden)
+}
+
+/// The investor's LinkedIn facts, for founders deciding whether to reach out.
+async fn public_linkedin(state: &AppState, investor_id: Uuid) -> Option<PublicLinkedIn> {
+    let urls: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT NULLIF(TRIM(u.linkedin_url), ''), \
+                (SELECT NULLIF(TRIM(le.company_url), '') FROM linkedin_enrichment le WHERE le.user_id = u.id) \
+         FROM users u WHERE u.id = $1",
+    )
+    .bind(investor_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let (person_url, company_url) = urls.unwrap_or_default();
+    let e = crate::linkedin::load(state, investor_id).await;
+    let mut out = PublicLinkedIn { person_url, company_url, ..Default::default() };
+    if let Some(p) = e.as_ref().and_then(|e| e.person.as_ref()) {
+        out.person_name = p.name.clone();
+        out.headline = p.headline.clone();
+        out.career = p
+            .roles
+            .iter()
+            .filter(|r| r.to.is_some())
+            .take(3)
+            .map(|r| format!("{}, {}{}", r.title, r.company, crate::linkedin::years(r)))
+            .collect();
+    }
+    if let Some(c) = e.as_ref().and_then(|e| e.company.as_ref()) {
+        out.firm_industry = c.industry.clone();
+        out.firm_size = c.size.clone();
+        out.firm_founded = c.founded;
+        out.firm_hq = c.hq.clone();
+    }
+    let empty = out.person_url.is_none()
+        && out.company_url.is_none()
+        && out.headline.is_none()
+        && out.career.is_empty()
+        && out.firm_industry.is_none()
+        && out.firm_size.is_none()
+        && out.firm_founded.is_none()
+        && out.firm_hq.is_none();
+    (!empty).then_some(out)
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::founder_labels;
+
+    #[test]
+    fn labels() {
+        assert_eq!(
+            founder_labels(Some("metatron"), Some("pre-seed"), Some("FinTech, Web3")),
+            ("metatron · Founder".to_string(), "Verified founder · Pre Seed · FinTech".to_string())
+        );
+        assert_eq!(founder_labels(None, None, None), ("Verified founder".to_string(), "Verified founder".to_string()));
+    }
 }
 
 /// GET /investor-profile/public/:investor_id
@@ -209,6 +337,13 @@ pub struct ReviewBody {
     pub would_pitch_again: bool,
     #[serde(default)]
     pub comment: Option<String>,
+    /// Show the founder's company name on the review (default) or "Verified founder".
+    #[serde(default = "default_true")]
+    pub show_name: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// POST /investor-profile/public/:investor_id/review — create or update the
@@ -234,8 +369,8 @@ pub async fn post_investor_review(
     sqlx::query(
         r#"INSERT INTO investor_ratings
                (investor_user_id, reviewer_user_id, overall_stars, responded_fast, useful_feedback,
-                founder_friendly, would_pitch_again, comment)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                founder_friendly, would_pitch_again, comment, show_name)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            ON CONFLICT (investor_user_id, reviewer_user_id) DO UPDATE SET
                overall_stars = EXCLUDED.overall_stars,
                responded_fast = EXCLUDED.responded_fast,
@@ -243,6 +378,7 @@ pub async fn post_investor_review(
                founder_friendly = EXCLUDED.founder_friendly,
                would_pitch_again = EXCLUDED.would_pitch_again,
                comment = EXCLUDED.comment,
+               show_name = EXCLUDED.show_name,
                updated_at = now()"#,
     )
     .bind(investor_id)
@@ -253,6 +389,7 @@ pub async fn post_investor_review(
     .bind(body.founder_friendly)
     .bind(body.would_pitch_again)
     .bind(&comment)
+    .bind(body.show_name)
     .execute(&state.db)
     .await
     .map_err(internal)?;

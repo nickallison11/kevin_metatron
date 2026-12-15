@@ -5,5 +5,5 @@ export default async function InvestorBrowseStartupsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  return <StartupDirectory params={await searchParams} detailBase="/investor/startups" />;
+  return <StartupDirectory params={await searchParams} detailBase="/investor/startups" kevinPicks />;
 }

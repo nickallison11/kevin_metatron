@@ -4,6 +4,8 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import MetatronLoader from "@/components/MetatronLoader";
+import AdminHeader from "@/components/admin/AdminHeader";
 
 type AdminUserRow = {
   id: string;
@@ -109,34 +111,31 @@ export default function AdminUsersPage() {
   if (authLoading || !token) {
     return (
       <div className="p-8 md:p-10">
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+        <MetatronLoader />
       </div>
     );
   }
 
   return (
     <main className="min-w-0">
-      <header className="border-b border-[var(--border)] px-6 py-4 md:px-10 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="font-sans text-[11px] font-medium uppercase tracking-[2px] text-[var(--text-muted)] mb-1">
-            Admin
-          </p>
-          <h1 className="text-lg font-semibold">Users</h1>
-        </div>
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="px-4 py-2 bg-[var(--accent)] text-white rounded-xl text-sm font-medium hover:bg-[var(--accent-hover)]"
-        >
-          + Invite User
-        </button>
-      </header>
+      <AdminHeader
+        title="Users"
+        action={
+          <button
+            type="button"
+            onClick={() => setInviteOpen(true)}
+            className="rounded-[12px] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
+          >
+            Invite user
+          </button>
+        }
+      />
 
       <section className="p-6 md:p-10">
         {err ? (
-          <p className="text-sm text-[rgb(254,202,202)]">{err}</p>
+          <p className="text-sm text-[var(--danger)]">{err}</p>
         ) : rows === null ? (
-          <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+          <MetatronLoader />
         ) : rows.length === 0 ? (
           <p className="text-sm text-[var(--text-muted)]">No users yet.</p>
         ) : (
@@ -168,7 +167,7 @@ export default function AdminUsersPage() {
                 {rows.map((u) => (
                   <tr
                     key={u.id}
-                    className="border-b border-[var(--border)] last:border-0 hover:bg-[rgba(var(--accent-rgb),0.06)]"
+                    className="border-b border-[var(--border)] last:border-0 hover:bg-[var(--overlay-4)]"
                   >
                     <td className="px-4 py-3">
                       <Link
@@ -224,9 +223,9 @@ export default function AdminUsersPage() {
       </section>
 
       {inviteOpen && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#16161f] border border-[rgba(255,255,255,0.06)] rounded-xl p-6 w-full max-w-sm space-y-4">
-            <h2 className="text-base font-semibold text-[#e8e8ed]">Invite User</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm space-y-4 rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)] p-6">
+            <h2 className="text-base font-semibold text-[var(--text)]">Invite user</h2>
             <form onSubmit={onSendInvite} className="space-y-3">
               <input
                 type="email"
@@ -234,12 +233,12 @@ export default function AdminUsersPage() {
                 placeholder="Email address"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                className="w-full bg-[#0a0a0f] border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2 text-sm text-[#e8e8ed] placeholder:text-[#8888a0]"
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]"
               />
               <select
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value)}
-                className="w-full bg-[#0a0a0f] border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2 text-sm text-[#e8e8ed]"
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
               >
                 <option value="connector">Connector</option>
                 <option value="founder">Founder</option>
@@ -252,7 +251,7 @@ export default function AdminUsersPage() {
                   disabled={inviteBusy}
                   className="flex-1 py-2 bg-[var(--accent)] text-white rounded-xl text-sm hover:bg-[var(--accent-hover)] disabled:opacity-40"
                 >
-                  {inviteBusy ? "Sending…" : "Send Invite"}
+                  {inviteBusy ? "Sending…" : "Send invite"}
                 </button>
                 <button
                   type="button"
@@ -260,7 +259,7 @@ export default function AdminUsersPage() {
                     setInviteOpen(false);
                     setInviteMsg(null);
                   }}
-                  className="flex-1 py-2 bg-[rgba(255,255,255,0.04)] text-[#8888a0] rounded-xl text-sm"
+                  className="flex-1 rounded-[12px] bg-[var(--overlay-4)] py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text)]"
                 >
                   Cancel
                 </button>

@@ -1,6 +1,6 @@
 import { getAccessToken, refreshAccessToken } from "@/lib/tokenStore";
 
-const CONFIGURED_API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
+export const CONFIGURED_API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
 
 /**
  * Where the API is. In `next dev` against a remote API (https), the browser

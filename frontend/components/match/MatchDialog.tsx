@@ -1,10 +1,14 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { MatchCardLive } from "@/components/match/MatchCardLive";
 import type { MatchData } from "@/components/match/MatchCard";
 
-/** The match card over the current page. */
+/**
+ * The match card over the current page. Rendered on <body> so the page's
+ * layers (the top bar is z-index 100) can't cover its top.
+ */
 export function MatchDialog({
   matchId,
   token,
@@ -23,9 +27,9 @@ export function MatchDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [matchId, onClose]);
 
-  if (!matchId) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-4 py-8 sm:py-14" role="dialog" aria-modal="true">
+  if (!matchId || typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[110] flex items-start justify-center overflow-y-auto px-4 py-8 sm:py-14" role="dialog" aria-modal="true">
       <div className="fixed inset-0 bg-black/60" onClick={onClose} />
       <div className="relative z-10 w-full max-w-xl rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-6 shadow-[var(--card-shadow)]">
         <button
@@ -40,6 +44,7 @@ export function MatchDialog({
         </button>
         <MatchCardLive matchId={matchId} token={token} onChange={onChange} layout="phone" />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

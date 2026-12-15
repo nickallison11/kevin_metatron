@@ -37,6 +37,39 @@ type SpendData = {
 const usd = (v: number | null | undefined, digits = 2) =>
   v == null ? "—" : `$${v.toFixed(digits)}`;
 
+const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: "Claude",
+  gemini: "Gemini",
+  monid: "Monid",
+  elevenlabs: "ElevenLabs",
+  openai: "OpenAI",
+};
+
+const PLAN_NAMES: Record<string, string> = {
+  free: "Free",
+  basic: "Basic",
+  pro: "Pro",
+  platform: "Platform jobs",
+};
+
+const humanize = (k: string) => {
+  const t = k.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+/** Readable name for a breakdown key. */
+function nameFor(kind: "provider" | "plan" | "model" | "feature", key: string) {
+  if (kind === "provider") return PROVIDER_NAMES[key] ?? humanize(key);
+  if (kind === "plan") return PLAN_NAMES[key] ?? "Other";
+  if (kind === "model") {
+    const [prov, ...rest] = key.split("/");
+    return `${PROVIDER_NAMES[prov] ?? prov} · ${rest.join("/")}`;
+  }
+  return humanize(key);
+}
+
+const money = (v: number) => (v >= 0.01 || v === 0 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`);
+
 const shortDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
 
@@ -183,7 +216,7 @@ function Line({ k, v }: { k: string; v: string }) {
   );
 }
 
-function Breakdown({ title, rows }: { title: string; rows: Row[] }) {
+function Breakdown({ title, rows, kind }: { title: string; rows: Row[]; kind: "provider" | "plan" | "model" | "feature" }) {
   const max = Math.max(0, ...rows.map((r) => r.cost_usd));
   const total = rows.reduce((s, r) => s + r.cost_usd, 0);
   return (
@@ -197,8 +230,8 @@ function Breakdown({ title, rows }: { title: string; rows: Row[] }) {
         {rows.slice(0, 12).map((r) => (
           <li key={r.key} title={`${r.key}: $${r.cost_usd.toFixed(4)}`}>
             <div className="flex justify-between gap-3 text-xs">
-              <span className="truncate text-[var(--text)]">{r.key}</span>
-              <span className="shrink-0 font-mono text-[var(--text-muted)]">{usd(r.cost_usd, r.cost_usd < 0.1 ? 4 : 2)}</span>
+              <span className="truncate text-[var(--text)]">{nameFor(kind, r.key)}</span>
+              <span className="shrink-0 font-mono text-[var(--text-muted)]">{money(r.cost_usd)}</span>
             </div>
             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--overlay-6)]">
               <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${max ? (r.cost_usd / max) * 100 : 0}%` }} />
@@ -228,7 +261,7 @@ function DailyChart({ days, n }: { days: Day[]; n: number }) {
       <div className="mb-3 flex items-baseline justify-between">
         <h3 className="text-sm font-medium text-[var(--text)]">Per day</h3>
         <span className="font-mono text-xs text-[var(--text-muted)]">
-          {h ? `${shortDate(h.day)} · ${usd(h.cost, 4)}` : `max ${usd(max)}`}
+          {h ? `${shortDate(h.day)} · ${money(h.cost)}` : `Highest ${money(max)}`}
         </span>
       </div>
       <div className="flex h-40 items-end gap-[2px]" onMouseLeave={() => setHover(null)}>
@@ -345,14 +378,14 @@ export default function AdminSpendPage() {
           <div className="grid gap-4 sm:grid-cols-3">
             <Stat label="Total" value={usd(total)} />
             <Stat label="Per day" value={usd(total / data.days)} />
-            <Stat label="Largest" value={top ? `${top.key} · ${usd(top.cost_usd)}` : "—"} />
+            <Stat label="Largest" value={top ? `${nameFor("provider", top.key)} · ${usd(top.cost_usd)}` : "—"} />
           </div>
           <DailyChart days={data.by_day} n={data.days} />
           <div className="grid gap-4 lg:grid-cols-2">
-            <Breakdown title="By provider" rows={data.by_provider} />
-            <Breakdown title="By plan" rows={data.by_plan} />
-            <Breakdown title="By model" rows={data.by_model} />
-            <Breakdown title="By feature" rows={data.by_feature} />
+            <Breakdown title="By provider" rows={data.by_provider} kind="provider" />
+            <Breakdown title="By plan" rows={data.by_plan} kind="plan" />
+            <Breakdown title="By model" rows={data.by_model} kind="model" />
+            <Breakdown title="By feature" rows={data.by_feature} kind="feature" />
           </div>
         </section>
       </div>

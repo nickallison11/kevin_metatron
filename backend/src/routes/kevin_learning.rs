@@ -28,6 +28,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/usage-report", get(usage_report))
         .route("/spend-since", get(spend_since))
         .route("/spend-topup", post(spend_topup))
+        .route("/spend-topup-remove", post(spend_topup_remove))
 }
 
 #[derive(Deserialize)]
@@ -54,6 +55,22 @@ struct SpendTopup {
     amount: f64,
     message_id: Option<String>,
     subject: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SpendTopupRemove {
+    message_id: String,
+}
+
+/// Spend Console: a top-up removed in the other environment.
+async fn spend_topup_remove(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(t): Json<SpendTopupRemove>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    verify_cron(&state, &headers)?;
+    crate::spend_console::remove_topup_by_message(&state, &t.message_id).await;
+    Ok(StatusCode::OK)
 }
 
 /// Spend Console: a top-up read from a receipt by the other environment.

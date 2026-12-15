@@ -35,6 +35,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/spend", get(spend_console))
         .route("/spend/refresh", post(spend_refresh))
         .route("/spend/:provider", put(spend_set_warn))
+        .route("/spend/topups/:id", delete(spend_remove_topup))
 }
 
 #[derive(Deserialize)]
@@ -104,6 +105,7 @@ async fn spend_console(
         "by_feature": by_feature,
         "by_plan": by_plan,
         "by_day": by_day,
+        "topups": crate::spend_console::recent_topups(&state.db).await,
     })))
 }
 
@@ -114,6 +116,19 @@ async fn spend_refresh(
     let _ = require_admin(&state, bearer.token()).await?;
     crate::spend_console::refresh(&state).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn spend_remove_topup(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let _ = require_admin(&state, bearer.token()).await?;
+    if crate::spend_console::remove_topup(&state, id).await {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((StatusCode::NOT_FOUND, "Top-up not found.".into()))
+    }
 }
 
 #[derive(Deserialize)]

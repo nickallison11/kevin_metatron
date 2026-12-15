@@ -24,6 +24,8 @@ type Provider = {
 type Row = { key: string; cost_usd: number };
 type Day = { day: string; provider: string; cost_usd: number };
 
+type Topup = { id: string; provider: string; amount_usd: number; subject: string | null; created_at: string };
+
 type SpendData = {
   providers: Provider[];
   days: number;
@@ -32,6 +34,7 @@ type SpendData = {
   by_feature: Row[];
   by_plan: Row[];
   by_day: Day[];
+  topups: Topup[];
 };
 
 const usd = (v: number | null | undefined, digits = 2) =>
@@ -388,8 +391,69 @@ export default function AdminSpendPage() {
             <Breakdown title="By feature" rows={data.by_feature} kind="feature" />
           </div>
         </section>
+
+        <Topups rows={data.topups ?? []} token={token!} onChanged={load} />
       </div>
     </main>
+  );
+}
+
+function Topups({ rows, token, onChanged }: { rows: Topup[]; token: string; onChanged: () => void }) {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function remove(id: string) {
+    setBusy(id);
+    try {
+      await fetch(`${API_BASE}/api/admin/spend/topups/${id}`, { method: "DELETE", headers: authHeaders(token) });
+      onChanged();
+    } finally {
+      setBusy(null);
+      setConfirm(null);
+    }
+  }
+
+  return (
+    <section className="space-y-4">
+      <h2 className="text-base font-semibold text-[var(--text)]">Top-ups</h2>
+      <div className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg-card)]">
+        {rows.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-[var(--text-muted)]">None yet</p>
+        ) : (
+          <ul>
+            {rows.map((t) => (
+              <li key={t.id} className="flex items-center gap-4 border-b border-[var(--border)] px-5 py-3 last:border-0">
+                <span className="w-16 shrink-0 text-xs text-[var(--text-muted)]">{shortDate(t.created_at)}</span>
+                <span className="w-24 shrink-0 text-sm text-[var(--text)]">{PROVIDER_NAMES[t.provider === "claude" ? "anthropic" : t.provider] ?? t.provider}</span>
+                <span className="w-20 shrink-0 font-mono text-sm text-[var(--text)]">{money(t.amount_usd)}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-muted)]">{t.subject}</span>
+                {confirm === t.id ? (
+                  <span className="flex shrink-0 gap-2">
+                    <button
+                      onClick={() => remove(t.id)}
+                      disabled={busy === t.id}
+                      className="rounded-[10px] bg-[var(--overlay-6)] px-3 py-1 text-xs text-[var(--danger)] hover:bg-[var(--overlay-8)] disabled:opacity-50"
+                    >
+                      {busy === t.id ? "Removing…" : "Remove"}
+                    </button>
+                    <button onClick={() => setConfirm(null)} className="px-2 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+                      Keep
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => setConfirm(t.id)}
+                    className="shrink-0 px-2 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--danger)]"
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 

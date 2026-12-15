@@ -456,11 +456,23 @@ async fn email(state: &AppState, subject: &str, html: &str) {
 
 // ── Receipts ────────────────────────────────────────────────────────────────
 
+/// Words that mark a subscription or seat bill rather than prepaid API credit.
+const SUBSCRIPTION_WORDS: &[&str] = &[
+    "subscription", "claude pro", "claude max", "max plan", "pro plan", "team plan", "enterprise plan",
+    "claude code", "claude.ai", "google workspace", "business starter", "business standard",
+    "business plus", "per user", "seats",
+];
+
+fn subscription_word(subject: &str, body: &str) -> Option<&'static str> {
+    let text = format!("{subject}\n{body}").to_lowercase();
+    SUBSCRIPTION_WORDS.iter().copied().find(|w| text.contains(w))
+}
+
 pub fn is_receipts_copy(to: &str) -> bool {
     to.trim().to_ascii_lowercase().starts_with("receipts@")
 }
 
-const RECEIPT_SYSTEM: &str = "You read a forwarded billing email. Return JSON: {\"provider\": \"anthropic\" | \"google_gemini\" | \"other\", \"credit_purchase\": true if this confirms money paid for prepaid API credits (a receipt or payment confirmation), false for anything else (invoices for other products, usage reports, marketing, failed payments), \"amount\": the amount paid as a number or null, \"currency\": three-letter code or null}. Google Cloud / Google Payments emails about Gemini API prepayment count as google_gemini.";
+const RECEIPT_SYSTEM: &str = "You read a forwarded billing email. Return JSON: {\"provider\": \"anthropic\" | \"google_gemini\" | \"other\", \"credit_purchase\": true if this confirms money paid for prepaid API credits (a receipt or payment confirmation), false for anything else (invoices for other products, usage reports, marketing, failed payments), \"amount\": the amount paid as a number or null, \"currency\": three-letter code or null}. Google Cloud / Google Payments emails about Gemini API prepayment count as google_gemini. Subscriptions are never a credit purchase: Claude Pro, Max or Team plans, Claude Code, Google Workspace.";
 
 /// A receipt forwarded to receipts@mail.metatron.id.
 pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, raw: &str) {
@@ -491,6 +503,14 @@ pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, ra
             if code.is_empty() { "(not found, see the message below)".to_string() } else { code },
         );
         email(&state, "Gmail forwarding code for Kevin's receipts", &format!("{html}<pre style=\"white-space:pre-wrap;font-size:12px;\">{}</pre>", html_escape(&body.chars().take(1500).collect::<String>()))).await;
+        return;
+    }
+
+    // Subscriptions (Claude Pro/Max/Team, Claude Code, Google Workspace) come
+    // from the same senders but aren't API credit: never counted, whatever
+    // the AI says.
+    if let Some(word) = subscription_word(&subj, &body) {
+        tracing::info!("receipt: skipped, mentions \"{word}\" ({subj})");
         return;
     }
 
@@ -526,8 +546,20 @@ pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, ra
         .await;
         return;
     };
-    add_topup(&state, provider, amount, message_id.as_deref(), &subj).await;
-    relay_topup(&state, provider, amount, message_id.as_deref(), &subj).await;
+    if add_topup(&state, provider, amount, message_id.as_deref(), &subj).await {
+        relay_topup(&state, provider, amount, message_id.as_deref(), &subj).await;
+        let console = format!("{}/admin/spend", state.frontend_url.trim_end_matches('/'));
+        email(
+            &state,
+            &format!("Added ${amount:.2} to {}", label(provider)),
+            &format!(
+                "<p>Kevin added <strong>${amount:.2}</strong> to the {} balance from your receipt \"{}\".</p><p>Wrong? <a href=\"{console}\">Remove it in the Spend Console</a>.</p>",
+                label(provider),
+                html_escape(&subj),
+            ),
+        )
+        .await;
+    }
 }
 
 /// Records a top-up once (by Message-ID) and re-checks the balances.
@@ -546,6 +578,55 @@ pub async fn add_topup(state: &AppState, provider: &str, amount: f64, message_id
         refresh(state).await;
     }
     inserted
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Topup {
+    pub id: uuid::Uuid,
+    pub provider: String,
+    pub amount_usd: f64,
+    pub subject: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn recent_topups(db: &sqlx::PgPool) -> Vec<Topup> {
+    sqlx::query_as::<_, Topup>(
+        "SELECT id, provider, amount_usd::float8 AS amount_usd, subject, created_at FROM spend_topups ORDER BY created_at DESC LIMIT 20",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+}
+
+/// Removes a wrongly counted top-up here and in the other environment.
+pub async fn remove_topup(state: &AppState, id: uuid::Uuid) -> bool {
+    let message_id: Option<Option<String>> = sqlx::query_scalar("DELETE FROM spend_topups WHERE id = $1 RETURNING message_id")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+    let Some(message_id) = message_id else { return false };
+    if let (Some(mid), Some(secret)) = (message_id.as_deref(), state.cron_secret.as_deref()) {
+        let _ = state
+            .http_client
+            .post(format!("{}/cron/spend-topup-remove", other_backend(state)))
+            .header("x-cron-secret", secret)
+            .json(&json!({ "message_id": mid }))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+    }
+    refresh(state).await;
+    true
+}
+
+/// A removal passed on by the other environment.
+pub async fn remove_topup_by_message(state: &AppState, message_id: &str) {
+    let r = sqlx::query("DELETE FROM spend_topups WHERE message_id = $1").bind(message_id).execute(&state.db).await;
+    if matches!(r, Ok(ref d) if d.rows_affected() > 0) {
+        refresh(state).await;
+    }
 }
 
 /// Passes a top-up to the other environment, so both consoles agree.
@@ -602,5 +683,12 @@ mod tests {
         let t = Utc.with_ymd_and_hms(2027, 1, 1, 5, 0, 0).unwrap();
         assert_eq!(pacific_month_start(t), Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap());
         assert!(is_receipts_copy("Receipts@mail.metatron.id"));
+    }
+
+    #[test]
+    fn subscriptions_never_count() {
+        assert_eq!(subscription_word("Your receipt from Anthropic", "Claude Max plan, monthly"), Some("claude max"));
+        assert!(subscription_word("Google Workspace: your invoice", "").is_some());
+        assert_eq!(subscription_word("Your receipt from Anthropic, PBC", "Claude API prepaid credits $25.00"), None);
     }
 }

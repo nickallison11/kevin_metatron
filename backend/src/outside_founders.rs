@@ -3,12 +3,13 @@
 //!
 //! When a paid investor's matches refresh, Kevin searches Fundable for
 //! startups in their sectors, countries and stages that raised recently,
-//! newest rounds first ($0.06 a company), then asks Hunter for each one's
-//! company addresses ($0.0245). A few new ones are saved per run as
-//! `connector_network_contacts` (role 'founder') under the metatron connector
-//! account, so matching and intros treat them like the imported investors.
-//! Only company addresses (hello@, info@ …) are kept, never a named person's
-//! email.
+//! newest rounds first ($0.06 a company), in the investor's own region
+//! first, then their continent, then anywhere. For each one Kevin finds a
+//! working address via Hunter: a founder's or CEO's address first, else a
+//! company address (hello@, info@ …), each checked for delivery. A few new
+//! ones are saved per run as `connector_network_contacts` (role 'founder')
+//! under the metatron connector account, so matching and intros treat them
+//! like the imported investors.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -209,14 +210,15 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
     }
     let Some(owner) = metatron_connector(state).await else { return };
 
-    let profile: Option<(Option<Vec<String>>, Option<Vec<String>>, Option<Vec<String>>)> =
-        sqlx::query_as("SELECT sectors, stages, geographies FROM investor_profiles WHERE user_id = $1")
+    #[allow(clippy::type_complexity)]
+    let profile: Option<(Option<Vec<String>>, Option<Vec<String>>, Option<Vec<String>>, Option<String>)> =
+        sqlx::query_as("SELECT sectors, stages, geographies, country FROM investor_profiles WHERE user_id = $1")
             .bind(investor_id)
             .fetch_optional(&state.db)
             .await
             .ok()
             .flatten();
-    let Some((sectors, stages, geographies)) = profile else { return };
+    let Some((sectors, stages, geographies, country)) = profile else { return };
     let sectors: Vec<String> = sectors
         .unwrap_or_default()
         .into_iter()
@@ -227,12 +229,28 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
         return;
     }
     let types = rounds(&stages.unwrap_or_default());
-    let mut places = vec![];
-    for g in geographies.unwrap_or_default().iter().filter(|g| !g.trim().is_empty()) {
+    // Where to look, in order: their regions (else their own country), the
+    // continents those are on, then anywhere: everyone is welcome, but an
+    // investor's own region comes first.
+    let mut own: Vec<String> = geographies.unwrap_or_default().into_iter().filter(|g| !g.trim().is_empty()).collect();
+    if own.is_empty() {
+        own.extend(country.as_deref().and_then(crate::countries::resolve).map(|(_, name)| name.to_string()));
+    }
+    let mut near = vec![];
+    for g in &own {
         if let Some((_, p)) = code(state, "place", g).await {
-            places.push(p);
+            near.push(p);
         }
     }
+    let wide = continents(&own, country.as_deref(), &near);
+    let mut tiers: Vec<Vec<String>> = vec![];
+    if !near.is_empty() {
+        tiers.push(near);
+    }
+    if !wide.is_empty() {
+        tiers.push(wide);
+    }
+    tiers.push(vec![]);
 
     let mut room = (limit - used).min(PER_RUN as i64) as usize;
     for sector in &sectors {
@@ -240,10 +258,8 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
             break;
         }
         let Some(sector) = code(state, "sector", sector).await else { continue };
-        // Their countries first; anywhere when nothing is found there.
-        let tries: Vec<&[String]> = if places.is_empty() { vec![&[]] } else { vec![&places, &[]] };
         let mut saved_any = false;
-        'places: for p in tries {
+        'places: for p in &tiers {
             for page in 0..MAX_PAGES {
                 let Ok(out) =
                     monid::run(state, "fundable", "/companies", search_body(&sector, p, &types, page, PER_RUN), WHO).await
@@ -272,7 +288,7 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
                 if room == 0 {
                     break 'places;
                 }
-                // The last page: no more results here.
+                // The last page: nothing more in this area.
                 if found.len() < PER_RUN {
                     break;
                 }
@@ -284,25 +300,113 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
     }
 }
 
-/// The company's own addresses from Hunter (generic ones only).
-async fn company_emails(state: &AppState, domain: &str) -> Vec<String> {
-    let input = json!({ "domain": domain, "type": "generic", "limit": 10 });
-    let Ok(out) = monid::run(state, "hunterio", "/domain-search", input, WHO).await else { return vec![] };
-    out["data"]["emails"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|e| text(&e["value"])).collect())
-        .unwrap_or_default()
+/// The continents (Fundable regions) of the investor's places and country,
+/// leaving out what is already searched.
+fn continents(own: &[String], country: Option<&str>, near: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for c in own.iter().map(String::as_str).chain(country) {
+        let Some((code, _)) = crate::countries::resolve(c) else { continue };
+        if let Some(r) = crate::countries::continent(code) {
+            if !near.iter().any(|n| n == r) && !out.iter().any(|o| o == r) {
+                out.push(r.to_string());
+            }
+        }
+    }
+    out
 }
 
-/// Saves one company. One without a company address is kept archived, so
+/// Job titles that mean the address reaches a founder.
+const FOUNDER_TITLES: &[&str] = &["founder", "ceo", "chief executive", "managing director"];
+
+/// An address to try, best first.
+#[derive(Debug, PartialEq)]
+struct Candidate {
+    email: String,
+    /// "Jane Doe, Co-Founder & CEO" for a founder's address.
+    who: Option<String>,
+    /// Hunter already found it deliverable.
+    valid: bool,
+}
+
+/// Hunter's addresses for a domain, in the order to try them: a founder or
+/// CEO first (Nick, 2026-12-15: founder first, whatever the team's size),
+/// then a company address (hello@, info@ …). Help-desk and job addresses
+/// (support@, jobs@ …) and other staff are never used.
+fn candidates(emails: &[Value]) -> Vec<Candidate> {
+    let conf = |e: &Value| e["confidence"].as_i64().unwrap_or(0);
+    let mut founders: Vec<&Value> = emails
+        .iter()
+        .filter(|e| e["type"].as_str() == Some("personal"))
+        .filter(|e| text(&e["position"]).is_some_and(|p| {
+            let p = p.to_lowercase();
+            FOUNDER_TITLES.iter().any(|t| p.contains(t))
+        }))
+        .collect();
+    founders.sort_by_key(|e| -conf(e));
+    let mut company: Vec<&Value> = emails
+        .iter()
+        .filter(|e| text(&e["value"]).is_some_and(|v| company_address(std::slice::from_ref(&v)).is_some()))
+        .collect();
+    company.sort_by_key(|e| -conf(e));
+    let person = |e: &Value| {
+        let name = [text(&e["first_name"]), text(&e["last_name"])].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let pos = text(&e["position"]).unwrap_or_default();
+        Some(match (name.is_empty(), pos.is_empty()) {
+            (false, false) => format!("{name}, {pos}"),
+            (false, true) => name,
+            (true, _) => pos,
+        })
+        .filter(|w| !w.is_empty())
+    };
+    founders
+        .into_iter()
+        .map(|e| (e, person(e)))
+        .chain(company.into_iter().map(|e| (e, None)))
+        .filter_map(|(e, who)| {
+            Some(Candidate {
+                email: text(&e["value"])?.to_lowercase(),
+                who,
+                valid: e["verification"]["status"].as_str() == Some("valid"),
+            })
+        })
+        .collect()
+}
+
+/// A working address for intros: Hunter's addresses for the domain
+/// ($0.0245), then each candidate is checked for delivery ($0.012, free
+/// when Hunter can't tell) until one works. At most three checks.
+async fn working_address(state: &AppState, domain: &str) -> Option<Candidate> {
+    let input = json!({ "domain": domain, "limit": 10 });
+    let out = monid::run(state, "hunterio", "/domain-search", input, WHO).await.ok()?;
+    let emails: Vec<Value> = out["data"]["emails"].as_array().cloned().unwrap_or_default();
+    for c in candidates(&emails).into_iter().take(3) {
+        if c.valid {
+            return Some(c);
+        }
+        let check = json!({ "queryParams": { "email": c.email } });
+        let Ok(v) = monid::run(state, "hunterio", "/email-verifier", check, WHO).await else { continue };
+        // "accept_all": the domain takes every address, so the check can't
+        // tell; bounces are caught when we send.
+        if matches!(v["data"]["status"].as_str(), Some("valid") | Some("accept_all")) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+/// Saves one company. One without a working address is kept archived, so
 /// it is never paid for again.
 async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
     let domain = text(&c["domain"]);
-    let emails = match &domain {
-        Some(d) => company_emails(state, d).await,
-        None => vec![],
+    let found = match &domain {
+        Some(d) => working_address(state, d).await,
+        None => None,
     };
-    let email = company_address(&emails);
+    let email = found.as_ref().map(|f| f.email.clone());
+    let notes = match found.as_ref().and_then(|f| f.who.as_deref()) {
+        Some(who) => format!("Found by Kevin. Email: {who}"),
+        None => "Found by Kevin".to_string(),
+    };
     let suppressed = match &email {
         Some(e) => crate::routes::unsubscribe::is_suppressed(&state.db, e).await,
         None => false,
@@ -319,7 +423,7 @@ async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
         r#"INSERT INTO connector_network_contacts
               (connector_user_id, role, name, email, firm_or_company, linkedin_url, website,
                one_liner, sector_focus, stage_focus, geography, notes, is_archived, fundable_id)
-           VALUES ($1, 'founder', $2, $3, $2, $4, $5, $6, $7, $8, $9, 'Found by Kevin', $10, $11)
+           VALUES ($1, 'founder', $2, $3, $2, $4, $5, $6, $7, $8, $9, $12, $10, $11)
            ON CONFLICT DO NOTHING"#,
     )
     .bind(owner)
@@ -333,12 +437,18 @@ async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
     .bind(text(&c["location"]["country"]["name"]))
     .bind(email.is_none() || suppressed)
     .bind(id)
+    .bind(&notes)
     .execute(&state.db)
     .await;
     if let Err(e) = r {
         tracing::warn!("outside founder save {id}: {e}");
     } else {
-        tracing::info!("outside founder {id} {name}: {}", if email.is_some() { "saved" } else { "no company address, archived" });
+        let how = match &found {
+            Some(f) if f.who.is_some() => "saved, founder's address",
+            Some(_) => "saved, company address",
+            None => "no working address, archived",
+        };
+        tracing::info!("outside founder {id} {name}: {how}");
     }
 }
 
@@ -392,6 +502,35 @@ mod tests {
         assert_eq!(b["page_size"], 3);
         assert!(young_enough(&json!({"founded_date": null})));
         assert!(!young_enough(&json!({"founded_date": "1999-01-01T00:00:00.000Z"})));
+    }
+
+    #[test]
+    fn founder_address_first() {
+        let emails = vec![
+            json!({"value": "info@acme.io", "type": "generic", "confidence": 90}),
+            json!({"value": "support@acme.io", "type": "generic", "confidence": 95}),
+            json!({"value": "sam@acme.io", "type": "personal", "confidence": 99, "position": "Head of Sales"}),
+            json!({"value": "Jane@acme.io", "type": "personal", "confidence": 80, "first_name": "Jane", "last_name": "Doe",
+                   "position": "Co-Founder & CEO", "verification": {"status": "valid"}}),
+        ];
+        let c = candidates(&emails);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0], Candidate { email: "jane@acme.io".into(), who: Some("Jane Doe, Co-Founder & CEO".into()), valid: true });
+        assert_eq!(c[1], Candidate { email: "info@acme.io".into(), who: None, valid: false });
+        assert!(candidates(&[json!({"value": "jobs@acme.io", "type": "generic"})]).is_empty());
+    }
+
+    #[test]
+    fn region_order() {
+        assert_eq!(crate::countries::continent("KE"), Some("africa"));
+        assert_eq!(crate::countries::continent("AT"), Some("europe"));
+        assert_eq!(crate::countries::continent("BR"), Some("south-america"));
+        assert_eq!(crate::countries::continent("MX"), Some("north-america"));
+        assert_eq!(crate::countries::continent("AE"), Some("asia"));
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(continents(&v(&["Kenya"]), Some("KE"), &v(&["kenya"])), v(&["africa"]));
+        assert_eq!(continents(&v(&["Africa"]), None, &v(&["africa"])), Vec::<String>::new());
+        assert_eq!(continents(&v(&["Nigeria", "Austria"]), Some("GB"), &[]), v(&["africa", "europe"]));
     }
 
     #[test]

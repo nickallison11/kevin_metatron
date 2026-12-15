@@ -19,6 +19,11 @@ use serde_json::{json, Value};
 use crate::state::AppState;
 
 const API: &str = "https://api.monid.ai/v1/run";
+const RUNS: &str = "https://api.monid.ai/v1/runs";
+/// Some endpoints (Hunter's email check) reply "RUNNING": the result is
+/// fetched by run id, every `POLL` for up to `POLL_FOR`.
+const POLL: Duration = Duration::from_secs(3);
+const POLL_FOR: Duration = Duration::from_secs(90);
 /// Free profile lookups a day (Monid's limit for `/free/linkedin/enrich`).
 const SFT_DAILY: i64 = 30;
 /// Of those, at most this many for Free accounts, so paid sign-ups keep room.
@@ -96,14 +101,17 @@ pub async fn run(state: &AppState, provider: &str, endpoint: &str, input: Value,
     let resp = state
         .http_client
         .post(API)
-        .bearer_auth(key)
+        .bearer_auth(&key)
         .json(&json!({ "provider": provider, "endpoint": endpoint, "input": input }))
         .timeout(Duration::from_secs(120))
         .send()
         .await
         .map_err(|e| Error::Failed(e.to_string()))?;
     let status = resp.status();
-    let d: Value = resp.json().await.unwrap_or_default();
+    let mut d: Value = resp.json().await.unwrap_or_default();
+    if status.is_success() && unfinished(&d) {
+        d = wait(state, &key, &d).await;
+    }
     if status.as_u16() == 429 {
         tracing::info!("monid {provider}{endpoint}: limit reached");
         return Err(Error::Unavailable);
@@ -120,14 +128,41 @@ pub async fn run(state: &AppState, provider: &str, endpoint: &str, input: Value,
     Ok(d["output"].clone())
 }
 
-/// The call's price in dollars (Monid reports micro-dollars).
+fn unfinished(d: &Value) -> bool {
+    matches!(d["status"].as_str(), Some("RUNNING") | Some("PENDING") | Some("QUEUED") | Some("STARTED"))
+}
+
+/// Fetches a "RUNNING" run until it ends (or `POLL_FOR` passes).
+async fn wait(state: &AppState, key: &str, first: &Value) -> Value {
+    let Some(id) = first["runId"].as_str() else { return first.clone() };
+    let started = std::time::Instant::now();
+    let mut last = first.clone();
+    while started.elapsed() < POLL_FOR {
+        tokio::time::sleep(POLL).await;
+        let Ok(r) = state.http_client.get(format!("{RUNS}/{id}")).bearer_auth(key).timeout(Duration::from_secs(30)).send().await
+        else {
+            continue;
+        };
+        let Ok(v) = r.json::<Value>().await else { continue };
+        last = v;
+        if !unfinished(&last) {
+            break;
+        }
+    }
+    last
+}
+
+/// The call's price in dollars: the first reply reports micro-dollars
+/// (`billing.reportedCost`), a fetched run reports dollars (`cost`).
 fn cost_usd(d: &Value) -> f64 {
     let c = &d["billing"]["reportedCost"];
-    let v = c["value"].as_f64().unwrap_or(0.0);
-    match c["unit"].as_str() {
-        Some("MICRO_DOLLAR") => v / 1_000_000.0,
-        _ => v,
+    if let Some(v) = c["value"].as_f64() {
+        return match c["unit"].as_str() {
+            Some("MICRO_DOLLAR") => v / 1_000_000.0,
+            _ => v,
+        };
     }
+    d["cost"]["value"].as_f64().unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -147,5 +182,8 @@ mod tests {
         let d = json!({"billing": {"reportedCost": {"currency": "USD", "value": 24500, "unit": "MICRO_DOLLAR"}}});
         assert!((cost_usd(&d) - 0.0245).abs() < 1e-9);
         assert_eq!(cost_usd(&json!({})), 0.0);
+        assert!((cost_usd(&json!({"cost": {"value": 0.01225, "currency": "USD"}})) - 0.01225).abs() < 1e-9);
+        assert!(unfinished(&json!({"status": "RUNNING"})));
+        assert!(!unfinished(&json!({"status": "COMPLETED"})));
     }
 }

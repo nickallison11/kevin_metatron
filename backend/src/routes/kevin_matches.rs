@@ -1103,9 +1103,10 @@ pub(crate) async fn generate_for(
         (ctx, json, info, "founder_investor")
     } else {
         // Investor → find founders: founders on metatron, plus startups
-        // Kevin found outside it (paid investors fetch a few new ones per run).
+        // Kevin found outside it (paid investors look for a few new ones in
+        // the background; they join the next refresh).
         if !rescore && (user.is_basic || user.is_pro) {
-            crate::outside_founders::discover(&state, user.id).await;
+            crate::outside_founders::spawn_discover(state.clone(), user.id);
         }
         // Everything the four parts are scored on: without the ticket range
         // and regions the model guessed full marks (2026-12-14).

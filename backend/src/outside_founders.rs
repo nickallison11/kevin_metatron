@@ -7,12 +7,13 @@
 //! first, then their continent, then anywhere. For each one Kevin finds a
 //! working address via Hunter: a founder's or CEO's address first, else a
 //! company address (hello@, info@ …), each checked for delivery. A few new
-//! ones are saved per run as `connector_network_contacts` (role 'founder')
+//! ones are saved per run (in the background; Basic 5 and Pro 15 a month
+//! per investor) as `connector_network_contacts` (role 'founder')
 //! under the metatron connector account, so matching and intros treat them
 //! like the imported investors.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{Datelike, Utc};
 use serde_json::{json, Value};
@@ -24,8 +25,11 @@ use crate::state::AppState;
 
 /// New startups saved per match refresh.
 const PER_RUN: usize = 3;
-/// New startups saved per month across everyone (OUTSIDE_FOUNDERS_MONTHLY_LIMIT).
-const MONTHLY_DEFAULT: i64 = 20;
+/// New startups found per investor per month, by plan: each paying
+/// investor's plan pays for their own searches (Nick, 2026-12-15).
+/// Env OUTSIDE_FOUNDERS_BASIC_MONTHLY / OUTSIDE_FOUNDERS_PRO_MONTHLY.
+const BASIC_MONTHLY: i64 = 5;
+const PRO_MONTHLY: i64 = 15;
 /// Result pages tried per search when the first ones hold only known startups.
 const MAX_PAGES: i64 = 3;
 /// Startups only: founded in the last this many years, at most 250 staff.
@@ -191,17 +195,54 @@ fn young_enough(c: &Value) -> bool {
 
 /// Finds and saves a few new startups for this investor. Quiet on any
 /// failure: matching goes on with what is already saved.
+/// Runs `discover` in the background, once per investor at a time: the
+/// searches and email checks take a minute or more, so matching doesn't
+/// wait for them. What it finds joins the investor's next refresh.
+pub fn spawn_discover(state: Arc<AppState>, investor_id: Uuid) {
+    static RUNNING: OnceLock<Mutex<HashSet<Uuid>>> = OnceLock::new();
+    let running = RUNNING.get_or_init(|| Mutex::new(HashSet::new()));
+    if !running.lock().map(|mut r| r.insert(investor_id)).unwrap_or(false) {
+        return;
+    }
+    tokio::spawn(async move {
+        discover(&state, investor_id).await;
+        if let Ok(mut r) = running.lock() {
+            r.remove(&investor_id);
+        }
+    });
+}
+
+/// This month's allowance for a plan; Free investors get none.
+fn monthly_limit(is_basic: bool, is_pro: bool) -> i64 {
+    let env = |k: &str, d: i64| env_key(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
+    if is_pro {
+        env("OUTSIDE_FOUNDERS_PRO_MONTHLY", PRO_MONTHLY)
+    } else if is_basic {
+        env("OUTSIDE_FOUNDERS_BASIC_MONTHLY", BASIC_MONTHLY)
+    } else {
+        0
+    }
+}
+
 pub async fn discover(state: &AppState, investor_id: Uuid) {
     if env_key("MONID_API_KEY").is_none() {
         return;
     }
-    let limit = env_key("OUTSIDE_FOUNDERS_MONTHLY_LIMIT")
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(MONTHLY_DEFAULT);
+    let plan: Option<(bool, bool)> =
+        sqlx::query_as("SELECT COALESCE(is_basic, false), COALESCE(is_pro, false) FROM users WHERE id = $1")
+            .bind(investor_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+    let Some((is_basic, is_pro)) = plan else { return };
+    let limit = monthly_limit(is_basic, is_pro);
+    // Every startup paid for counts, archived ones too.
     let used: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM connector_network_contacts
-          WHERE (coresignal_id IS NOT NULL OR fundable_id IS NOT NULL) AND created_at >= date_trunc('month', NOW())",
+          WHERE found_for = $1 AND created_at >= date_trunc('month', NOW())",
     )
+    .bind(investor_id)
     .fetch_one(&state.db)
     .await
     .unwrap_or(i64::MAX);
@@ -281,7 +322,7 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
                     if room == 0 || known.contains(&id) || !young_enough(c) {
                         continue;
                     }
-                    save(state, owner, id, c).await;
+                    save(state, owner, investor_id, id, c).await;
                     room -= 1;
                     saved_any = true;
                 }
@@ -396,7 +437,7 @@ async fn working_address(state: &AppState, domain: &str) -> Option<Candidate> {
 
 /// Saves one company. One without a working address is kept archived, so
 /// it is never paid for again.
-async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
+async fn save(state: &AppState, owner: Uuid, investor_id: Uuid, id: Uuid, c: &Value) {
     let domain = text(&c["domain"]);
     let found = match &domain {
         Some(d) => working_address(state, d).await,
@@ -422,8 +463,8 @@ async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
     let r = sqlx::query(
         r#"INSERT INTO connector_network_contacts
               (connector_user_id, role, name, email, firm_or_company, linkedin_url, website,
-               one_liner, sector_focus, stage_focus, geography, notes, is_archived, fundable_id)
-           VALUES ($1, 'founder', $2, $3, $2, $4, $5, $6, $7, $8, $9, $12, $10, $11)
+               one_liner, sector_focus, stage_focus, geography, notes, is_archived, fundable_id, found_for)
+           VALUES ($1, 'founder', $2, $3, $2, $4, $5, $6, $7, $8, $9, $12, $10, $11, $13)
            ON CONFLICT DO NOTHING"#,
     )
     .bind(owner)
@@ -438,6 +479,7 @@ async fn save(state: &AppState, owner: Uuid, id: Uuid, c: &Value) {
     .bind(email.is_none() || suppressed)
     .bind(id)
     .bind(&notes)
+    .bind(investor_id)
     .execute(&state.db)
     .await;
     if let Err(e) = r {
@@ -531,6 +573,13 @@ mod tests {
         assert_eq!(continents(&v(&["Kenya"]), Some("KE"), &v(&["kenya"])), v(&["africa"]));
         assert_eq!(continents(&v(&["Africa"]), None, &v(&["africa"])), Vec::<String>::new());
         assert_eq!(continents(&v(&["Nigeria", "Austria"]), Some("GB"), &[]), v(&["africa", "europe"]));
+    }
+
+    #[test]
+    fn plan_limits() {
+        assert_eq!(monthly_limit(false, false), 0);
+        assert_eq!(monthly_limit(true, false), BASIC_MONTHLY);
+        assert_eq!(monthly_limit(true, true), PRO_MONTHLY);
     }
 
     #[test]

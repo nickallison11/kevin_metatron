@@ -7,6 +7,58 @@
 
 use crate::state::AppState;
 
+/// Voice replies a Free account gets a week, a spoken summary included
+/// (Nick, 2026-12-16: a taste; Basic and Pro have no count, the AI budget
+/// covers them). Env FREE_VOICE_REPLIES_PER_WEEK.
+const FREE_VOICE_PER_WEEK: i64 = 1;
+
+/// Whether Kevin may answer this account in voice: paid plans always, Free
+/// while this week's voice replies remain.
+pub async fn voice_allowed(state: &AppState, user_id: uuid::Uuid) -> bool {
+    let row: Option<(bool, i64)> = sqlx::query_as(
+        r#"SELECT COALESCE(u.is_basic, false) OR COALESCE(u.is_pro, false),
+                  (SELECT COUNT(*) FROM llm_usage l
+                    WHERE l.user_id = u.id AND l.feature = 'tts' AND l.created_at > NOW() - INTERVAL '7 days')
+             FROM users u WHERE u.id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some((paid, used)) = row else { return false };
+    let limit = std::env::var("FREE_VOICE_REPLIES_PER_WEEK")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(FREE_VOICE_PER_WEEK);
+    free_voice_left(paid, used, limit)
+}
+
+fn free_voice_left(paid: bool, used_this_week: i64, limit: i64) -> bool {
+    paid || used_this_week < limit
+}
+
+/// One line under a text reply to a Free user's voice note once this
+/// week's voice reply is used, at most once a week and only when people
+/// can upgrade.
+pub async fn voice_limit_note(state: &AppState, user_id: uuid::Uuid, role: &str, tier: &str) -> Option<&'static str> {
+    if !state.payments_enabled {
+        return None;
+    }
+    let shown: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM llm_usage WHERE user_id = $1 AND feature = 'voice_limit_note' AND created_at > NOW() - INTERVAL '7 days'",
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(1);
+    if shown > 0 {
+        return None;
+    }
+    crate::cost::record_cost(&state.db, Some(user_id), Some(role), Some(tier), "voice_limit_note", "kevin", "note", 0.0).await;
+    Some("Free includes 1 voice reply a week. Basic has voice replies without a weekly limit.")
+}
+
 /// Longest reply we turn into a voice note; anything longer reads better.
 const MAX_VOICE_CHARS: usize = 900;
 
@@ -245,7 +297,14 @@ pub async fn send_whatsapp_voice(state: &AppState, to: &str, audio: Vec<u8>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::reply_needs_text;
+    use super::{free_voice_left, reply_needs_text};
+
+    #[test]
+    fn free_voice_taste() {
+        assert!(free_voice_left(false, 0, 1));
+        assert!(!free_voice_left(false, 1, 1));
+        assert!(free_voice_left(true, 40, 1));
+    }
 
     #[test]
     fn factual_replies_stay_text() {

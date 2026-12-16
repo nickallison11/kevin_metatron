@@ -8,6 +8,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     basicFeatures: [
       "Everything in Free",
       "Kevin on stronger AI models",
+      "Voice replies from Kevin",
       "3 investor matches/week",
       "Strong-match alerts",
       "20 search results with details",
@@ -28,6 +29,7 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     basicFeatures: [
       "Everything in Free",
       "Kevin on stronger AI models",
+      "Voice replies from Kevin",
       "3 founder matches/week",
       "Strong-match alerts",
       "20 search results with details",

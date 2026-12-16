@@ -686,8 +686,15 @@ async fn handle_whatsapp_message(
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
     let user_text = text.clone();
     match kevin_reply_for_linked_user(state, user, text).await {
-        Ok(reply) => {
-            if is_voice
+        Ok(mut reply) => {
+            // Free accounts: 1 voice reply a week, then text (2026-12-16).
+            let may_speak = is_voice && crate::voice::voice_allowed(state, user_id).await;
+            if is_voice && !may_speak {
+                if let Some(note) = crate::voice::voice_limit_note(state, user_id, &role, &tier).await {
+                    reply = format!("{reply}\n\n{note}");
+                }
+            }
+            if may_speak
                 && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await
             {
                 let sent = match crate::voice::tts_ogg(state, &reply).await {
@@ -701,7 +708,7 @@ async fn handle_whatsapp_message(
                     }
                     Err(e) => tracing::warn!("whatsapp voice reply failed, sending text: {e}"),
                 }
-            } else if is_voice {
+            } else if may_speak {
                 // The reply goes as text: a short voice note with the gist first.
                 if let Some(gist) = crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await {
                     let sent = match crate::voice::tts_ogg(state, &gist).await {

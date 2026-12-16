@@ -36,6 +36,7 @@ const freeFeatures = [
 const basicFeatures = [
   "Everything in Free",
   "Kevin on stronger AI models",
+  "Voice replies from Kevin",
   "3 investor matches/week",
   "Strong-match alerts",
   "20 search results with details",
@@ -60,6 +61,7 @@ const investorFreeFeatures = [
 const investorBasicFeatures = [
   "Everything in Free",
   "Kevin on stronger AI models",
+  "Voice replies from Kevin",
   "3 founder matches/week",
   "Strong-match alerts",
   "20 search results with details",

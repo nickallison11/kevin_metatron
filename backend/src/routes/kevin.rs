@@ -936,10 +936,17 @@ async fn telegram_answer(
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
     let user_text = message.clone();
     match kevin_reply_for_linked_user(state, user, message).await {
-        Ok(reply) => {
-            let voice = is_voice
+        Ok(mut reply) => {
+            // Free accounts: 1 voice reply a week, then text (2026-12-16).
+            let may_speak = is_voice && crate::voice::voice_allowed(state, user_id).await;
+            if is_voice && !may_speak {
+                if let Some(note) = crate::voice::voice_limit_note(state, user_id, &role, &tier).await {
+                    reply = format!("{reply}\n\n{note}");
+                }
+            }
+            let voice = may_speak
                 && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
-            let voice_note = if is_voice && !voice {
+            let voice_note = if may_speak && !voice {
                 crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await
             } else {
                 None

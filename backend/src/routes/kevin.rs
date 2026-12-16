@@ -1795,7 +1795,26 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         // Kevin never calls a lower match the strongest.
         let mut matches = matches;
         matches.sort_by(|a, b| b.score.cmp(&a.score));
-        let top: Vec<_> = matches.into_iter().take(8).collect();
+        // Free gets 1 new match a week (2026-12-16): Kevin offers this
+        // week's new match and intros in progress; older ones only when asked.
+        let free: bool = sqlx::query_scalar("SELECT NOT (COALESCE(is_basic, false) OR COALESCE(is_pro, false)) FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(false);
+        let (mut top, mut earlier): (Vec<_>, Vec<_>) = matches.into_iter().take(8).partition(|m| {
+            !free || m.intro_requested_at.is_some() || m.first_matched_at.is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::days(7))
+        });
+        if free && !earlier.is_empty() {
+            parts.push(format!(
+                "Earlier matches (Free plan: one new match a week). Mention these only if the user asks about earlier or more matches; otherwise offer this week's new match and say a new one comes every week, and Basic gets 3 a week: {}",
+                earlier.iter().map(|m| m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into())).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        // Earlier ones are still listed in full below the new ones, marked, so
+        // Kevin can give their details when asked.
+        let earlier_ids: std::collections::HashSet<Uuid> = earlier.iter().map(|m| m.id).collect();
+        top.append(&mut earlier);
         if !top.is_empty() {
             let lines: Vec<String> = top
                 .into_iter()
@@ -1808,6 +1827,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     let mut s = format!("Match: {name} ({}% fit)", m.score);
                     if let Some(status) = status {
                         s.push_str(&format!(" [{status}]"));
+                    }
+                    if earlier_ids.contains(&m.id) {
+                        s.push_str(" [earlier match: only if asked]");
                     }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));

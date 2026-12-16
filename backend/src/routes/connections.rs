@@ -171,15 +171,24 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     .flatten();
     let investor_name = firm_name.unwrap_or_else(|| investor_email.clone());
 
-    let investor_notif: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT telegram_id, whatsapp_number FROM users WHERE id = $1",
+    #[allow(clippy::type_complexity)]
+    let investor_notif: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT telegram_id, whatsapp_number, first_name, last_name, COALESCE(shared_phone, phone_number) FROM users WHERE id = $1",
     )
     .bind(investor_user_id)
     .fetch_optional(&state.db)
     .await
     .ok()
     .flatten();
-    let (inv_tg, inv_wa) = investor_notif.unwrap_or((None, None));
+    let (inv_tg, inv_wa, inv_first, inv_last, inv_phone) = investor_notif.unwrap_or((None, None, None, None, None));
+    // The investor's name and card go to the founder too (2026-12-16): an
+    // accepted intro shares details both ways.
+    let inv_person = match (inv_first.as_deref().filter(|f| !f.is_empty()), inv_last.as_deref().filter(|l| !l.is_empty())) {
+        (Some(f), Some(l)) => Some(format!("{f} {l}")),
+        (Some(f), None) => Some(f.to_string()),
+        _ => None,
+    };
+    let inv_card_phone = inv_wa.clone().or(inv_phone);
 
     let founder: Option<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as(
@@ -203,18 +212,33 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         };
 
         let f_subject = format!("You're connected with {}", investor_name);
-        let f_html = email::intro_accepted_founder_html(&investor_name, &company, &investor_email);
+        let f_html = email::intro_accepted_founder_html(&investor_name, &company, &investor_email, inv_person.as_deref());
+        let reach = match &inv_person {
+            Some(p) if *p != investor_name => format!("{p}, {investor_email}"),
+            _ => investor_email.clone(),
+        };
         let f_msg = format!(
             "🤝 Intro accepted: {} and {} are now connected. Reach them at: {}",
-            company, investor_name, investor_email
+            company, investor_name, reach
         );
-        email::send_email(
+        let inv_full = inv_person.clone().unwrap_or_else(|| investor_name.clone());
+        let inv_vcard = founder_vcard(
+            &inv_full,
+            inv_first.as_deref(),
+            inv_last.as_deref().filter(|l| !l.is_empty() && inv_first.as_deref().is_some_and(|f| !f.is_empty())),
+            &investor_name,
+            inv_card_phone.as_deref(),
+            &investor_email,
+        );
+        email::send_email_with_attachment(
             &state.http_client,
             state.resend_api_key.as_deref(),
             &state.email_from,
             &f_email,
             &f_subject,
             &f_html,
+            &format!("{}.vcf", vcard_filename(&inv_full)),
+            inv_vcard.as_bytes(),
         )
         .await;
         if let (Some(tg), Some(bot)) = (f_tg.as_deref(), state.telegram_bot_token.as_deref()) {
@@ -251,6 +275,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             &investor_name,
             &company,
             &f_email,
+            Some(founder_full_name.as_str()),
             deck_url.as_deref(),
         );
         let inv_msg = format!(
@@ -263,8 +288,8 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         // (WhatsApp `contacts` / Telegram `sendContact`); across apps (WhatsApp <->
         // Telegram) a native card is the wrong app's contact, so the details go as
         // plain text instead. Phone is the founder's WhatsApp number, else the number
-        // they shared via the Telegram bot, else their sign-up phone number. Investors don't get the reverse (their own
-        // card pushed to the founder) — the founder-facing block above stays email-only.
+        // they shared via the Telegram bot, else their sign-up phone number. The
+        // founder gets the investor's card by email too (above).
         let founder_on_whatsapp = f_wa.is_some();
         let founder_on_telegram = !founder_on_whatsapp && f_tg.is_some();
         let card_phone: Option<String> = f_wa.clone().or(f_shared_phone);

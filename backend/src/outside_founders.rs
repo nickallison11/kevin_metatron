@@ -13,8 +13,8 @@
 //! matched with them.
 //!
 //! Weekly fill (Nick, 2026-12-15): while metatron is small, outside finds
-//! fill each paying user's weekly matches (Basic 10, Pro 25), only as many
-//! as are missing. Their plan pays: the cost counts in their monthly AI
+//! fill each paying user's weekly matches (the plan's weekly match limit:
+//! Basic 3, Pro 6 since 2026-12-16), only as many as are missing. Their plan pays: the cost counts in their monthly AI
 //! budget, and the fill stops once that is used up. outside_investors.rs
 //! does the same for founders.
 
@@ -31,11 +31,6 @@ use crate::state::AppState;
 
 /// New finds saved per run, at most.
 pub(crate) const PER_RUN: usize = 10;
-/// Outside finds per paying user per week, by plan (the weekly match
-/// limits). Env OUTSIDE_FILL_BASIC_WEEKLY / OUTSIDE_FILL_PRO_WEEKLY: lower
-/// them as metatron grows.
-const BASIC_WEEKLY: i64 = 10;
-const PRO_WEEKLY: i64 = 25;
 /// Result pages tried per search when the first ones hold only known finds.
 pub(crate) const MAX_PAGES: i64 = 3;
 /// A match this good counts as filled (outside startups are only shown at 60+).
@@ -222,16 +217,19 @@ pub fn spawn_discover(state: Arc<AppState>, investor_id: Uuid) {
     });
 }
 
-/// Outside finds a week for a plan; Free gets none.
-fn weekly_target(is_basic: bool, is_pro: bool) -> i64 {
-    let env = |k: &str, d: i64| env_key(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
-    if is_pro {
-        env("OUTSIDE_FILL_PRO_WEEKLY", PRO_WEEKLY)
+/// Outside finds a week: the plan's weekly match limit (*_MATCH_LIMIT;
+/// Nick, 2026-12-16: a match is a match, however it was found). Free gets
+/// none; 0 (unlimited) fills up to `PER_RUN` a run, within the budget.
+fn weekly_target(limits: (i64, i64, i64), is_basic: bool, is_pro: bool) -> i64 {
+    let (_, basic, pro) = limits;
+    let limit = if is_pro {
+        pro
     } else if is_basic {
-        env("OUTSIDE_FILL_BASIC_WEEKLY", BASIC_WEEKLY)
+        basic
     } else {
-        0
-    }
+        return 0;
+    };
+    if limit <= 0 { i64::MAX / 4 } else { limit }
 }
 
 /// How many matches are still missing this week.
@@ -244,15 +242,21 @@ fn missing(target: i64, good_this_week: i64, waiting: i64, found_this_week: i64)
 /// New outside finds this paying user needs now (0 when their week is
 /// filled or their monthly budget is used up), at most `PER_RUN`.
 pub(crate) async fn weekly_room(state: &AppState, user_id: Uuid) -> usize {
-    let plan: Option<(bool, bool)> =
-        sqlx::query_as("SELECT COALESCE(is_basic, false), COALESCE(is_pro, false) FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-    let Some((is_basic, is_pro)) = plan else { return 0 };
-    let target = weekly_target(is_basic, is_pro);
+    let plan: Option<(bool, bool, String)> = sqlx::query_as(
+        "SELECT COALESCE(is_basic, false), COALESCE(is_pro, false), role::text FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some((is_basic, is_pro, role)) = plan else { return 0 };
+    let limits = if role == "INVESTOR" {
+        (state.investor_match_limit_free, state.investor_match_limit_basic, state.investor_match_limit_pro)
+    } else {
+        (state.match_limit_free, state.match_limit_basic, state.match_limit_pro)
+    };
+    let target = weekly_target(limits, is_basic, is_pro);
     if target <= 0 {
         return 0;
     }
@@ -639,9 +643,10 @@ mod tests {
 
     #[test]
     fn weekly_fill() {
-        assert_eq!(weekly_target(false, false), 0);
-        assert_eq!(weekly_target(true, false), BASIC_WEEKLY);
-        assert_eq!(weekly_target(true, true), PRO_WEEKLY);
+        assert_eq!(weekly_target((1, 3, 6), false, false), 0);
+        assert_eq!(weekly_target((1, 3, 6), true, false), 3);
+        assert_eq!(weekly_target((1, 3, 6), true, true), 6);
+        assert!(weekly_target((1, 3, 0), true, true) > 1000);
         // 10 a week: 4 good matches and 2 finds waiting -> 4 more.
         assert_eq!(missing(10, 4, 2, 2), 4);
         // Already found 10 this week (some scored low): no more.

@@ -201,8 +201,8 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 
 | Feature | Free | Basic | Pro |
 |---|---|---|---|
-| Kevin messages/day | 20 (shared all channels) | No count: AI spend capped at 50% of net payment/month (`ai_budget.rs`), then Flash-Lite + 20/day | Same as Basic, stronger models |
-| Kevin matches/week | 1 | 10 | 25 (env; 0 = unlimited) |
+| Kevin messages/day | 20 (shared all channels) | No count: AI + data spend capped at 30% of net payment/month (`ai_budget.rs`; was 50% until 2026-12-16), then Flash-Lite + 20/day | Same as Basic, stronger models |
+| Kevin matches/week (inside or outside metatron, filled weekly) | 1 | 3 | 6 (env; 0 = unlimited) |
 | Match cache refresh | 7 days | 6 hours | 6 hours |
 | Pitch deck | Permanent, private encrypted storage; founder shows/hides it (since 2026-12-06) | same | same |
 | Kevin reads deck (chat + matching, `deck_text`) | Yes (since 2026-12-08) | Yes | Yes |
@@ -232,6 +232,10 @@ Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-l
 - Decks never expire, on any plan (decided 2026-10-21): uploads set `deck_expires_at = NULL`. The day-7/day-13/expired emails were removed 2026-11-05.
 - **Do NOT unpin from Pinata** — IPFS is public network, unpinning only removes from our account. Just hide the URL.
 - Legacy: a deck with a past `deck_expires_at` is still hidden from investors by a CASE expression in SQL (returns NULL if expired), in `deals.rs`, `connections.rs`, `kevin_matches.rs`.
+
+### Prices (doubled 2026-12-16, `frontend/lib/pricing.ts`; Stripe lookup keys `{plan}_{billing}_{currency}`)
+- Basic: $19.99 / €17.99 / R339.99 a month; $199.99 / €179.99 / R3,399.99 a year
+- Pro: $39.99 / €35.99 / R679.99 a month; $399.99 / €359.99 / R6,799.99 a year
 
 ### Payment Providers
 - **Paystack** — fiat/ZAR recurring subscriptions

@@ -121,7 +121,7 @@ export default function MonthlyReport({
           {showUpgrade && (
             <Section style={upgradeSection}>
               <Text style={upgradeText}>
-                Upgrade to Basic for 10 {founder ? "investor" : "founder"} matches a week.
+                Upgrade to Basic for 3 {founder ? "investor" : "founder"} matches a week.
               </Text>
               <Link
                 href={`${platformUrl}/${founder ? "startup" : "investor"}/settings/subscription`}

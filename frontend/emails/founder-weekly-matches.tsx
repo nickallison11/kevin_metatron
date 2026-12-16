@@ -81,7 +81,7 @@ export default function FounderWeeklyMatches({
           {showUpgrade && (
             <Section style={upgradeSection}>
               <Text style={upgradeText}>
-                Upgrade to Basic for 10 investor matches a week.
+                Upgrade to Basic for 3 investor matches a week.
               </Text>
               <Link
                 href={`${platformUrl}/startup/settings/subscription`}

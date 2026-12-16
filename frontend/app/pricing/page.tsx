@@ -36,7 +36,7 @@ const freeFeatures = [
 const basicFeatures = [
   "Everything in Free",
   "Kevin on stronger AI models",
-  "10 investor matches/week",
+  "3 investor matches/week",
   "Strong-match alerts",
   "20 search results with details",
   "Kevin fills in your profile from your deck, website or LinkedIn",
@@ -46,7 +46,7 @@ const basicFeatures = [
 const founderProFeatures = [
   "Everything in Basic",
   "Kevin on our most capable AI models",
-  "25 investor matches/week",
+  "6 investor matches/week",
   "50 search results",
 ];
 
@@ -60,17 +60,16 @@ const investorFreeFeatures = [
 const investorBasicFeatures = [
   "Everything in Free",
   "Kevin on stronger AI models",
-  "10 founder matches/week",
+  "3 founder matches/week",
   "Strong-match alerts",
   "20 search results with details",
-  "Startups outside metatron, found by Kevin",
   "Kevin fills in your profile from your website or LinkedIn",
 ];
 
 const investorProFeatures = [
   "Everything in Basic",
   "Kevin on our most capable AI models",
-  "25 founder matches/week",
+  "6 founder matches/week",
   "50 search results",
 ];
 

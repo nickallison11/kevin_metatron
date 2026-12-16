@@ -1,6 +1,7 @@
 //! AI budget per paid account (2026-12-11). Basic and Pro may spend at most
-//! half of what their payment netted (after tax and Stripe's fee) on AI, so
-//! every paid account keeps at least a 50% margin on AI costs. There is no
+//! 30% of what their payment netted (after tax and Stripe's fee) on AI and
+//! data (was 50% until prices doubled, 2026-12-16), so every paid account
+//! keeps at least a 70% margin on these costs. There is no
 //! message count for paid plans: as the month's budget is used, Kevin steps
 //! down to cheaper models, and once it is gone he answers on Flash-Lite with
 //! Free's daily allowance and points the user to connecting their own AI
@@ -15,11 +16,11 @@ use uuid::Uuid;
 use crate::state::AppState;
 
 /// Share of the net payment that may go on AI.
-const BUDGET_SHARE: f64 = 0.5;
+const BUDGET_SHARE: f64 = 0.3;
 /// Monthly budget in USD when a paid account has no current invoice
-/// (accounts set up by hand): half of the US price, less ~10% for fees.
-const FALLBACK_BASIC_USD: f64 = 4.50;
-const FALLBACK_PRO_USD: f64 = 9.00;
+/// (accounts set up by hand): 30% of the US price, less ~10% for fees.
+const FALLBACK_BASIC_USD: f64 = 5.40;
+const FALLBACK_PRO_USD: f64 = 10.80;
 /// Older invoices without a recorded net amount: assume ~10% went to tax and fees.
 const NET_ESTIMATE: f64 = 0.9;
 

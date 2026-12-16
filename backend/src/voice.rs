@@ -7,14 +7,26 @@
 
 use crate::state::AppState;
 
-/// Voice replies a Free account gets a week, a spoken summary included
-/// (Nick, 2026-12-16: a taste; Basic and Pro have no count, the AI budget
+/// Voice replies a Free account gets a week (Nick, 2026-12-16: a taste; Basic and Pro have no count, the AI budget
 /// covers them). Env FREE_VOICE_REPLIES_PER_WEEK.
 const FREE_VOICE_PER_WEEK: i64 = 1;
 
-/// Whether Kevin may answer this account in voice: paid plans always, Free
-/// while this week's voice replies remain.
-pub async fn voice_allowed(state: &AppState, user_id: uuid::Uuid) -> bool {
+/// Who may hear Kevin: paid plans always (`paid`), Free while this week's
+/// voice reply remains (`allowed`).
+pub struct VoiceAccess {
+    pub paid: bool,
+    pub allowed: bool,
+}
+
+impl VoiceAccess {
+    /// A short spoken summary beside a text reply: paid plans only, so a
+    /// Free account's one voice reply a week is a real answer, never a gist.
+    pub fn summary(&self) -> bool {
+        self.paid
+    }
+}
+
+pub async fn voice_access(state: &AppState, user_id: uuid::Uuid) -> VoiceAccess {
     let row: Option<(bool, i64)> = sqlx::query_as(
         r#"SELECT COALESCE(u.is_basic, false) OR COALESCE(u.is_pro, false),
                   (SELECT COUNT(*) FROM llm_usage l
@@ -26,12 +38,12 @@ pub async fn voice_allowed(state: &AppState, user_id: uuid::Uuid) -> bool {
     .await
     .ok()
     .flatten();
-    let Some((paid, used)) = row else { return false };
+    let Some((paid, used)) = row else { return VoiceAccess { paid: false, allowed: false } };
     let limit = std::env::var("FREE_VOICE_REPLIES_PER_WEEK")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(FREE_VOICE_PER_WEEK);
-    free_voice_left(paid, used, limit)
+    VoiceAccess { paid, allowed: free_voice_left(paid, used, limit) }
 }
 
 fn free_voice_left(paid: bool, used_this_week: i64, limit: i64) -> bool {

@@ -926,6 +926,53 @@ fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
     .to_string()
 }
 
+/// "intro requested today, waiting for their answer" and the like, for the
+/// match list in Kevin's context.
+fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> {
+    if m.intro_accepted_at.is_some() {
+        return Some("intro accepted: they said yes".into());
+    }
+    if m.intro_passed_at.is_some() {
+        return Some("they passed on the intro".into());
+    }
+    let at = m.intro_requested_at?;
+    let days = (chrono::Utc::now() - at).num_days();
+    let when = match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    Some(format!("intro requested {when}, waiting for their answer"))
+}
+
+async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "STARTUP".to_string())
+}
+
+/// What Kevin says when asked how to upgrade: the link and what each plan
+/// gives. Prices as in frontend/lib/pricing.ts (keep in step).
+fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
+    let link = crate::email::localize_links("https://kevin.metatron.id/pricing");
+    if !state.payments_enabled {
+        return format!(
+            "Paid plans are not open yet. If the user asks about upgrading, say so and give {link}, where they can ask to be told when Basic and Pro open."
+        );
+    }
+    let list = |plan: &str| crate::routes::stripe_billing::plan_includes(state, role, plan).join("; ");
+    let basic = format!("Basic, $19.99 or €17.99 a month ($199.99 or €179.99 a year): {}", list("basic"));
+    let pro = format!("Pro, $39.99 or €35.99 a month ($399.99 or €359.99 a year): {}", list("pro"));
+    let plans = if is_basic { pro } else { format!("{basic}. {pro}") };
+    format!(
+        "Upgrading: when the user asks how to upgrade, what a plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
+    )
+}
+
 /// Kevin's answer to a linked Telegram user, as the bot expects it.
 async fn telegram_answer(
     state: &Arc<AppState>,
@@ -938,7 +985,8 @@ async fn telegram_answer(
     match kevin_reply_for_linked_user(state, user, message).await {
         Ok(mut reply) => {
             // Free accounts: 1 voice reply a week, then text (2026-12-16).
-            let may_speak = is_voice && crate::voice::voice_allowed(state, user_id).await;
+            let access = crate::voice::voice_access(state, user_id).await;
+            let may_speak = is_voice && access.allowed;
             if is_voice && !may_speak {
                 if let Some(note) = crate::voice::voice_limit_note(state, user_id, &role, &tier).await {
                     reply = format!("{reply}\n\n{note}");
@@ -946,7 +994,7 @@ async fn telegram_answer(
             }
             let voice = may_speak
                 && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
-            let voice_note = if may_speak && !voice {
+            let voice_note = if may_speak && !voice && access.summary() {
                 crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await
             } else {
                 None
@@ -1437,6 +1485,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
         parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+        if !is_pro {
+            parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic));
+        }
     }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
@@ -1749,13 +1800,14 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             let lines: Vec<String> = top
                 .into_iter()
                 .map(|m| {
+                    let status = intro_status(&m);
                     let name = m
                         .company_name
                         .or(m.firm_name)
                         .unwrap_or_else(|| "Unnamed match".to_string());
                     let mut s = format!("Match: {name} ({}% fit)", m.score);
-                    if m.intro_requested_at.is_some() {
-                        s.push_str(" [intro already requested]");
+                    if let Some(status) = status {
+                        s.push_str(&format!(" [{status}]"));
                     }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));
@@ -1783,7 +1835,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                 })
                 .collect();
             parts.push(format!(
-                "Current top matches (share these details directly when asked — no need to send the user to the platform to see them). When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in:\n{}",
+                "Current top matches (share these details directly when asked — no need to send the user to the platform to see them). When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user mentions an intro they asked for, confirm it from the mark in brackets (requested and waiting, accepted, or passed); while it waits, say you'll let them know when the other side answers:\n{}",
                 lines.join("\n\n")
             ));
         }

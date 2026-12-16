@@ -562,8 +562,9 @@ fn plan_started_chat(name: &str, includes: &[String], role: &str, upgrade: bool)
     format!("You're on {name} now. Here's what you get:\n\n{list}{ask}")
 }
 
-/// What a plan gives this role, from the limits the code enforces.
-fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
+/// What a plan gives this role, from the limits the code enforces. Also
+/// what Kevin tells someone who asks how to upgrade (kevin.rs).
+pub(crate) fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
     let per_week = |limit: i64, who: &str| {
         if limit <= 0 {
             format!("Unlimited {who} matches")
@@ -579,6 +580,9 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
         _ => "Kevin on fast AI models, daily limit".to_string(),
     };
     let paid = plan != "free";
+    let voice = |plan: &str| {
+        if plan == "free" { "1 voice reply from Kevin a week".to_string() } else { "Voice replies from Kevin".to_string() }
+    };
     // Network search limits from mcp.rs search_network.
     let search_results = |plan: &str| match plan {
         "pro" => "50 search results".to_string(),
@@ -592,10 +596,9 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 "basic" => state.investor_match_limit_basic,
                 _ => state.investor_match_limit_free,
             };
-            let mut items = vec![per_week(limit, "founder"), messages];
+            let mut items = vec![per_week(limit, "founder"), messages, voice(plan)];
             if paid {
                 items.push("Strong-match alerts".to_string());
-                items.push("Startups outside metatron, found by Kevin".to_string());
             }
             items.push(search_results(plan));
             if paid {
@@ -610,7 +613,7 @@ fn plan_includes(state: &AppState, role: &str, plan: &str) -> Vec<String> {
                 "basic" => state.match_limit_basic,
                 _ => state.match_limit_free,
             };
-            let mut items = vec![per_week(limit, "investor"), messages];
+            let mut items = vec![per_week(limit, "investor"), messages, voice(plan)];
             if paid {
                 items.push("Strong-match alerts".to_string());
             }

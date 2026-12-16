@@ -930,7 +930,7 @@ fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
 /// match list in Kevin's context.
 fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> {
     if m.intro_accepted_at.is_some() {
-        return Some("intro accepted: they said yes".into());
+        return Some("intro accepted: they said yes, and each side's contact details were sent by email and on WhatsApp or Telegram".into());
     }
     if m.intro_passed_at.is_some() {
         return Some("they passed on the intro".into());
@@ -965,8 +965,8 @@ fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
         );
     }
     let list = |plan: &str| crate::routes::stripe_billing::plan_includes(state, role, plan).join("; ");
-    let basic = format!("Basic, $19.99 or €17.99 a month ($199.99 or €179.99 a year): {}", list("basic"));
-    let pro = format!("Pro, $39.99 or €35.99 a month ($399.99 or €359.99 a year): {}", list("pro"));
+    let basic = format!("Basic: $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year). It includes: {}", list("basic"));
+    let pro = format!("Pro: $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year). It includes: {}", list("pro"));
     let plans = if is_basic { pro } else { format!("{basic}. {pro}") };
     format!(
         "Upgrading: when the user asks how to upgrade, what a plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
@@ -1802,19 +1802,17 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             .fetch_one(&state.db)
             .await
             .unwrap_or(false);
-        let (mut top, mut earlier): (Vec<_>, Vec<_>) = matches.into_iter().take(8).partition(|m| {
+        let (top, earlier): (Vec<_>, Vec<_>) = matches.into_iter().take(8).partition(|m| {
             !free || m.intro_requested_at.is_some() || m.first_matched_at.is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::days(7))
         });
+        // Free: earlier matches are left out of Kevin's list (the model listed
+        // them anyway when only told not to); they stay on the dashboard.
         if free && !earlier.is_empty() {
             parts.push(format!(
-                "Earlier matches (Free plan: one new match a week). Mention these only if the user asks about earlier or more matches; otherwise offer this week's new match and say a new one comes every week, and Basic gets 3 a week: {}",
-                earlier.iter().map(|m| m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into())).collect::<Vec<_>>().join(", ")
+                "Free plan: one new match a week. Earlier matches are on the user's dashboard ({} of them), not listed here; if they ask for more matches, say a new one comes every week, earlier ones are on their dashboard, and Basic gets 3 new matches a week.",
+                earlier.len()
             ));
         }
-        // Earlier ones are still listed in full below the new ones, marked, so
-        // Kevin can give their details when asked.
-        let earlier_ids: std::collections::HashSet<Uuid> = earlier.iter().map(|m| m.id).collect();
-        top.append(&mut earlier);
         if !top.is_empty() {
             let lines: Vec<String> = top
                 .into_iter()
@@ -1827,9 +1825,6 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     let mut s = format!("Match: {name} ({}% fit)", m.score);
                     if let Some(status) = status {
                         s.push_str(&format!(" [{status}]"));
-                    }
-                    if earlier_ids.contains(&m.id) {
-                        s.push_str(" [earlier match: only if asked]");
                     }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));

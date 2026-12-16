@@ -224,7 +224,7 @@ impl Settings {
         let match_limit_pro = env::var("FOUNDER_PRO_MATCH_LIMIT")
             .ok()
             .and_then(|s| s.trim().parse::<i64>().ok())
-            .unwrap_or(6);
+            .unwrap_or(10);
 
         let investor_match_limit_free = env::var("INVESTOR_FREE_MATCH_LIMIT")
             .ok()
@@ -237,7 +237,7 @@ impl Settings {
         let investor_match_limit_pro = env::var("INVESTOR_PRO_MATCH_LIMIT")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(6);
+            .unwrap_or(10);
 
         let cron_secret = env::var("CRON_SECRET")
             .ok()

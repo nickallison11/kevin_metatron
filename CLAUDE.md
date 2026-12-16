@@ -202,7 +202,7 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 | Feature | Free | Basic | Pro |
 |---|---|---|---|
 | Kevin messages/day | 20 (shared all channels) | No count: AI + data spend capped at 30% of net payment/month (`ai_budget.rs`; was 50% until 2026-12-16), then Flash-Lite + 20/day | Same as Basic, stronger models |
-| Kevin matches/week (inside or outside metatron, filled weekly) | 1 | 3 | 6 (env; 0 = unlimited) |
+| Kevin matches/week (inside or outside metatron, filled weekly) | 1 | 3 | 10 (env; 0 = unlimited) |
 | Match cache refresh | 7 days | 6 hours | 6 hours |
 | Pitch deck | Permanent, private encrypted storage; founder shows/hides it (since 2026-12-06) | same | same |
 | Kevin reads deck (chat + matching, `deck_text`) | Yes (since 2026-12-08) | Yes | Yes |

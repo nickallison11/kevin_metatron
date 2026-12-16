@@ -46,7 +46,7 @@ const basicFeatures = [
 const founderProFeatures = [
   "Everything in Basic",
   "Kevin on our most capable AI models",
-  "6 investor matches/week",
+  "10 investor matches/week",
   "50 search results",
 ];
 
@@ -69,7 +69,7 @@ const investorBasicFeatures = [
 const investorProFeatures = [
   "Everything in Basic",
   "Kevin on our most capable AI models",
-  "6 founder matches/week",
+  "10 founder matches/week",
   "50 search results",
 ];
 

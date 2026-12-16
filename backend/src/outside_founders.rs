@@ -14,7 +14,7 @@
 //!
 //! Weekly fill (Nick, 2026-12-15): while metatron is small, outside finds
 //! fill each paying user's weekly matches (the plan's weekly match limit:
-//! Basic 3, Pro 6 since 2026-12-16), only as many as are missing. Their plan pays: the cost counts in their monthly AI
+//! Basic 3, Pro 10 since 2026-12-16), only as many as are missing. Their plan pays: the cost counts in their monthly AI
 //! budget, and the fill stops once that is used up. outside_investors.rs
 //! does the same for founders.
 

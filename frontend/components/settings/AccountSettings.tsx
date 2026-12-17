@@ -12,7 +12,7 @@ import { PasswordRules } from "@/components/PasswordRules";
 import { PasswordInput } from "@/components/PasswordInput";
 import MetatronLoader from "@/components/MetatronLoader";
 
-type Tab = "account" | "security" | "notifications" | "listing" | "delete";
+type Tab = "account" | "security" | "notifications" | "sharing" | "listing" | "delete";
 
 const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--card-shadow)]";
 const input =
@@ -88,7 +88,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
   // The account menu links straight to a tab with ?tab=security etc.
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "account" || t === "security" || t === "notifications" || t === "listing" || t === "delete") setTab(t);
+    if (t === "account" || t === "security" || t === "notifications" || t === "sharing" || t === "listing" || t === "delete") setTab(t);
   }, []);
 
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -140,6 +140,9 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
   const [emailPrefsSaving, setEmailPrefsSaving] = useState(false);
 
   const [publicListingLoaded, setPublicListingLoaded] = useState(false);
+  const [sharing, setSharing] = useState<{ share_phone: boolean; share_linkedin: boolean; phone: string | null; linkedin_url: string | null } | null>(null);
+  const [sharingSaving, setSharingSaving] = useState(false);
+  const [sharingMsg, setSharingMsg] = useState<string | null>(null);
   const [isPubliclyListed, setIsPubliclyListed] = useState(true);
   const [publicListingMsg, setPublicListingMsg] = useState<string | null>(null);
   const [publicListingSaving, setPublicListingSaving] = useState(false);
@@ -206,6 +209,12 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
           setUnsubscribedAll(ep.unsubscribed_all ?? false);
           setEmailPrefsLoaded(true);
         }
+      } catch {
+        // non-fatal
+      }
+      try {
+        const shRes = await fetch(`${API_BASE}/auth/intro-sharing`, { headers: authHeaders(token) });
+        if (shRes.ok) setSharing(await shRes.json());
       } catch {
         // non-fatal
       }
@@ -496,6 +505,29 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
     }
   }
 
+  async function toggleSharing(key: "share_phone" | "share_linkedin") {
+    if (!token || !sharing) return;
+    const prev = sharing;
+    const next = { ...sharing, [key]: !sharing[key] };
+    setSharing(next);
+    setSharingSaving(true);
+    setSharingMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/auth/intro-sharing`, {
+        method: "PUT",
+        headers: authJsonHeaders(token),
+        body: JSON.stringify({ share_phone: next.share_phone, share_linkedin: next.share_linkedin }),
+      });
+      if (!res.ok) throw new Error();
+      setSharingMsg("Saved.");
+    } catch {
+      setSharing(prev);
+      setSharingMsg("Could not save.");
+    } finally {
+      setSharingSaving(false);
+    }
+  }
+
   async function togglePublicListing() {
     if (!token) return;
     const next = !isPubliclyListed;
@@ -567,6 +599,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
     ["account", "Account"],
     ["security", "Security"],
     ["notifications", "Notifications"],
+    ["sharing", "Intro sharing"],
     ...(isFounder ? ([["listing", "Public listing"]] as [Tab, string][]) : []),
     ["delete", "Delete account"],
   ];
@@ -979,6 +1012,29 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                   )}
                 </section>
                 <Note text={emailPrefsMsg} />
+              </>
+            )}
+
+            {tab === "sharing" && (
+              <>
+                <section className={card}>
+                  {!sharing ? (
+                    <MetatronLoader compact />
+                  ) : (
+                    <>
+                      <Row title="Name, company, email" sub="Shared when you accept an intro">
+                        <span className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--text-muted)]">Always</span>
+                      </Row>
+                      <Row title="Phone" sub={sharing.phone ? `+${sharing.phone}` : "No number on your account"}>
+                        <Switch label="Share phone" on={sharing.share_phone} disabled={sharingSaving} onChange={() => void toggleSharing("share_phone")} />
+                      </Row>
+                      <Row title="LinkedIn" sub={sharing.linkedin_url || "No LinkedIn on your account"}>
+                        <Switch label="Share LinkedIn" on={sharing.share_linkedin} disabled={sharingSaving} onChange={() => void toggleSharing("share_linkedin")} />
+                      </Row>
+                    </>
+                  )}
+                </section>
+                <Note text={sharingMsg} />
               </>
             )}
 

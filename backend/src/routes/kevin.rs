@@ -1489,6 +1489,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic));
         }
     }
+    if let Ok(Some((phone, linkedin))) =
+        sqlx::query_as::<_, (bool, bool)>("SELECT share_phone_on_intro, share_linkedin_on_intro FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+    {
+        let on = |b: bool| if b { "shared" } else { "not shared (turned off)" };
+        parts.push(format!(
+            "When the user accepts an intro, the other side gets their contact card by email and on WhatsApp or Telegram: name, company and email always; phone {}; LinkedIn profile link {}. They change this in Settings > Intro sharing.",
+            on(phone), on(linkedin)
+        ));
+    }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
         r#"

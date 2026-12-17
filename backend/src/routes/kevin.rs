@@ -2640,96 +2640,15 @@ async fn run_kevin_tool(
         }
 
         "search_network" => {
-            let query = tool_input["query"].as_str().unwrap_or("").to_lowercase();
-            let filter = tool_input["filter"].as_str().unwrap_or("all");
-
-            if query.trim().is_empty() {
-                return "Please provide a search term.".to_string();
-            }
-
-            let like = format!("%{query}%");
-            let mut results = Vec::new();
-
-            if filter == "founders" || filter == "all" {
-                #[derive(sqlx::FromRow)]
-                struct FounderResult {
-                    company_name: Option<String>,
-                    one_liner: Option<String>,
-                    stage: Option<String>,
-                    sector: Option<String>,
-                    country: Option<String>,
-                }
-                let founders: Vec<FounderResult> = sqlx::query_as(
-                    r#"SELECT company_name, one_liner, stage, sector, country::text
-                       FROM profiles
-                       WHERE company_name ILIKE $1
-                          OR sector ILIKE $1
-                          OR stage ILIKE $1
-                          OR country::text ILIKE $1
-                          OR one_liner ILIKE $1
-                       ORDER BY updated_at DESC
-                       LIMIT 8"#,
-                )
-                .bind(&like)
-                .fetch_all(&state.db)
-                .await
-                .unwrap_or_default();
-
-                for f in founders {
-                    let mut line = format!("[Founder] {}", f.company_name.as_deref().unwrap_or("Unknown"));
-                    if let Some(v) = f.one_liner { line.push_str(&format!(" — {v}")); }
-                    let mut meta = Vec::new();
-                    if let Some(v) = f.stage { meta.push(v); }
-                    if let Some(v) = f.sector { meta.push(v); }
-                    if let Some(v) = f.country { meta.push(v.trim().to_string()); }
-                    if !meta.is_empty() { line.push_str(&format!(" ({})", meta.join(", "))); }
-                    results.push(line);
-                }
-            }
-
-            if filter == "investors" || filter == "all" {
-                #[derive(sqlx::FromRow)]
-                struct InvestorResult {
-                    firm_name: Option<String>,
-                    bio: Option<String>,
-                    sectors: Option<Vec<String>>,
-                    stages: Option<Vec<String>>,
-                    country: Option<String>,
-                }
-                let investors: Vec<InvestorResult> = sqlx::query_as(
-                    r#"SELECT firm_name, bio, sectors, stages, country
-                       FROM investor_profiles
-                       WHERE firm_name ILIKE $1
-                          OR bio ILIKE $1
-                          OR country ILIKE $1
-                          OR sectors::text ILIKE $1
-                          OR stages::text ILIKE $1
-                       ORDER BY updated_at DESC
-                       LIMIT 8"#,
-                )
-                .bind(&like)
-                .fetch_all(&state.db)
-                .await
-                .unwrap_or_default();
-
-                for i in investors {
-                    let mut line = format!("[Investor] {}", i.firm_name.as_deref().unwrap_or("Unknown firm"));
-                    if let Some(v) = i.bio { if !v.trim().is_empty() { line.push_str(&format!(" — {}", v.chars().take(120).collect::<String>())); } }
-                    let mut meta = Vec::new();
-                    if let Some(v) = i.sectors { if !v.is_empty() { meta.push(format!("sectors: {}", v.join(", "))); } }
-                    if let Some(v) = i.stages { if !v.is_empty() { meta.push(format!("stages: {}", v.join(", "))); } }
-                    if let Some(v) = i.country { meta.push(v); }
-                    if !meta.is_empty() { line.push_str(&format!(" ({})", meta.join("; "))); }
-                    results.push(line);
-                }
-            }
-
-            if results.is_empty() {
-                format!("No results found for '{query}' in the metatron network.")
-            } else {
-                results.join("
-")
-            }
+            let (is_basic, is_pro): (bool, bool) = sqlx::query_as(
+                "SELECT COALESCE(is_basic, false), COALESCE(is_pro, false) FROM users WHERE id = $1",
+            )
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or((false, false));
+            let kind = tool_input["filter"].as_str().unwrap_or("all");
+            super::mcp::search_network_for(state, user_id, is_basic, is_pro, tool_input["query"].as_str().unwrap_or(""), kind).await
         }
 
         "search_web" => {

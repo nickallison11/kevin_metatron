@@ -98,7 +98,8 @@ pub struct ReceivedIntro {
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Deal {
     pub id: Uuid,
-    pub other_user_id: Uuid,
+    /// None for an intro to someone outside metatron (no profile to open).
+    pub other_user_id: Option<Uuid>,
     pub direction: String,
     pub status: String,
     pub requested_at: chrono::DateTime<chrono::Utc>,
@@ -238,33 +239,49 @@ async fn get_deals(
                            WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
                            ELSE 'requested' END AS status,
                       km.intro_requested_at AS requested_at,
-                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at,
+                      NULL::text AS outside_name
                  FROM kevin_matches km
                 WHERE km.for_user_id = $1 AND km.matched_user_id IS NOT NULL AND km.intro_requested_at IS NOT NULL
+               UNION ALL
+               -- Intros the viewer asked for to someone outside metatron
+               -- (left out until 2026-12-17, so they never showed).
+               SELECT km.id, NULL::uuid, 'sent',
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'declined'
+                           WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
+                           ELSE 'requested' END,
+                      km.intro_requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at),
+                      NULLIF(TRIM(COALESCE(km.display_name, cnc.firm_or_company, cnc.name)), '')
+                 FROM kevin_matches km
+                 LEFT JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
+                WHERE km.for_user_id = $1 AND km.matched_user_id IS NULL AND km.contact_id IS NOT NULL
+                  AND km.intro_requested_at IS NOT NULL
                UNION ALL
                -- Intros the viewer was asked for and has answered.
                SELECT km.id, km.for_user_id, 'received',
                       CASE WHEN km.intro_passed_at IS NOT NULL THEN 'passed' ELSE 'connected' END,
                       km.intro_requested_at,
-                      COALESCE(km.intro_passed_at, km.intro_accepted_at)
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at),
+                      NULL::text
                  FROM kevin_matches km
                 WHERE km.matched_user_id = $1 AND km.intro_requested_at IS NOT NULL
                   AND (km.intro_accepted_at IS NOT NULL OR km.intro_passed_at IS NOT NULL)
            ),
            -- One row per person: the intro that got furthest, then the latest.
            one AS (
-               SELECT DISTINCT ON (other_user_id) * FROM d
-                ORDER BY other_user_id,
+               SELECT DISTINCT ON (COALESCE(other_user_id, id)) * FROM d
+                ORDER BY COALESCE(other_user_id, id),
                          CASE status WHEN 'connected' THEN 0 WHEN 'requested' THEN 2 ELSE 1 END,
                          updated_at DESC
            )
            SELECT d.id, d.other_user_id, d.direction, d.status, d.requested_at, d.updated_at,
-                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name) AS name,
+                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name, d.outside_name) AS name,
                   p.one_liner, p.stage, p.sector, p.country,
                   a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
                   f.outcome, f.reason AS outcome_reason
              FROM one d
-             JOIN users u ON u.id = d.other_user_id
+             LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
              LEFT JOIN investor_profiles ip ON ip.user_id = d.other_user_id
              LEFT JOIN angel_scores a ON a.founder_user_id = d.other_user_id

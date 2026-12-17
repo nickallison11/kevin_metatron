@@ -263,7 +263,7 @@ export default function StartupDashboardPage() {
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="text-base font-semibold">Top investor matches</h2>
               <span className="text-[13px] text-[var(--text-muted)]">
-                {paid ? `${newThisWeek} new this week · ` : "1 new match a week on Free · "}
+                {!me ? "" : paid ? `${newThisWeek} new this week · ` : "1 new match a week on Free · "}
                 <Link href="/startup/investors?mine=1" className="text-[var(--accent-fg)] hover:underline">
                   See all
                 </Link>

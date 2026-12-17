@@ -98,7 +98,8 @@ pub struct ReceivedIntro {
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Deal {
     pub id: Uuid,
-    pub other_user_id: Uuid,
+    /// None for an intro to someone outside metatron (no profile to open).
+    pub other_user_id: Option<Uuid>,
     pub direction: String,
     pub status: String,
     pub requested_at: chrono::DateTime<chrono::Utc>,
@@ -238,33 +239,49 @@ async fn get_deals(
                            WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
                            ELSE 'requested' END AS status,
                       km.intro_requested_at AS requested_at,
-                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at) AS updated_at,
+                      NULL::text AS outside_name
                  FROM kevin_matches km
                 WHERE km.for_user_id = $1 AND km.matched_user_id IS NOT NULL AND km.intro_requested_at IS NOT NULL
+               UNION ALL
+               -- Intros the viewer asked for to someone outside metatron
+               -- (left out until 2026-12-17, so they never showed).
+               SELECT km.id, NULL::uuid, 'sent',
+                      CASE WHEN km.intro_passed_at IS NOT NULL THEN 'declined'
+                           WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
+                           ELSE 'requested' END,
+                      km.intro_requested_at,
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at),
+                      NULLIF(TRIM(COALESCE(km.display_name, cnc.firm_or_company, cnc.name)), '')
+                 FROM kevin_matches km
+                 LEFT JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
+                WHERE km.for_user_id = $1 AND km.matched_user_id IS NULL AND km.contact_id IS NOT NULL
+                  AND km.intro_requested_at IS NOT NULL
                UNION ALL
                -- Intros the viewer was asked for and has answered.
                SELECT km.id, km.for_user_id, 'received',
                       CASE WHEN km.intro_passed_at IS NOT NULL THEN 'passed' ELSE 'connected' END,
                       km.intro_requested_at,
-                      COALESCE(km.intro_passed_at, km.intro_accepted_at)
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at),
+                      NULL::text
                  FROM kevin_matches km
                 WHERE km.matched_user_id = $1 AND km.intro_requested_at IS NOT NULL
                   AND (km.intro_accepted_at IS NOT NULL OR km.intro_passed_at IS NOT NULL)
            ),
            -- One row per person: the intro that got furthest, then the latest.
            one AS (
-               SELECT DISTINCT ON (other_user_id) * FROM d
-                ORDER BY other_user_id,
+               SELECT DISTINCT ON (COALESCE(other_user_id, id)) * FROM d
+                ORDER BY COALESCE(other_user_id, id),
                          CASE status WHEN 'connected' THEN 0 WHEN 'requested' THEN 2 ELSE 1 END,
                          updated_at DESC
            )
            SELECT d.id, d.other_user_id, d.direction, d.status, d.requested_at, d.updated_at,
-                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name) AS name,
+                  COALESCE(NULLIF(p.company_name, ''), ip.firm_name, d.outside_name) AS name,
                   p.one_liner, p.stage, p.sector, p.country,
                   a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
                   f.outcome, f.reason AS outcome_reason
              FROM one d
-             JOIN users u ON u.id = d.other_user_id
+             LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
              LEFT JOIN investor_profiles ip ON ip.user_id = d.other_user_id
              LEFT JOIN angel_scores a ON a.founder_user_id = d.other_user_id
@@ -793,6 +810,12 @@ pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
 
 /// Generates (or returns cached) matches for a user. Used by the dashboard
 /// and by Kevin on WhatsApp/Telegram, which never open the dashboard.
+/// New matches the user may still get this week: the plan's number minus
+/// what the last 7 days already brought (never below 0).
+fn weekly_room(limit: i64, new_this_week: i64) -> i64 {
+    (limit - new_this_week).max(0)
+}
+
 pub(crate) async fn generate_for(
     state: Arc<AppState>,
     user: MatchUser,
@@ -859,6 +882,23 @@ pub(crate) async fn generate_for(
         if let Err((_, e)) = Box::pin(generate_for(state.clone(), again, weekly_run, true)).await {
             tracing::warn!("rescore after profile change failed for {}: {e}", user.id);
         }
+    }
+
+    // The plan's number is new matches per week, enforced here (2026-12-17):
+    // each refresh (every 6 hours on paid plans) used to add the top
+    // `match_limit` again, so Basic could collect 3 new every refresh.
+    // Same rolling week as the outside fill and the dashboard's count.
+    let new_this_week: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND COALESCE(first_matched_at, generated_at) > NOW() - INTERVAL '7 days'",
+    )
+    .bind(user.id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+    let mut room = weekly_room(match_limit, new_this_week);
+    if !rescore && room == 0 {
+        // Week already full: no ranking call (it cost ~$0.13 a refresh).
+        return fetch_kevin_matches_for_user(&state, user.id, None).await;
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -1374,6 +1414,10 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     // The best newly-strong match of this run; at most one alert is sent.
     let mut strong: Option<StrongMatch> = None;
 
+    // Best first, so the week's room goes to the strongest new matches.
+    let total = |item: &Value| MatchFit::from_item(item).total();
+    ranked.sort_by_key(|item| std::cmp::Reverse(total(item)));
+
     for item in &ranked {
         let id_str = item["id"].as_str().unwrap_or("");
         let Some(info) = candidate_info.get(id_str) else { continue; };
@@ -1426,6 +1470,14 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         .await
         .ok()
         .flatten();
+
+        // A new match only while the week has room; existing ones are updated.
+        if prev_score.is_none() {
+            if room == 0 {
+                continue;
+            }
+            room -= 1;
+        }
 
         let newly_strong = hard_fit
             && score >= STRONG_MATCH_SCORE
@@ -2806,6 +2858,16 @@ async fn decline_suggestion(
 #[cfg(test)]
 mod tests {
     use super::{parse_amount, ticket_fit, MatchFit, TicketFit};
+
+    // Regression: Basic got 3 new matches every 6-hour refresh, not 3 a week.
+    #[test]
+    fn weekly_room_caps_new_matches() {
+        assert_eq!(super::weekly_room(3, 0), 3);
+        assert_eq!(super::weekly_room(3, 2), 1);
+        assert_eq!(super::weekly_room(3, 6), 0);
+        assert_eq!(super::weekly_room(1, 1), 0);
+        assert_eq!(super::weekly_room(i64::MAX, 40), i64::MAX - 40);
+    }
 
     #[test]
     fn ticket_fit_and_amounts() {

@@ -18,7 +18,8 @@ function ago(iso: string): string {
 
 export type Deal = {
   id: string;
-  other_user_id: string;
+  /** Null for someone outside metatron: no profile page to open. */
+  other_user_id: string | null;
   direction: "sent" | "received";
   status: "requested" | "connected" | "declined" | "passed";
   requested_at: string;
@@ -100,9 +101,13 @@ export function YourDeals({
                   <div key={d.id} className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
                     <LogoTile name={nm} url={d.logo_url} size={36} />
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <Link href={`${base}${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
-                        {nm}
-                      </Link>
+                      {d.other_user_id ? (
+                        <Link href={`${base}${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
+                          {nm}
+                        </Link>
+                      ) : (
+                        <span className="truncate text-sm font-semibold text-[var(--text)]">{nm}</span>
+                      )}
                       <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{dealNote(d, otherSide)}</span>
                     </div>
                   </div>

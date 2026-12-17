@@ -2377,6 +2377,23 @@ pub(crate) async fn execute_kevin_tool(
     tool_name: &str,
     tool_input: &serde_json::Value,
 ) -> String {
+    let out = run_kevin_tool(state, user_id, user_email, role, tool_name, tool_input).await;
+    // Which tool ran and how it went, so a wrong answer can be traced (2026-12-17).
+    tracing::info!(
+        "kevin tool: user={user_id} tool={tool_name} -> {}",
+        out.chars().take(140).collect::<String>().replace('\n', " ")
+    );
+    out
+}
+
+async fn run_kevin_tool(
+    state: &AppState,
+    user_id: Uuid,
+    user_email: &str,
+    role: &str,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+) -> String {
     match tool_name {
         "lookup_match" => {
             let name = tool_input["name"].as_str().unwrap_or("").to_lowercase();

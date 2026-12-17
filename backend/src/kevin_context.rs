@@ -76,9 +76,22 @@ pub async fn load(state: &AppState, session_id: Uuid) -> Vec<ContextRow> {
     .await
     .unwrap_or_default();
 
-    rows.into_iter()
+    let rows: Vec<ContextRow> = rows
+        .into_iter()
         .map(|(role, SqlxJson(blocks))| ContextRow { role, blocks })
-        .collect()
+        .collect();
+    from_first_user(rows)
+}
+
+/// The row cap can cut through a tool exchange, leaving a tool result (or a
+/// model turn) first with its call cut off; Gemini then refuses the whole
+/// request ("function response turn comes immediately after a function call
+/// turn"), and Kevin answered "temporarily unavailable" (2026-12-17). The
+/// replay starts at the first user message instead.
+fn from_first_user(mut rows: Vec<ContextRow>) -> Vec<ContextRow> {
+    let start = rows.iter().position(|r| r.role == "user").unwrap_or(rows.len());
+    rows.drain(..start);
+    rows
 }
 
 /// Appends new rows to a session, best-effort. Failure here should never
@@ -308,5 +321,19 @@ pub fn tool_result_row(results: Vec<(String, String, String)>) -> ContextRow {
     ContextRow {
         role: "tool".to_string(),
         blocks,
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::{from_first_user, text_row, ContextRow};
+
+    #[test]
+    fn replay_starts_at_a_user_message() {
+        let tool = ContextRow { role: "tool".into(), blocks: vec![] };
+        let rows = vec![tool, text_row("assistant", "a"), text_row("user", "hi"), text_row("assistant", "hello")];
+        let kept = from_first_user(rows);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].role, "user");
     }
 }

@@ -349,6 +349,9 @@ async fn get_received_intros(
     Ok(Json(rows))
 }
 
+/// A founder passing on an investor's intro request.
+const FOUNDER_PASS_TEMPLATE: &str = "Thank you for your interest in {firm}. It isn't the right time for us to take this further, but we appreciate you reaching out and hope our paths cross again.\n\n— {firm}";
+
 const DEFAULT_PASS_TEMPLATE: &str = "Thank you for sharing {company} with us. After careful review, this isn't the right fit for our current portfolio focus. We wish you the very best with your raise and hope our paths cross again.\n\n— {firm}";
 
 async fn view_deck(
@@ -566,7 +569,25 @@ pub(crate) async fn answer_intro_request(
     .await
     .map_err(internal)?;
     let (firm_name, template_opt) = profile.unwrap_or((None, None));
-    let investor_name = firm_name.unwrap_or_else(|| user_email.clone());
+    // The one passing can be a founder answering an investor's request: then
+    // it's signed with their startup and worded from their side (2026-12-17:
+    // an investor got "thank you for sharing your company", signed with the
+    // founder's email address).
+    let (decliner_company, decliner_person): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT NULLIF(TRIM(p.company_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')
+           FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?
+    .unwrap_or((None, None));
+    let founder_passing = firm_name.is_none() && decliner_company.is_some();
+    let investor_name = firm_name
+        .or(decliner_company)
+        .or(decliner_person)
+        .unwrap_or_else(|| user_email.clone());
+    let template_opt = if founder_passing { Some(FOUNDER_PASS_TEMPLATE.to_string()) } else { template_opt };
 
     sqlx::query("UPDATE kevin_matches SET intro_passed_at = NOW() WHERE id = $1")
         .bind(match_id)
@@ -593,7 +614,7 @@ pub(crate) async fn answer_intro_request(
             .replace("{company}", &company)
             .replace("{firm}", &investor_name);
         let subject = format!("An update from {}", investor_name);
-        let html = email::intro_passed_html(&investor_name, &pass_msg);
+        let html = email::intro_passed_html(&investor_name, &pass_msg, founder_passing);
         email::send_email(
             &state.http_client,
             state.resend_api_key.as_deref(),

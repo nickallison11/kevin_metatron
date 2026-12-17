@@ -793,6 +793,12 @@ pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
 
 /// Generates (or returns cached) matches for a user. Used by the dashboard
 /// and by Kevin on WhatsApp/Telegram, which never open the dashboard.
+/// New matches the user may still get this week: the plan's number minus
+/// what the last 7 days already brought (never below 0).
+fn weekly_room(limit: i64, new_this_week: i64) -> i64 {
+    (limit - new_this_week).max(0)
+}
+
 pub(crate) async fn generate_for(
     state: Arc<AppState>,
     user: MatchUser,
@@ -859,6 +865,23 @@ pub(crate) async fn generate_for(
         if let Err((_, e)) = Box::pin(generate_for(state.clone(), again, weekly_run, true)).await {
             tracing::warn!("rescore after profile change failed for {}: {e}", user.id);
         }
+    }
+
+    // The plan's number is new matches per week, enforced here (2026-12-17):
+    // each refresh (every 6 hours on paid plans) used to add the top
+    // `match_limit` again, so Basic could collect 3 new every refresh.
+    // Same rolling week as the outside fill and the dashboard's count.
+    let new_this_week: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND COALESCE(first_matched_at, generated_at) > NOW() - INTERVAL '7 days'",
+    )
+    .bind(user.id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+    let mut room = weekly_room(match_limit, new_this_week);
+    if !rescore && room == 0 {
+        // Week already full: no ranking call (it cost ~$0.13 a refresh).
+        return fetch_kevin_matches_for_user(&state, user.id, None).await;
     }
 
     let gemini_key = std::env::var("GEMINI_API_KEY")
@@ -1374,6 +1397,10 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     // The best newly-strong match of this run; at most one alert is sent.
     let mut strong: Option<StrongMatch> = None;
 
+    // Best first, so the week's room goes to the strongest new matches.
+    let total = |item: &Value| MatchFit::from_item(item).total();
+    ranked.sort_by_key(|item| std::cmp::Reverse(total(item)));
+
     for item in &ranked {
         let id_str = item["id"].as_str().unwrap_or("");
         let Some(info) = candidate_info.get(id_str) else { continue; };
@@ -1426,6 +1453,14 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         .await
         .ok()
         .flatten();
+
+        // A new match only while the week has room; existing ones are updated.
+        if prev_score.is_none() {
+            if room == 0 {
+                continue;
+            }
+            room -= 1;
+        }
 
         let newly_strong = hard_fit
             && score >= STRONG_MATCH_SCORE
@@ -2806,6 +2841,16 @@ async fn decline_suggestion(
 #[cfg(test)]
 mod tests {
     use super::{parse_amount, ticket_fit, MatchFit, TicketFit};
+
+    // Regression: Basic got 3 new matches every 6-hour refresh, not 3 a week.
+    #[test]
+    fn weekly_room_caps_new_matches() {
+        assert_eq!(super::weekly_room(3, 0), 3);
+        assert_eq!(super::weekly_room(3, 2), 1);
+        assert_eq!(super::weekly_room(3, 6), 0);
+        assert_eq!(super::weekly_room(1, 1), 0);
+        assert_eq!(super::weekly_room(i64::MAX, 40), i64::MAX - 40);
+    }
 
     #[test]
     fn ticket_fit_and_amounts() {

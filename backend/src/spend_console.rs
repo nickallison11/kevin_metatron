@@ -56,9 +56,48 @@ pub fn start_task(state: Arc<AppState>) {
         tokio::time::sleep(Duration::from_secs(30)).await;
         loop {
             refresh(&state).await;
+            admin_key_reminder(&state).await;
             tokio::time::sleep(CHECK_EVERY).await;
         }
     });
+}
+
+/// The Anthropic admin key (Spend Console's Claude reading) expires on
+/// 2027-12-12 (Nick, 2026-12-17). Env ANTHROPIC_ADMIN_KEY_EXPIRES (YYYY-MM-DD)
+/// after a new key is made.
+const ADMIN_KEY_EXPIRES: &str = "2027-12-12";
+/// Days before expiry to send a reminder, each once.
+const ADMIN_KEY_REMIND_DAYS: [i64; 3] = [30, 7, 1];
+
+/// The reminder due today, if any: the smallest threshold already reached.
+fn admin_key_reminder_due(days_left: i64) -> Option<i64> {
+    ADMIN_KEY_REMIND_DAYS.iter().copied().filter(|d| days_left <= *d).min()
+}
+
+async fn admin_key_reminder(state: &AppState) {
+    if !alerts_enabled(state) {
+        return;
+    }
+    let expires = env("ANTHROPIC_ADMIN_KEY_EXPIRES").unwrap_or_else(|| ADMIN_KEY_EXPIRES.to_string());
+    let Ok(date) = chrono::NaiveDate::parse_from_str(expires.trim(), "%Y-%m-%d") else { return };
+    let days_left = (date - Utc::now().date_naive()).num_days();
+    let Some(threshold) = admin_key_reminder_due(days_left) else { return };
+    let key = format!("anthropic_admin_key:{date}:{threshold}");
+    let fresh = sqlx::query("INSERT INTO spend_reminders (key) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(&key)
+        .execute(&state.db)
+        .await
+        .map(|r| r.rows_affected() == 1)
+        .unwrap_or(false);
+    if !fresh {
+        return;
+    }
+    let when = if days_left <= 0 { "has expired".to_string() } else if days_left == 1 { "expires tomorrow".to_string() } else { format!("expires in {days_left} days") };
+    let subject = format!("Anthropic admin key {when}");
+    let html = format!(
+        "<p>The Anthropic admin key the Spend Console uses to read Claude spend {when} ({date}).</p><p>Create a new admin key in the <a href=\"https://console.anthropic.com/settings/admin-keys\">Claude Console</a>, put it in <code>ANTHROPIC_ADMIN_KEY</code> in both .env files, set <code>ANTHROPIC_ADMIN_KEY_EXPIRES</code> to its new expiry date, and restart both backends.</p>"
+    );
+    email(state, &subject, &html).await;
 }
 
 #[derive(sqlx::FromRow, Serialize, Clone)]
@@ -104,6 +143,18 @@ struct Reading {
     month_spend: Option<f64>,
     resets_at: Option<DateTime<Utc>>,
     plan: Option<String>,
+}
+
+/// True while this provider is below its "Warn me at" level (set by the
+/// 15-minute check). Kevin then saves: Free first, then paid (Nick, 2026-12-17).
+pub async fn is_low(db: &sqlx::PgPool, provider: &str) -> bool {
+    sqlx::query_scalar("SELECT low FROM spend_providers WHERE provider = $1")
+        .bind(provider)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
 }
 
 pub async fn refresh(state: &AppState) {
@@ -648,6 +699,16 @@ fn html_escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn admin_key_reminder_days() {
+        assert_eq!(super::admin_key_reminder_due(31), None);
+        assert_eq!(super::admin_key_reminder_due(30), Some(30));
+        assert_eq!(super::admin_key_reminder_due(8), Some(30));
+        assert_eq!(super::admin_key_reminder_due(7), Some(7));
+        assert_eq!(super::admin_key_reminder_due(1), Some(1));
+        assert_eq!(super::admin_key_reminder_due(-3), Some(1));
+    }
+
     use super::*;
 
     fn p(provider: &str, balance: Option<f64>, limit: Option<f64>, spent: Option<f64>, total: Option<f64>) -> Provider {

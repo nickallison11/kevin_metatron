@@ -910,7 +910,18 @@ pub(crate) async fn generate_for(
     // `match_limit` again, so Basic could collect 3 new every refresh.
     // Same rolling week as the outside fill and the dashboard's count.
     let new_this_week: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND COALESCE(first_matched_at, generated_at) > NOW() - INTERVAL '7 days'",
+        // Only matches the user can see (same rules as the match list): a
+        // hidden one (no name, suspended) used the week's room. Passed ones still
+        // count, or each pass would bring another
+        // (2026-12-17: an investor saw 2 of their 3).
+        r#"SELECT COUNT(*)::bigint FROM kevin_matches km
+             LEFT JOIN users u ON u.id = km.matched_user_id
+             LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
+             LEFT JOIN profiles p ON p.user_id = km.matched_user_id
+            WHERE km.for_user_id = $1
+              AND COALESCE(km.first_matched_at, km.generated_at) > NOW() - INTERVAL '7 days'
+              AND NOT COALESCE(u.is_suspended, false)
+              AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL"#,
     )
     .bind(user.id)
     .fetch_one(&state.db)

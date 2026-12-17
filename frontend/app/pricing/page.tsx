@@ -373,10 +373,10 @@ function PricingPageInner() {
               {freePrice}
             </p>
             <Link
-              href="/login"
+              href={userRole ? dashboardPathForRole(userRole) : "/login"}
               className="mt-6 inline-flex w-full items-center justify-center rounded-[12px] border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)] transition-colors hover:border-metatron-accent/30"
             >
-              Sign in
+              {userRole ? "Your dashboard" : "Sign in"}
             </Link>
             <div className="my-6 border-t border-[var(--border)]" />
             <ul className="flex flex-col gap-3">
@@ -465,10 +465,10 @@ function PricingPageInner() {
                 </span>
               </p>
               <Link
-                href="/login"
+                href={userRole ? dashboardPathForRole(userRole) : "/login"}
                 className="mt-6 inline-flex w-full items-center justify-center rounded-[12px] border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)] transition-colors hover:border-metatron-accent/30"
               >
-                Sign in
+                {userRole ? "Your dashboard" : "Sign in"}
               </Link>
               <div className="my-6 border-t border-[var(--border)]" />
               <ul className="flex flex-col gap-3">
@@ -562,10 +562,10 @@ function PricingPageInner() {
                 </span>
               </p>
               <Link
-                href="/login"
+                href={userRole ? dashboardPathForRole(userRole) : "/login"}
                 className="mt-6 inline-flex w-full items-center justify-center rounded-[12px] border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)] transition-colors hover:border-metatron-accent/30"
               >
-                Sign in
+                {userRole ? "Your dashboard" : "Sign in"}
               </Link>
               <div className="my-6 border-t border-[var(--border)]" />
               <ul className="flex flex-col gap-3">

@@ -1489,6 +1489,10 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
         parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+        // What their own plan gives, so Kevin never sends a Basic user to Pro
+        // for something Basic has (2026-12-17: told Basic voice was Pro only).
+        let own = crate::routes::stripe_billing::plan_includes(state, &role_for_plans(state, user_id).await, &plan.to_lowercase()).join("; ");
+        parts.push(format!("Their {plan} plan includes: {own}. Never say something on this list needs an upgrade."));
         if !is_pro {
             parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic));
         }
@@ -1827,9 +1831,12 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         // Intros (asked, accepted or passed) are listed apart and never
         // offered as new matches (2026-12-17).
         let (intros, open): (Vec<_>, Vec<_>) = matches.into_iter().partition(|m| m.intro_requested_at.is_some());
-        let (top, earlier): (Vec<_>, Vec<_>) = open.into_iter().take(8).partition(|m| {
+        // Split by week before the top 8: on Free, this week's match can rank
+        // below eight older ones and was cut before (2026-12-17).
+        let (top, earlier): (Vec<_>, Vec<_>) = open.into_iter().partition(|m| {
             !free || m.first_matched_at.is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::days(7))
         });
+        let top: Vec<_> = top.into_iter().take(8).collect();
         // Free: earlier matches are left out of Kevin's list (the model listed
         // them anyway when only told not to); they stay on the dashboard.
         if free && !earlier.is_empty() {

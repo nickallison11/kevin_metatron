@@ -688,7 +688,8 @@ async fn handle_whatsapp_message(
     match kevin_reply_for_linked_user(state, user, text).await {
         Ok(mut reply) => {
             // Free accounts: 1 voice reply a week, then text (2026-12-16).
-            let may_speak = is_voice && crate::voice::voice_allowed(state, user_id).await;
+            let access = crate::voice::voice_access(state, user_id).await;
+            let may_speak = is_voice && access.allowed;
             if is_voice && !may_speak {
                 if let Some(note) = crate::voice::voice_limit_note(state, user_id, &role, &tier).await {
                     reply = format!("{reply}\n\n{note}");
@@ -708,8 +709,9 @@ async fn handle_whatsapp_message(
                     }
                     Err(e) => tracing::warn!("whatsapp voice reply failed, sending text: {e}"),
                 }
-            } else if may_speak {
-                // The reply goes as text: a short voice note with the gist first.
+            } else if may_speak && access.summary() {
+                // The reply goes as text: a short voice note with the gist first
+                // (paid plans: Free keeps its weekly voice reply for a real answer).
                 if let Some(gist) = crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await {
                     let sent = match crate::voice::tts_ogg(state, &gist).await {
                         Ok(audio) => crate::voice::send_whatsapp_voice(state, from_wa_id, audio).await,

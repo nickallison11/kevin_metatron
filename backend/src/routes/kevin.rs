@@ -930,6 +930,53 @@ fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
     .to_string()
 }
 
+/// "intro requested today, waiting for their answer" and the like, for the
+/// match list in Kevin's context.
+fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> {
+    if m.intro_accepted_at.is_some() {
+        return Some("intro accepted: they said yes; both sides got each other's contact details by email and on WhatsApp or Telegram (nowhere else: never say settings or the dashboard)".into());
+    }
+    if m.intro_passed_at.is_some() {
+        return Some("they passed on the intro".into());
+    }
+    let at = m.intro_requested_at?;
+    let days = (chrono::Utc::now() - at).num_days();
+    let when = match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    Some(format!("intro requested {when}, waiting for their answer"))
+}
+
+async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "STARTUP".to_string())
+}
+
+/// What Kevin says when asked how to upgrade: the link and what each plan
+/// gives. Prices as in frontend/lib/pricing.ts (keep in step).
+fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
+    let link = crate::email::localize_links("https://kevin.metatron.id/pricing");
+    if !state.payments_enabled {
+        return format!(
+            "Paid plans are not open yet. If the user asks about upgrading, say so and give {link}, where they can ask to be told when Basic and Pro open."
+        );
+    }
+    let list = |plan: &str| crate::routes::stripe_billing::plan_includes(state, role, plan).join("; ");
+    let basic = format!("Basic: $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year). It includes: {}", list("basic"));
+    let pro = format!("Pro: $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year). It includes: {}", list("pro"));
+    let plans = if is_basic { pro } else { format!("{basic}. {pro}") };
+    format!(
+        "Upgrading: when the user asks how to upgrade, what a plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
+    )
+}
+
 /// Kevin's answer to a linked Telegram user, as the bot expects it.
 async fn telegram_answer(
     state: &Arc<AppState>,
@@ -942,7 +989,8 @@ async fn telegram_answer(
     match kevin_reply_for_linked_user(state, user, message).await {
         Ok(mut reply) => {
             // Free accounts: 1 voice reply a week, then text (2026-12-16).
-            let may_speak = is_voice && crate::voice::voice_allowed(state, user_id).await;
+            let access = crate::voice::voice_access(state, user_id).await;
+            let may_speak = is_voice && access.allowed;
             if is_voice && !may_speak {
                 if let Some(note) = crate::voice::voice_limit_note(state, user_id, &role, &tier).await {
                     reply = format!("{reply}\n\n{note}");
@@ -950,7 +998,7 @@ async fn telegram_answer(
             }
             let voice = may_speak
                 && crate::voice::should_reply_with_voice(state, user_id, &role, &tier, &user_text, &reply).await;
-            let voice_note = if may_speak && !voice {
+            let voice_note = if may_speak && !voice && access.summary() {
                 crate::voice::spoken_summary(state, user_id, &role, &tier, &reply).await
             } else {
                 None
@@ -1441,6 +1489,27 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     {
         let plan = if is_pro { "Pro" } else if is_basic { "Basic" } else { "Free" };
         parts.push(format!("Plan: {plan} (metatron plans are Free, Basic and Pro)"));
+        if !is_pro {
+            parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic));
+        }
+    }
+    if let Ok(Some((phone, linkedin, name, email))) =
+        sqlx::query_as::<_, (bool, bool, bool, bool)>(
+            r#"SELECT share_phone_on_intro AND COALESCE(whatsapp_number, shared_phone, phone_number) IS NOT NULL,
+                      share_linkedin_on_intro AND NULLIF(linkedin_url, '') IS NOT NULL,
+                      share_name_on_intro AND NULLIF(first_name, '') IS NOT NULL,
+                      share_email_on_intro
+               FROM users WHERE id = $1"#,
+        )
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+    {
+        let on = |b: bool| if b { "shared" } else { "not shared (turned off or not on their account)" };
+        parts.push(format!(
+            "When the user accepts an intro, the other side gets their contact card by email and on WhatsApp or Telegram: company or firm name always; their name {}; email {}; phone {}; LinkedIn profile link {}. Email or phone always stays on. They change this in Settings > Intro sharing.",
+            on(name), on(email), on(phone), on(linkedin)
+        ));
     }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
@@ -1748,18 +1817,36 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         // Kevin never calls a lower match the strongest.
         let mut matches = matches;
         matches.sort_by(|a, b| b.score.cmp(&a.score));
-        let top: Vec<_> = matches.into_iter().take(8).collect();
-        if !top.is_empty() {
-            let lines: Vec<String> = top
-                .into_iter()
-                .map(|m| {
+        // Free gets 1 new match a week (2026-12-16): Kevin offers this
+        // week's new match and intros in progress; older ones only when asked.
+        let free: bool = sqlx::query_scalar("SELECT NOT (COALESCE(is_basic, false) OR COALESCE(is_pro, false)) FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(false);
+        // Intros (asked, accepted or passed) are listed apart and never
+        // offered as new matches (2026-12-17).
+        let (intros, open): (Vec<_>, Vec<_>) = matches.into_iter().partition(|m| m.intro_requested_at.is_some());
+        let (top, earlier): (Vec<_>, Vec<_>) = open.into_iter().take(8).partition(|m| {
+            !free || m.first_matched_at.is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::days(7))
+        });
+        // Free: earlier matches are left out of Kevin's list (the model listed
+        // them anyway when only told not to); they stay on the dashboard.
+        if free && !earlier.is_empty() {
+            parts.push(format!(
+                "Free plan: one new match a week. Earlier matches are on the user's dashboard ({} of them), not listed here; if they ask for more matches, say a new one comes every week, earlier ones are on their dashboard, and Basic gets 3 new matches a week.",
+                earlier.len()
+            ));
+        }
+        let describe = |m: crate::routes::kevin_matches::KevinMatch| {
+                    let status = intro_status(&m);
                     let name = m
                         .company_name
                         .or(m.firm_name)
                         .unwrap_or_else(|| "Unnamed match".to_string());
-                    let mut s = format!("Match: {name} ({}% fit)", m.score);
-                    if m.intro_requested_at.is_some() {
-                        s.push_str(" [intro already requested]");
+                    let mut s = format!("Match: {name} ({}% fit)\n  Match ID: {}", m.score, m.id);
+                    if let Some(status) = status {
+                        s.push_str(&format!("\n  Intro: {status}"));
                     }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));
@@ -1784,10 +1871,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     }
                     s.push_str(&format!("\n  Match page: {}", crate::routes::match_page::url(state, m.id, user_id)));
                     s
-                })
-                .collect();
+        };
+        if !top.is_empty() {
+            let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "Current top matches (share these details directly when asked — no need to send the user to the platform to see them). When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in:\n{}",
+                "Current top matches, none with an intro yet (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                lines.join("\n\n")
+            ));
+        }
+        if !intros.is_empty() {
+            let lines: Vec<String> = intros.into_iter().take(10).map(describe).collect();
+            parts.push(format!(
+                "The user's intros (already asked for; never suggest these as new or other matches, and never ask for an intro again). Talk about them only when the user asks about their intros or names one, and confirm the status exactly as written; while one waits, say you'll let them know when the other side answers:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -1827,63 +1922,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
 
-    if role == "INVESTOR" {
-        #[derive(sqlx::FromRow)]
-        struct PendingIntroCtx {
-            id: Uuid,
-            note: Option<String>,
-            company_name: Option<String>,
-            one_liner: Option<String>,
-            stage: Option<String>,
-            sector: Option<String>,
-        }
-        let pending: Vec<PendingIntroCtx> = sqlx::query_as(
-            r#"
-            SELECT i.id, i.note, p.company_name, p.one_liner, p.stage, p.sector
-            FROM introductions i
-            LEFT JOIN profiles p ON p.user_id = i.startup_user_id
-            WHERE i.investor_user_id = $1 AND i.status = 'PENDING'
-            ORDER BY i.created_at DESC
-            "#,
-        )
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default();
-
-        if !pending.is_empty() {
-            let lines: Vec<String> = pending
-                .iter()
-                .map(|p| {
-                    let company = p.company_name.as_deref().unwrap_or("A founder");
-                    let mut s = format!("- introduction_id {}: {}", p.id, company);
-                    if let Some(v) = &p.one_liner {
-                        s.push_str(&format!(" — {v}"));
-                    }
-                    if p.stage.is_some() || p.sector.is_some() {
-                        s.push_str(&format!(
-                            " ({}{}{})",
-                            p.stage.as_deref().unwrap_or(""),
-                            if p.stage.is_some() && p.sector.is_some() { " · " } else { "" },
-                            p.sector.as_deref().unwrap_or("")
-                        ));
-                    }
-                    if let Some(v) = &p.note {
-                        if !v.trim().is_empty() {
-                            s.push_str(&format!(" — note: \"{v}\""));
-                        }
-                    }
-                    s
-                })
-                .collect();
-            parts.push(format!(
-                "You have {} pending introduction request(s) awaiting your response. Bring these up naturally if relevant, and use accept_introduction or decline_introduction (with the introduction_id below) when the user tells you what to do with one:\n{}",
-                pending.len(),
-                lines.join("\n")
-            ));
-        }
-    }
-
+    // Intro requests waiting for the user come from kevin_matches (below);
+    // the legacy `introductions` table and its accept/decline tools were
+    // dropped from Kevin 2026-12-17 (Kevin picked them and found nothing).
     let waiting = super::profile_tools::waiting_requests_section(state, user_id).await;
     if !waiting.is_empty() {
         parts.push(waiting);
@@ -1986,7 +2027,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
     let mut tools = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up a matched startup or investor by name. Returns their profile and match details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -2000,16 +2041,16 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
         }),
         serde_json::json!({
             "name": "request_intro",
-            "description": "Request an introduction to a matched startup or investor.",
+            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it. Pass the Match ID or just the name; no lookup needed first.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "matched_user_id": {
+                    "match": {
                         "type": "string",
-                        "description": "The UUID of the matched user to request an intro to"
+                        "description": "The Match ID from the matches list (preferred), or the match's name"
                     }
                 },
-                "required": ["matched_user_id"]
+                "required": ["match"]
             }
         }),
     ];
@@ -2027,34 +2068,6 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
                     }
                 },
                 "required": ["matched_user_id"]
-            }
-        }));
-        tools.push(serde_json::json!({
-            "name": "accept_introduction",
-            "description": "Accept a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to accept"
-                    }
-                },
-                "required": ["introduction_id"]
-            }
-        }));
-        tools.push(serde_json::json!({
-            "name": "decline_introduction",
-            "description": "Decline a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to decline"
-                    }
-                },
-                "required": ["introduction_id"]
             }
         }));
     }
@@ -2105,7 +2118,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
     let mut declarations = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up a matched startup or investor by name. Returns their profile and match details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2119,16 +2132,16 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
         }),
         serde_json::json!({
             "name": "request_intro",
-            "description": "Request an introduction to a matched startup or investor.",
+            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it. Pass the Match ID or just the name; no lookup needed first.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "matched_user_id": {
+                    "match": {
                         "type": "string",
-                        "description": "The UUID of the matched user to request an intro to"
+                        "description": "The Match ID from the matches list (preferred), or the match's name"
                     }
                 },
-                "required": ["matched_user_id"]
+                "required": ["match"]
             }
         }),
     ];
@@ -2146,34 +2159,6 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
                     }
                 },
                 "required": ["matched_user_id"]
-            }
-        }));
-        declarations.push(serde_json::json!({
-            "name": "accept_introduction",
-            "description": "Accept a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to accept"
-                    }
-                },
-                "required": ["introduction_id"]
-            }
-        }));
-        declarations.push(serde_json::json!({
-            "name": "decline_introduction",
-            "description": "Decline a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to decline"
-                    }
-                },
-                "required": ["introduction_id"]
             }
         }));
     }
@@ -2220,6 +2205,108 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
 }
 
 
+/// One of the user's matches by Match ID, a member's user ID, or name
+/// (exact first, then partial). Same loader as Kevin's match list, so
+/// matches outside metatron are found too.
+async fn find_match<'a>(
+    state: &AppState,
+    user_id: Uuid,
+    matches: &'a [crate::routes::kevin_matches::KevinMatch],
+    key: &str,
+) -> Option<&'a crate::routes::kevin_matches::KevinMatch> {
+    if let Ok(id) = key.trim().parse::<Uuid>() {
+        if let Some(m) = matches.iter().find(|m| m.id == id) {
+            return Some(m);
+        }
+        let by_user: Option<Uuid> = sqlx::query_scalar("SELECT id FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 LIMIT 1")
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+        return by_user.and_then(|mid| matches.iter().find(|m| m.id == mid));
+    }
+    let want = key.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let name_of = |m: &crate::routes::kevin_matches::KevinMatch| {
+        m.company_name.clone().or(m.firm_name.clone()).unwrap_or_default().to_lowercase()
+    };
+    matches.iter().find(|m| name_of(m) == want).or_else(|| {
+        matches.iter().find(|m| {
+            let n = name_of(m);
+            !n.is_empty() && (n.contains(&want) || want.contains(&n))
+        })
+    })
+}
+
+/// Kevin's lookup tool (rewritten 2026-12-17): it searched one name column
+/// and failed outright on matches outside metatron, so Kevin said
+/// "not found" and gave up. Now the same loader as the list.
+async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::Value) -> String {
+    let key = input["name"].as_str().unwrap_or("").trim().to_string();
+    if key.is_empty() {
+        return "No name provided.".to_string();
+    }
+    let Ok(matches) = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await else {
+        return "Couldn't load the user's matches. Try again in a moment.".to_string();
+    };
+    let Some(m) = find_match(state, user_id, &matches, &key).await else {
+        return format!("'{key}' isn't one of the user's matches.");
+    };
+    let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into());
+    let mut s = format!("Name: {name}\nMatch ID: {}\nFit: {}%", m.id, m.score);
+    s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
+    for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why it's a fit", &m.reasoning), ("Deck", &m.deck_url)] {
+        if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
+            s.push_str(&format!("\n{label}: {v}"));
+        }
+    }
+    s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id)));
+    s
+}
+
+/// Kevin's intro tool: the same path as the dashboard and the match page
+/// (`request_intro_for`), so intros to investors and startups outside metatron
+/// work from chat too (2026-12-17; the old tool took only a member's user ID).
+/// `match` is a Match ID or a name; `matched_user_id` is still accepted.
+async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: &serde_json::Value) -> String {
+    let key = input["match"]
+        .as_str()
+        .or_else(|| input["matched_user_id"].as_str())
+        .or_else(|| input["match_id"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if key.is_empty() {
+        return "Not done: say which match (its Match ID or name).".to_string();
+    }
+    let Ok(matches) = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await else {
+        return "Not done: couldn't load the user's matches. Try again in a moment.".to_string();
+    };
+    let found = find_match(state, user_id, &matches, &key).await;
+    let Some(m) = found else {
+        return format!("Not done: \"{key}\" isn't one of the user's matches. Use a Match ID from the matches list.");
+    };
+    let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "this match".to_string());
+    if m.intro_accepted_at.is_some() {
+        return format!("Not done: the intro to {name} was already accepted earlier; both sides already have each other's contact details by email and on WhatsApp or Telegram.");
+    }
+    if m.intro_passed_at.is_some() {
+        return format!("Not done: {name} already passed on an intro.");
+    }
+    if m.intro_requested_at.is_some() {
+        return format!("Not done: an intro to {name} was already requested and is waiting for their answer.");
+    }
+    let shared = std::sync::Arc::new(state.clone());
+    match crate::routes::kevin_matches::request_intro_for(&shared, user_id, role, m.id).await {
+        Ok(_) => format!("Done: intro to {name} requested. Kevin has emailed them; the user hears back here and by email when they answer."),
+        Err((_, msg)) => format!("Not done: {msg}"),
+    }
+}
+
 pub(crate) async fn execute_kevin_tool(
     state: &AppState,
     user_id: Uuid,
@@ -2228,425 +2315,27 @@ pub(crate) async fn execute_kevin_tool(
     tool_name: &str,
     tool_input: &serde_json::Value,
 ) -> String {
+    let out = run_kevin_tool(state, user_id, user_email, role, tool_name, tool_input).await;
+    // Which tool ran and how it went, so a wrong answer can be traced (2026-12-17).
+    tracing::info!(
+        "kevin tool: user={user_id} tool={tool_name} -> {}",
+        out.chars().take(140).collect::<String>().replace('\n', " ")
+    );
+    out
+}
+
+async fn run_kevin_tool(
+    state: &AppState,
+    user_id: Uuid,
+    user_email: &str,
+    role: &str,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+) -> String {
     match tool_name {
-        "lookup_match" => {
-            let name = tool_input["name"].as_str().unwrap_or("").to_lowercase();
-            if name.is_empty() {
-                return "No name provided.".to_string();
-            }
+        "lookup_match" => lookup_match_tool(state, user_id, tool_input).await,
 
-            #[derive(sqlx::FromRow)]
-            struct MatchRow {
-                matched_user_id: Uuid,
-                display_name: Option<String>,
-                score: i32,
-                match_type: String,
-                intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
-                intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
-            }
-
-            let rows: Vec<MatchRow> = sqlx::query_as(
-                r#"SELECT km.matched_user_id, km.display_name, km.score, km.match_type,
-                          km.intro_requested_at, km.intro_accepted_at
-                   FROM kevin_matches km
-                   WHERE km.for_user_id = $1
-                     AND LOWER(km.display_name) LIKE $2
-                   LIMIT 5"#,
-            )
-            .bind(user_id)
-            .bind(format!("%{name}%"))
-            .fetch_all(&state.db)
-            .await
-            .unwrap_or_default();
-
-            if rows.is_empty() {
-                return format!("No matches found for '{name}'.");
-            }
-
-            let mut parts = Vec::new();
-            for r in rows {
-                let mut info = format!(
-                    "Name: {}\nID: {}\nMatch type: {}\nScore: {}",
-                    r.display_name.as_deref().unwrap_or("Unknown"),
-                    r.matched_user_id,
-                    r.match_type,
-                    r.score,
-                );
-                if r.intro_requested_at.is_some() {
-                    info.push_str("\nIntro: requested");
-                }
-                if r.intro_accepted_at.is_some() {
-                    info.push_str(", accepted");
-                }
-
-                if r.match_type == "founder_investor" || r.match_type == "investor_founder" {
-                    let profile: Option<(
-                        Option<String>,
-                        Option<String>,
-                        Option<String>,
-                        Option<String>,
-                    )> = sqlx::query_as(
-                        "SELECT company_name, one_liner, stage, sector FROM profiles WHERE user_id = $1",
-                    )
-                    .bind(r.matched_user_id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .ok()
-                    .flatten();
-
-                    if let Some((company, one_liner, stage, sector)) = profile {
-                        if let Some(v) = company {
-                            info.push_str(&format!("\nCompany: {v}"));
-                        }
-                        if let Some(v) = one_liner {
-                            info.push_str(&format!("\nOne-liner: {v}"));
-                        }
-                        if let Some(v) = stage {
-                            info.push_str(&format!("\nStage: {v}"));
-                        }
-                        if let Some(v) = sector {
-                            info.push_str(&format!("\nSector: {v}"));
-                        }
-                    }
-
-                    let deck: Option<(Option<String>,)> = sqlx::query_as(
-                        r#"SELECT CASE WHEN deck_expires_at IS NULL OR deck_expires_at > now()
-                                       THEN pitch_deck_url ELSE NULL END
-                           FROM profiles WHERE user_id = $1"#,
-                    )
-                    .bind(r.matched_user_id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .ok()
-                    .flatten();
-
-                    if let Some((Some(url),)) = deck {
-                        let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
-                            .bind(user_id)
-                            .bind(r.matched_user_id)
-                            .fetch_one(&state.db)
-                            .await
-                            .unwrap_or(false);
-                        if can {
-                            let link = crate::deck_store::signed_url(state, &url, chrono::Duration::days(7));
-                            info.push_str(&format!("\nPitch deck: {link}"));
-                        } else {
-                            info.push_str("\nPitch deck: private (the user can request it from the founder)");
-                        }
-                    }
-                }
-
-                parts.push(info);
-            }
-
-            parts.join("\n\n---\n\n")
-        }
-
-        "request_intro" => {
-            let matched_id_str = tool_input["matched_user_id"].as_str().unwrap_or("");
-            let matched_id: Uuid = match matched_id_str.parse() {
-                Ok(id) => id,
-                Err(_) => return "Invalid matched_user_id.".to_string(),
-            };
-
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2)",
-            )
-            .bind(user_id)
-            .bind(matched_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(false);
-
-            if !exists {
-                return "This user is not in your matches.".to_string();
-            }
-
-            let already: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND intro_requested_at IS NOT NULL)",
-            )
-            .bind(user_id)
-            .bind(matched_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(false);
-
-            if already {
-                return "An intro has already been requested with this person.".to_string();
-            }
-
-            let updated = sqlx::query(
-                "UPDATE kevin_matches SET intro_requested_at = now() WHERE for_user_id = $1 AND matched_user_id = $2",
-            )
-            .bind(user_id)
-            .bind(matched_id)
-            .execute(&state.db)
-            .await;
-
-            if updated.is_err() {
-                return "Failed to record intro request.".to_string();
-            }
-
-            #[derive(sqlx::FromRow)]
-            struct NotifyRow {
-                email: String,
-                display_name: Option<String>,
-                telegram_id: Option<String>,
-            }
-            let notify: Option<NotifyRow> = sqlx::query_as(
-                r#"SELECT u.email, km.display_name, u.telegram_id
-                   FROM users u
-                   JOIN kevin_matches km ON km.for_user_id = $1 AND km.matched_user_id = u.id
-                   WHERE u.id = $2"#,
-            )
-            .bind(user_id)
-            .bind(matched_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-
-            let matched_name = notify
-                .as_ref()
-                .and_then(|n| n.display_name.as_deref())
-                .unwrap_or("your match");
-
-            let requester_name: Option<String> = sqlx::query_scalar(
-                "SELECT COALESCE(p.company_name, ip.firm_name, u.email) FROM users u \
-                 LEFT JOIN profiles p ON p.user_id = u.id \
-                 LEFT JOIN investor_profiles ip ON ip.user_id = u.id \
-                 WHERE u.id = $1",
-            )
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-
-            let requester_display = requester_name.as_deref().unwrap_or(user_email);
-
-            if let (Some(bot_token), Some(chat_id)) = (
-                state.telegram_bot_token.as_deref(),
-                notify.as_ref().and_then(|n| n.telegram_id.as_deref()).filter(|t| !t.is_empty()),
-            ) {
-                let text = email::localize_links(&format!(
-                    "You have a new intro request from {} on metatron. Log in to kevin.metatron.id to respond.",
-                    requester_display
-                ));
-                let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
-                let _ = state
-                    .http_client
-                    .post(&url)
-                    .json(&serde_json::json!({ "chat_id": chat_id, "text": text }))
-                    .send()
-                    .await;
-            }
-
-            // Send HTML email notification via Resend
-            if let (Some(resend_key), Some(notify_row)) = (&state.resend_api_key, &notify) {
-                let recipient_role: Option<String> = sqlx::query_scalar(
-                    "SELECT role FROM users WHERE id = $1",
-                )
-                .bind(matched_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten();
-
-                let matches_href = format!(
-                    "{}{}",
-                    email::frontend_url(),
-                    match recipient_role.as_deref() {
-                        Some("INVESTOR") => "/investor#requests",
-                        _ => "/startup#requests",
-                    }
-                );
-                let matches_href = matches_href.as_str();
-
-                // Company name on the recipient's profile (e.g. startup when investor receives mail)
-                let founder_company: String = sqlx::query_scalar(
-                    "SELECT COALESCE(p.company_name, 'your startup') FROM profiles p WHERE p.user_id = $1",
-                )
-                .bind(matched_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "your startup".to_string());
-
-                // Requester context: investor thesis line, or founder one-liner / stage · sector
-                #[derive(sqlx::FromRow)]
-                struct InvestorEnrichment {
-                    focus: String,
-                    investment_thesis: Option<String>,
-                    ticket_size_min: Option<i64>,
-                    ticket_size_max: Option<i64>,
-                }
-                let enrichment: Option<InvestorEnrichment> = sqlx::query_as(
-                    r#"SELECT
-                         COALESCE(
-                           array_to_string(sectors, ', ') || CASE WHEN stages IS NOT NULL THEN ' · ' || array_to_string(stages, ', ') ELSE '' END,
-                           'Early-stage'
-                         ) AS focus,
-                         investment_thesis,
-                         ticket_size_min,
-                         ticket_size_max
-                       FROM investor_profiles WHERE user_id = $1"#,
-                )
-                .bind(user_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten();
-                let investor_focus = enrichment
-                    .as_ref()
-                    .map(|e| e.focus.clone())
-                    .unwrap_or_else(|| "Early-stage".to_string());
-                let has_investor_profile = enrichment.is_some();
-
-                let founder_context: String = sqlx::query_scalar::<_, String>(
-                    r#"SELECT COALESCE(
-                         NULLIF(TRIM(CONCAT_WS(' · ', NULLIF(TRIM(stage), ''), NULLIF(TRIM(sector), ''))), ''),
-                         NULLIF(TRIM(one_liner), ''),
-                         'Founder'
-                       )
-                       FROM profiles WHERE user_id = $1"#,
-                )
-                .bind(user_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "Founder".to_string());
-
-                let context_line = if has_investor_profile {
-                    investor_focus
-                } else {
-                    founder_context
-                };
-
-                let subtitle = match recipient_role.as_deref() {
-                    Some("INVESTOR") => format!(
-                        "{} is requesting an introduction on metatron",
-                        requester_display
-                    ),
-                    _ => format!(
-                        "A matched contact wants to connect with {}",
-                        founder_company
-                    ),
-                };
-
-                let thesis_html = if has_investor_profile {
-                    enrichment
-                        .as_ref()
-                        .and_then(|e| e.investment_thesis.as_deref())
-                        .filter(|t| !t.trim().is_empty())
-                        .map(|t| {
-                            let safe = t
-                                .replace('&', "&amp;")
-                                .replace('<', "&lt;")
-                                .replace('>', "&gt;")
-                                .replace('"', "&quot;");
-                            format!(r#"<p style="color:#8888a0;font-size:13px;font-style:italic;line-height:1.6;margin:0 0 12px">&ldquo;{}&rdquo;</p>"#, safe)
-                        })
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-
-                let ticket_html = if has_investor_profile {
-                    enrichment
-                        .as_ref()
-                        .and_then(|e| match (e.ticket_size_min, e.ticket_size_max) {
-                            (Some(mn), Some(mx)) => Some(format!(
-                                r#"<p style="color:#8888a0;font-size:12px;font-family:monospace;margin:0 0 16px">Check size: ${} – ${}</p>"#,
-                                format_check_size(mn),
-                                format_check_size(mx)
-                            )),
-                            (Some(mn), None) => Some(format!(
-                                r#"<p style="color:#8888a0;font-size:12px;font-family:monospace;margin:0 0 16px">Check size: ${}+</p>"#,
-                                format_check_size(mn)
-                            )),
-                            _ => None,
-                        })
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-
-                let subject = format!("{} wants an intro on metatron", requester_display);
-                let html = format!(r#"<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap');</style>
-</head>
-<body style="background:#0a0a0f;margin:0;padding:0;font-family:'DM Sans',system-ui,sans-serif">
-  <div style="max-width:560px;margin:0 auto;padding:40px 20px">
-    <div style="text-align:center;margin-bottom:32px">
-      <img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="display:block;margin:0 auto">
-    </div>
-    <h1 style="color:#e8e8ed;font-size:24px;font-weight:600;text-align:center;margin:0 0 4px">New intro request</h1>
-    <p style="color:#8888a0;font-size:14px;text-align:center;margin:0 0 28px">{}</p>
-    <div style="background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:24px;margin-bottom:16px">
-      <p style="color:#e8e8ed;font-size:18px;font-weight:600;margin:0 0 4px">{}</p>
-      <p style="color:#6c5ce7;font-size:12px;font-family:monospace;margin:0 0 12px">{}</p>
-      {}{}
-      <p style="color:#c0c0d0;font-size:14px;line-height:1.6;margin:0 0 24px">
-        {} has matched with {} on metatron and requested an introduction. Log in to review the request and accept or decline.
-      </p>
-      <a href="{}"
-         style="display:inline-block;background:#6c5ce7;color:#fff;border-radius:8px;padding:12px 24px;font-size:14px;font-weight:600;text-decoration:none">
-        Review intro request
-      </a>
-    </div>
-    <p style="color:#8888a0;font-size:12px;text-align:center;margin:24px 0 0;line-height:1.6">
-      — The metatron team &nbsp;·&nbsp;
-      <a href="https://kevin.metatron.id" style="color:#6c5ce7;text-decoration:none">kevin.metatron.id</a>
-    </p>
-  </div>
-</body>
-</html>"#,
-                    subtitle,
-                    requester_display,
-                    context_line,
-                    thesis_html,
-                    ticket_html,
-                    requester_display,
-                    founder_company,
-                    matches_href,
-                );
-
-                let body = serde_json::json!({
-                    "from": "Kevin AI <kevin@metatron.id>",
-                    "to": [notify_row.email.clone()],
-                    "subject": subject,
-                    "html": email::localize_links(&html),
-                    "text": format!(
-                        "{} has requested an introduction with {} on metatron.\n\nLog in to {} to accept or decline.\n\n— The metatron team",
-                        requester_display, founder_company, matches_href
-                    )
-                });
-                let intro_res = state
-                    .http_client
-                    .post("https://api.resend.com/emails")
-                    .header("Authorization", format!("Bearer {resend_key}"))
-                    .json(&body)
-                    .send()
-                    .await;
-                match intro_res {
-                    Ok(resp) => {
-                        if !resp.status().is_success() {
-                            let status = resp.status();
-                            let err_body = resp.text().await.unwrap_or_default();
-                            tracing::error!("intro email Resend error {status}: {err_body}");
-                        }
-                    }
-                    Err(e) => tracing::error!("intro email send failed: {e}"),
-                }
-            }
-
-            format!("Intro request sent to {}.", matched_name)
-        }
+        "request_intro" => request_intro_tool(state, user_id, role, tool_input).await,
 
         "accept_introduction" | "decline_introduction" => {
             if role != "INVESTOR" {

@@ -54,6 +54,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/change-email/confirm", put(confirm_email_change))
         .route("/change-password", put(change_password))
         .route("/profile", put(update_profile))
+        .route("/intro-sharing", get(get_intro_sharing).put(update_intro_sharing))
         .route("/me", get(get_me))
         .route("/messaging-signup", get(messaging_signup))
         .route("/whatsapp/link-code", post(whatsapp_link_code))
@@ -1625,6 +1626,83 @@ async fn update_profile(
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()))?;
 
+    Ok(StatusCode::OK)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct IntroSharing {
+    share_name: bool,
+    share_email: bool,
+    share_phone: bool,
+    share_linkedin: bool,
+    phone: Option<String>,
+    linkedin_url: Option<String>,
+    org_name: Option<String>,
+}
+
+/// What is shared when the user accepts an intro: name, company and email
+/// always; phone and LinkedIn as set here (both on by default).
+async fn get_intro_sharing(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<IntroSharing>, (StatusCode, String)> {
+    let authed = require_user(&state, bearer.token()).await?;
+    let row = sqlx::query_as::<_, IntroSharing>(
+        r#"SELECT share_name_on_intro AS share_name, share_email_on_intro AS share_email,
+                  share_phone_on_intro AS share_phone, share_linkedin_on_intro AS share_linkedin,
+                  COALESCE(whatsapp_number, shared_phone, phone_number) AS phone, linkedin_url,
+                  COALESCE((SELECT NULLIF(company_name, '') FROM profiles WHERE user_id = users.id LIMIT 1),
+                           (SELECT NULLIF(firm_name, '') FROM investor_profiles WHERE user_id = users.id LIMIT 1)) AS org_name
+           FROM users WHERE id = $1"#,
+    )
+    .bind(authed.id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("get_intro_sharing: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "db error".into())
+    })?;
+    Ok(Json(row))
+}
+
+#[derive(Deserialize)]
+struct IntroSharingBody {
+    share_name: bool,
+    share_email: bool,
+    share_phone: bool,
+    share_linkedin: bool,
+}
+
+async fn update_intro_sharing(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Json(body): Json<IntroSharingBody>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let authed = require_user(&state, bearer.token()).await?;
+    // Email or phone always stays on, and email only goes off when there is
+    // a phone number to share instead.
+    if !body.share_email {
+        let has_phone: bool = sqlx::query_scalar("SELECT COALESCE(whatsapp_number, shared_phone, phone_number) IS NOT NULL FROM users WHERE id = $1")
+            .bind(authed.id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(false);
+        if !body.share_phone || !has_phone {
+            return Err((StatusCode::BAD_REQUEST, "Share your email or your phone number.".into()));
+        }
+    }
+    sqlx::query("UPDATE users SET share_phone_on_intro = $2, share_linkedin_on_intro = $3, share_name_on_intro = $4, share_email_on_intro = $5, updated_at = now() WHERE id = $1")
+        .bind(authed.id)
+        .bind(body.share_phone)
+        .bind(body.share_linkedin)
+        .bind(body.share_name)
+        .bind(body.share_email)
+        .execute(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("update_intro_sharing: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "db error".into())
+        })?;
     Ok(StatusCode::OK)
 }
 

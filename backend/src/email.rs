@@ -1117,8 +1117,24 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
 pub fn intro_accepted_founder_html(
     investor_name: &str,
     company_name: &str,
-    investor_email: &str,
+    investor_email: Option<&str>,
+    investor_person: Option<&str>,
+    linkedin: Option<&str>,
+    phone: Option<&str>,
 ) -> String {
+    let phone = phone
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .unwrap_or_default();
+    let linkedin = linkedin
+        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
+        .unwrap_or_default();
+    let investor_email = investor_email
+        .map(|e| format!(r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">{e}</p>"#))
+        .unwrap_or_default();
+    let person = investor_person
+        .filter(|p| !p.is_empty() && *p != investor_name)
+        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;font-weight:600;">{p}</p>"#))
+        .unwrap_or_default();
     shell_html(
         &format!("You're connected with {}", investor_name),
         &format!(
@@ -1127,10 +1143,9 @@ pub fn intro_accepted_founder_html(
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Their contact</p>
-  <p style="margin:0;font-size:14px;color:#e8e8ed;">{investor_email}</p>
+  {person}{investor_email}{phone}
+  {linkedin}
 </div>
-
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
   <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
@@ -1145,9 +1160,25 @@ pub fn intro_accepted_founder_html(
 pub fn intro_accepted_investor_html(
     investor_name: &str,
     company_name: &str,
-    founder_email: &str,
+    founder_email: Option<&str>,
+    founder_person: Option<&str>,
+    linkedin: Option<&str>,
+    phone: Option<&str>,
     deck_url: Option<&str>,
 ) -> String {
+    let phone = phone
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .unwrap_or_default();
+    let linkedin = linkedin
+        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
+        .unwrap_or_default();
+    let founder_email = founder_email
+        .map(|e| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;">{e}</p>"#))
+        .unwrap_or_default();
+    let person = founder_person
+        .filter(|p| !p.is_empty() && *p != company_name)
+        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;font-weight:600;">{p}</p>"#))
+        .unwrap_or_default();
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:10px 0 0 0;"><a href="{url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:8px 16px;border-radius:10px;font-weight:600;font-size:13px;">View pitch deck →</a></p>"#
@@ -1162,11 +1193,10 @@ pub fn intro_accepted_investor_html(
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Founder contact</p>
-  <p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;">{founder_email}</p>
+  {person}{founder_email}{phone}
+  {linkedin}
   {deck_block}
 </div>
-
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">You can also message them directly via the metatron messaging centre.</p>
 
 <p style="margin:0 0 24px 0;">
   <a href="https://kevin.metatron.id/investor/startups?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
@@ -1185,7 +1215,7 @@ pub fn intro_requested_founder_html(investor_name: &str, company_name: &str, rev
         &format!(
             r#"
 <p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> would like an intro to <strong>{company_name}</strong>.</p>
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Accept and Kevin shares your details with each other.</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">If you accept, Kevin shares your contact details with them, and theirs with you.</p>
 <p style="margin:0 0 24px 0;">
   <a href="{review_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Review the intro →</a>
 </p>

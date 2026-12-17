@@ -171,21 +171,49 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     .flatten();
     let investor_name = firm_name.unwrap_or_else(|| investor_email.clone());
 
-    let investor_notif: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT telegram_id, whatsapp_number FROM users WHERE id = $1",
+    #[allow(clippy::type_complexity)]
+    let investor_notif: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool, Option<String>, bool, bool)> = sqlx::query_as(
+        r#"SELECT telegram_id, whatsapp_number, first_name, last_name, COALESCE(shared_phone, phone_number),
+                  share_phone_on_intro, CASE WHEN share_linkedin_on_intro THEN linkedin_url END,
+                  share_name_on_intro, share_email_on_intro
+           FROM users WHERE id = $1"#,
     )
     .bind(investor_user_id)
     .fetch_optional(&state.db)
     .await
     .ok()
     .flatten();
-    let (inv_tg, inv_wa) = investor_notif.unwrap_or((None, None));
+    let (inv_tg, inv_wa, inv_first, inv_last, inv_phone, inv_share_phone, inv_linkedin, inv_share_name, inv_share_email) =
+        investor_notif.unwrap_or((None, None, None, None, None, true, None, true, true));
+    // Name off: the card uses the firm name (Settings > Intro sharing).
+    let (inv_first, inv_last) = if inv_share_name { (inv_first, inv_last) } else { (None, None) };
+    let inv_linkedin = linkedin_link(inv_linkedin.as_deref());
+    // The investor's name and card go to the founder too (2026-12-16): an
+    // accepted intro shares details both ways.
+    let inv_person = match (inv_first.as_deref().filter(|f| !f.is_empty()), inv_last.as_deref().filter(|l| !l.is_empty())) {
+        (Some(f), Some(l)) => Some(format!("{f} {l}")),
+        (Some(f), None) => Some(f.to_string()),
+        _ => None,
+    };
+    // Phone only if they share it (Settings > Intro sharing, on by default).
+    let inv_card_phone = inv_wa.clone().or(inv_phone).filter(|_| inv_share_phone);
+    // Email off only counts when a phone goes instead; an intro always carries one.
+    let inv_shown_email: Option<String> = Some(investor_email.clone()).filter(|_| inv_share_email || inv_card_phone.is_none());
+    // No firm name: the investor was named by their email; not when it's hidden.
+    let investor_name = if inv_shown_email.is_none() && investor_name == investor_email {
+        inv_person.clone().unwrap_or_else(|| "The investor".to_string())
+    } else {
+        investor_name
+    };
 
-    let founder: Option<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+    #[allow(clippy::type_complexity)]
+    let founder: Option<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool, Option<String>, bool, bool)> =
         sqlx::query_as(
             r#"SELECT u.email, u.telegram_id, u.whatsapp_number, p.company_name,
                     CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END,
-                    u.first_name, u.last_name, COALESCE(u.shared_phone, u.phone_number)
+                    u.first_name, u.last_name, COALESCE(u.shared_phone, u.phone_number),
+                    u.share_phone_on_intro, CASE WHEN u.share_linkedin_on_intro THEN u.linkedin_url END,
+                    u.share_name_on_intro, u.share_email_on_intro
              FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1"#,
         )
         .bind(founder_user_id)
@@ -194,7 +222,9 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         .ok()
         .flatten();
 
-    if let Some((f_email, f_tg, f_wa, company_name, deck_url, f_first, f_last, f_shared_phone)) = founder {
+    if let Some((f_email, f_tg, f_wa, company_name, deck_url, f_first, f_last, f_shared_phone, f_share_phone, f_linkedin, f_share_name, f_share_email)) = founder {
+        let f_linkedin = linkedin_link(f_linkedin.as_deref());
+        let (f_first, f_last) = if f_share_name { (f_first, f_last) } else { (None, None) };
         let company = company_name.unwrap_or_else(|| "your company".to_string());
         let founder_full_name = match (f_first.as_deref(), f_last.as_deref()) {
             (Some(first), Some(last)) if !first.is_empty() && !last.is_empty() => format!("{first} {last}"),
@@ -203,18 +233,44 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         };
 
         let f_subject = format!("You're connected with {}", investor_name);
-        let f_html = email::intro_accepted_founder_html(&investor_name, &company, &investor_email);
+        let f_html = email::intro_accepted_founder_html(&investor_name, &company, inv_shown_email.as_deref(), inv_person.as_deref(), inv_linkedin.as_deref(), inv_card_phone.as_deref());
+        let mut bits: Vec<String> = vec![];
+        if let Some(p) = inv_person.as_ref().filter(|p| **p != investor_name) {
+            bits.push(p.clone());
+        }
+        if let Some(e) = inv_shown_email.as_ref() {
+            bits.push(e.clone());
+        }
+        if let Some(phone) = inv_card_phone.as_deref() {
+            bits.push(format!("+{phone}"));
+        }
+        let mut reach = bits.join(", ");
+        if let Some(li) = inv_linkedin.as_deref() {
+            reach.push_str(&format!("\nLinkedIn: {li}"));
+        }
         let f_msg = format!(
             "🤝 Intro accepted: {} and {} are now connected. Reach them at: {}",
-            company, investor_name, investor_email
+            company, investor_name, reach
         );
-        email::send_email(
+        let inv_full = inv_person.clone().unwrap_or_else(|| investor_name.clone());
+        let inv_vcard = founder_vcard(
+            &inv_full,
+            inv_first.as_deref(),
+            inv_last.as_deref().filter(|l| !l.is_empty() && inv_first.as_deref().is_some_and(|f| !f.is_empty())),
+            &investor_name,
+            inv_card_phone.as_deref(),
+            inv_shown_email.as_deref(),
+            inv_linkedin.as_deref(),
+        );
+        email::send_email_with_attachment(
             &state.http_client,
             state.resend_api_key.as_deref(),
             &state.email_from,
             &f_email,
             &f_subject,
             &f_html,
+            &format!("{}.vcf", vcard_filename(&inv_full)),
+            inv_vcard.as_bytes(),
         )
         .await;
         if let (Some(tg), Some(bot)) = (f_tg.as_deref(), state.telegram_bot_token.as_deref()) {
@@ -247,15 +303,21 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             .map(|u| format!("\nDeck: {}", u))
             .unwrap_or_default();
         let inv_subject = format!("You're connected with {}", company);
+        let card_phone: Option<String> = f_wa.clone().or(f_shared_phone).filter(|_| f_share_phone);
+        let f_shown_email: Option<String> = Some(f_email.clone()).filter(|_| f_share_email || card_phone.is_none());
         let inv_html = email::intro_accepted_investor_html(
             &investor_name,
             &company,
-            &f_email,
+            f_shown_email.as_deref(),
+            Some(founder_full_name.as_str()),
+            f_linkedin.as_deref(),
+            card_phone.as_deref(),
             deck_url.as_deref(),
         );
+        let email_line = f_shown_email.as_deref().map(|e| format!("\n\nFounder email: {e}")).unwrap_or_default();
         let inv_msg = format!(
-            "✅ You're now connected with {}!\n\nFounder email: {}{}\n\nGood luck!",
-            company, f_email, deck_msg
+            "✅ You're now connected with {}!{}{}\n\nGood luck!",
+            company, email_line, deck_msg
         );
         // The founder's contact details go to the investor by email (.vcf attachment)
         // always, plus on the investor's one messaging channel. When founder and
@@ -263,22 +325,27 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         // (WhatsApp `contacts` / Telegram `sendContact`); across apps (WhatsApp <->
         // Telegram) a native card is the wrong app's contact, so the details go as
         // plain text instead. Phone is the founder's WhatsApp number, else the number
-        // they shared via the Telegram bot, else their sign-up phone number. Investors don't get the reverse (their own
-        // card pushed to the founder) — the founder-facing block above stays email-only.
+        // they shared via the Telegram bot, else their sign-up phone number. The
+        // founder gets the investor's card by email too (above).
         let founder_on_whatsapp = f_wa.is_some();
         let founder_on_telegram = !founder_on_whatsapp && f_tg.is_some();
-        let card_phone: Option<String> = f_wa.clone().or(f_shared_phone);
         let card_last = f_last.as_deref().filter(|l| !l.is_empty() && f_first.as_deref().is_some_and(|f| !f.is_empty()));
-        let vcard = founder_vcard(&founder_full_name, f_first.as_deref(), card_last, &company, card_phone.as_deref(), &f_email);
+        let vcard = founder_vcard(&founder_full_name, f_first.as_deref(), card_last, &company, card_phone.as_deref(), f_shown_email.as_deref(), f_linkedin.as_deref());
 
         let mut contact_text = String::from("\n\nFounder contact:");
         if founder_full_name != company {
             contact_text.push_str(&format!("\n👤 {founder_full_name}"));
         }
-        contact_text.push_str(&format!("\n🏢 {company}\n✉️ {f_email}"));
+        contact_text.push_str(&format!("\n🏢 {company}"));
+        if let Some(e) = f_shown_email.as_deref() {
+            contact_text.push_str(&format!("\n✉️ {e}"));
+        }
         if let Some(phone) = card_phone.as_deref() {
             let label = if founder_on_whatsapp { "WhatsApp" } else { "Phone" };
             contact_text.push_str(&format!("\n📱 {label}: +{phone}"));
+        }
+        if let Some(li) = f_linkedin.as_deref() {
+            contact_text.push_str(&format!("\n🔗 LinkedIn: {li}"));
         }
         let inv_msg_with_contact = format!("{inv_msg}{contact_text}");
 
@@ -356,14 +423,19 @@ pub async fn send_kevin_warm_email_for_intro_accept(
                     "formatted_name": founder_full_name.clone(),
                     "first_name": f_first.as_deref().filter(|f| !f.is_empty()).unwrap_or(&founder_full_name)
                 },
-                "org": { "company": company },
-                "emails": [{ "email": f_email, "type": "WORK" }]
+                "org": { "company": company }
             });
+            if let Some(e) = f_shown_email.as_deref() {
+                contact["emails"] = serde_json::json!([{ "email": e, "type": "WORK" }]);
+            }
             if let Some(last) = card_last {
                 contact["name"]["last_name"] = serde_json::json!(last);
             }
             if let Some(phone) = card_phone.as_deref() {
                 contact["phones"] = serde_json::json!([{ "phone": format!("+{phone}"), "type": "WORK", "wa_id": phone }]);
+            }
+            if let Some(li) = f_linkedin.as_deref() {
+                contact["urls"] = serde_json::json!([{ "url": li, "type": "WORK" }]);
             }
             match state
                 .http_client
@@ -391,6 +463,17 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     }
 }
 
+/// A LinkedIn profile URL fit to share: https, on linkedin.com, else None.
+fn linkedin_link(raw: Option<&str>) -> Option<String> {
+    let t = raw?.trim();
+    if t.is_empty() || t.chars().any(|c| c.is_whitespace() || c == '"' || c == '<' || c == '>') {
+        return None;
+    }
+    let u = if t.starts_with("http://") || t.starts_with("https://") { t.replacen("http://", "https://", 1) } else { format!("https://{t}") };
+    let host = u.trim_start_matches("https://").split('/').next().unwrap_or("").to_lowercase();
+    (host == "linkedin.com" || host.ends_with(".linkedin.com")).then_some(u)
+}
+
 /// Escapes a value for a vCard 3.0 text field.
 fn vcard_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
@@ -407,19 +490,25 @@ fn founder_vcard(
     last: Option<&str>,
     company: &str,
     phone: Option<&str>,
-    email: &str,
+    email: Option<&str>,
+    linkedin: Option<&str>,
 ) -> String {
     let given = first.filter(|f| !f.is_empty()).unwrap_or(full_name);
     let mut card = format!(
-        "BEGIN:VCARD\r\nVERSION:3.0\r\nN:{};{};;;\r\nFN:{}\r\nORG:{}\r\nEMAIL;TYPE=WORK:{}\r\n",
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nN:{};{};;;\r\nFN:{}\r\nORG:{}\r\n",
         vcard_escape(last.unwrap_or("")),
         vcard_escape(given),
         vcard_escape(full_name),
         vcard_escape(company),
-        email,
     );
+    if let Some(e) = email {
+        card.push_str(&format!("EMAIL;TYPE=WORK:{e}\r\n"));
+    }
     if let Some(p) = phone {
         card.push_str(&format!("TEL;TYPE=CELL:+{p}\r\n"));
+    }
+    if let Some(u) = linkedin {
+        card.push_str(&format!("URL:{u}\r\nX-SOCIALPROFILE;TYPE=linkedin:{u}\r\n"));
     }
     card.push_str("END:VCARD\r\n");
     card
@@ -802,4 +891,32 @@ fn internal<E: std::fmt::Debug>(_e: E) -> (StatusCode, String) {
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal error".to_string(),
     )
+}
+
+#[cfg(test)]
+mod linkedin_tests {
+    use super::{founder_vcard, linkedin_link};
+
+    #[test]
+    fn card_follows_sharing() {
+        // Phone on, email off, LinkedIn on.
+        let c = founder_vcard("Jane Doe", Some("Jane"), Some("Doe"), "Acme", Some("27123456789"), None, Some("https://linkedin.com/in/jane"));
+        assert!(c.contains("TEL;TYPE=CELL:+27123456789"));
+        assert!(!c.contains("EMAIL"));
+        assert!(c.contains("URL:https://linkedin.com/in/jane"));
+        // Phone off, email on, no LinkedIn.
+        let c = founder_vcard("Acme", None, None, "Acme", None, Some("jane@acme.com"), None);
+        assert!(!c.contains("TEL"));
+        assert!(c.contains("EMAIL;TYPE=WORK:jane@acme.com"));
+        assert!(!c.contains("URL:"));
+    }
+
+    #[test]
+    fn only_linkedin_profiles() {
+        assert_eq!(linkedin_link(Some("linkedin.com/in/jane")).as_deref(), Some("https://linkedin.com/in/jane"));
+        assert_eq!(linkedin_link(Some("http://www.linkedin.com/in/jane")).as_deref(), Some("https://www.linkedin.com/in/jane"));
+        assert_eq!(linkedin_link(Some("https://evil.com/linkedin.com")), None);
+        assert_eq!(linkedin_link(Some("https://linkedin.com.evil.com/in/x")), None);
+        assert_eq!(linkedin_link(Some("")), None);
+    }
 }

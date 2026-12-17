@@ -275,6 +275,16 @@ fn short(t: &str, max: usize) -> String {
     format!("{}…", cut[..end].trim_end_matches([',', '.', ';', ':']))
 }
 
+/// "pre-seed" -> "Pre-seed", "series-a" -> "Series A".
+fn stage_name(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    if let Some(rest) = s.strip_prefix("series-").or_else(|| s.strip_prefix("series ")) {
+        return format!("Series {}", rest.to_uppercase());
+    }
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 fn clean(s: &Option<String>) -> Option<String> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
@@ -306,8 +316,8 @@ fn card_for(p: &Person) -> Card {
             _ => {}
         }
         if let Some(st) = p.stages.as_ref().filter(|s| !s.is_empty()) {
-            let n = st.len();
-            facts.push((if n == 1 { st[0].clone() } else { format!("{} stages", n) }, "stages".to_string()));
+            let label = if st.len() == 1 { "stage" } else { "stages" };
+            facts.push((st.iter().map(|s| stage_name(s)).collect::<Vec<_>>().join(", "), label.to_string()));
         }
         if let Some(c) = clean(&p.i_country) {
             facts.push((c, "based in".to_string()));
@@ -605,7 +615,14 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
 
 #[cfg(test)]
 mod tests {
-    use super::{international, money};
+    use super::{international, money, stage_name};
+
+    #[test]
+    fn stage_names() {
+        assert_eq!(stage_name("pre-seed"), "Pre-seed");
+        assert_eq!(stage_name("series-a"), "Series A");
+        assert_eq!(stage_name("Seed"), "Seed");
+    }
 
     #[test]
     fn cheque_sizes() {

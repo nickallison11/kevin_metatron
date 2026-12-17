@@ -1637,6 +1637,7 @@ struct IntroSharing {
     share_linkedin: bool,
     phone: Option<String>,
     linkedin_url: Option<String>,
+    org_name: Option<String>,
 }
 
 /// What is shared when the user accepts an intro: name, company and email
@@ -1649,7 +1650,9 @@ async fn get_intro_sharing(
     let row = sqlx::query_as::<_, IntroSharing>(
         r#"SELECT share_name_on_intro AS share_name, share_email_on_intro AS share_email,
                   share_phone_on_intro AS share_phone, share_linkedin_on_intro AS share_linkedin,
-                  COALESCE(whatsapp_number, shared_phone, phone_number) AS phone, linkedin_url
+                  COALESCE(whatsapp_number, shared_phone, phone_number) AS phone, linkedin_url,
+                  COALESCE((SELECT NULLIF(company_name, '') FROM profiles WHERE user_id = users.id LIMIT 1),
+                           (SELECT NULLIF(firm_name, '') FROM investor_profiles WHERE user_id = users.id LIMIT 1)) AS org_name
            FROM users WHERE id = $1"#,
     )
     .bind(authed.id)

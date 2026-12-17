@@ -140,7 +140,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
   const [emailPrefsSaving, setEmailPrefsSaving] = useState(false);
 
   const [publicListingLoaded, setPublicListingLoaded] = useState(false);
-  const [sharing, setSharing] = useState<{ share_name: boolean; share_email: boolean; share_phone: boolean; share_linkedin: boolean; phone: string | null; linkedin_url: string | null } | null>(null);
+  const [sharing, setSharing] = useState<{ share_name: boolean; share_email: boolean; share_phone: boolean; share_linkedin: boolean; phone: string | null; linkedin_url: string | null; org_name: string | null } | null>(null);
   const [sharingSaving, setSharingSaving] = useState(false);
   const [sharingMsg, setSharingMsg] = useState<string | null>(null);
   const [isPubliclyListed, setIsPubliclyListed] = useState(true);
@@ -1022,35 +1022,57 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                     <MetatronLoader compact />
                   ) : (
                     <>
-                      <Row title={isFounder ? "Company" : "Company or firm"} sub="Shared when you accept an intro">
+                      <p className="px-5 py-4 text-sm text-[var(--text-muted)]">
+                        When you accept an intro, Kevin sends the other side a contact card with what&apos;s on here. Email or phone always stays on.
+                      </p>
+                      <Row title={isFounder ? "Startup name" : "Firm name"} sub={sharing.org_name || "Not added"}>
                         <span className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--text-muted)]">Always</span>
                       </Row>
-                      <Row title="Name" sub={[me.first_name, me.last_name].filter(Boolean).join(" ") || "No name on your account"}>
-                        <Switch label="Share name" on={sharing.share_name} disabled={sharingSaving} onChange={() => void toggleSharing("share_name")} />
-                      </Row>
-                      <Row title="Email" sub={me.email}>
-                        <Switch
-                          label="Share email"
-                          on={sharing.share_email}
-                          disabled={sharingSaving || (sharing.share_email && !(sharing.share_phone && sharing.phone))}
-                          onChange={() => void toggleSharing("share_email")}
-                        />
-                      </Row>
-                      <Row title="Phone" sub={sharing.phone ? `+${sharing.phone}` : "No number on your account"}>
-                        <Switch
-                          label="Share phone"
-                          on={sharing.share_phone}
-                          disabled={sharingSaving || (sharing.share_phone && !sharing.share_email)}
-                          onChange={() => void toggleSharing("share_phone")}
-                        />
-                      </Row>
-                      <Row title="LinkedIn" sub={sharing.linkedin_url || "No LinkedIn on your account"}>
-                        <Switch label="Share LinkedIn" on={sharing.share_linkedin} disabled={sharingSaving} onChange={() => void toggleSharing("share_linkedin")} />
-                      </Row>
+                      {(() => {
+                        const name = [me.first_name, me.last_name].filter(Boolean).join(" ");
+                        const hasPhone = Boolean(sharing.phone);
+                        const phoneOn = hasPhone && sharing.share_phone;
+                        const emailLocked = sharing.share_email && !phoneOn;
+                        const phoneLocked = phoneOn && !sharing.share_email;
+                        return (
+                          <>
+                            <Row title="Your name" sub={name || "Not added"}>
+                              <Switch label="Share name" on={Boolean(name) && sharing.share_name} disabled={sharingSaving || !name} onChange={() => void toggleSharing("share_name")} />
+                            </Row>
+                            <Row
+                              title="Email"
+                              sub={
+                                <>
+                                  {me.email}
+                                  {emailLocked && <span className="block">{hasPhone ? "Share your phone to hide it" : "Add a phone number to hide it"}</span>}
+                                </>
+                              }
+                            >
+                              <Switch label="Share email" on={sharing.share_email} disabled={sharingSaving || emailLocked} onChange={() => void toggleSharing("share_email")} />
+                            </Row>
+                            <Row
+                              title="Phone"
+                              sub={
+                                <>
+                                  {hasPhone ? `+${sharing.phone}` : "Not added"}
+                                  {phoneLocked && <span className="block">Share your email to hide it</span>}
+                                </>
+                              }
+                            >
+                              <Switch label="Share phone" on={phoneOn} disabled={sharingSaving || !hasPhone || phoneLocked} onChange={() => void toggleSharing("share_phone")} />
+                            </Row>
+                            <Row title="LinkedIn" sub={sharing.linkedin_url || "Not added"}>
+                              <Switch
+                                label="Share LinkedIn"
+                                on={Boolean(sharing.linkedin_url) && sharing.share_linkedin}
+                                disabled={sharingSaving || !sharing.linkedin_url}
+                                onChange={() => void toggleSharing("share_linkedin")}
+                              />
+                            </Row>
+                          </>
+                        );
+                      })()}
                     </>
-                  )}
-                  {sharing && (
-                    <p className="border-t border-[var(--border)] px-5 py-3 text-xs text-[var(--text-muted)]">Email or phone always stays on.</p>
                   )}
                 </section>
                 <Note text={sharingMsg} />

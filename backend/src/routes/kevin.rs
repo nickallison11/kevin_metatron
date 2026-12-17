@@ -83,8 +83,9 @@ const FREE_MONTHLY_MESSAGES: i64 = 300;
 const FREE_DAILY_LIMIT: i32 = 20;
 const FREE_REDUCED_DAILY_LIMIT: i32 = 5;
 
-/// Free users get 20 a day, or 5 once they've sent 300 this month or once
-/// this month's Free AI budget is spent (`cost::free_budget_exceeded`).
+/// Free users get 20 a day, or 5 once they've sent 300 this month, once
+/// this month's Free AI budget is spent (`cost::free_budget_exceeded`), or
+/// while the Gemini balance is below its warning level.
 pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool) -> i32 {
     // Paid plans have no message count: their AI spend is capped instead
     // (see `ai_budget` and `chat_daily_limit`). MCP stays unlimited for them,
@@ -100,7 +101,10 @@ pub(crate) async fn kevin_daily_limit(state: &AppState, user_id: Uuid, is_basic:
     .fetch_one(&state.db)
     .await
     .unwrap_or(0);
-    if this_month >= FREE_MONTHLY_MESSAGES || crate::cost::free_budget_exceeded(&state.db).await {
+    if this_month >= FREE_MONTHLY_MESSAGES
+        || crate::cost::free_budget_exceeded(&state.db).await
+        || crate::spend_console::is_low(&state.db, "gemini").await
+    {
         FREE_REDUCED_DAILY_LIMIT
     } else {
         FREE_DAILY_LIMIT
@@ -3214,7 +3218,14 @@ async fn run_kevin_anthropic_tool_loop(
     messages: Vec<serde_json::Value>,
     force_tool: Option<&str>,
 ) -> Result<(String, Vec<crate::kevin_context::ContextRow>, crate::ai::TokenUsage), String> {
-    let tools = kevin_tools_for_role(role);
+    // Prompt caching: one marker on the last tool caches the tool list (the
+    // same for everyone with this role), and the top-level marker caches the
+    // system prompt and conversation so far, so each tool round and the
+    // user's next message within 5 minutes read it at a tenth of the price.
+    let mut tools = kevin_tools_for_role(role);
+    if let Some(last) = tools.as_array_mut().and_then(|t| t.last_mut()) {
+        last["cache_control"] = serde_json::json!({ "type": "ephemeral" });
+    }
     let mut msgs = messages;
     let mut new_rows: Vec<crate::kevin_context::ContextRow> = Vec::new();
     // Text the model writes alongside a tool call, kept for the final reply.
@@ -3227,7 +3238,8 @@ async fn run_kevin_anthropic_tool_loop(
             "max_tokens": 2048,
             "system": system,
             "tools": tools,
-            "messages": msgs
+            "messages": msgs,
+            "cache_control": { "type": "ephemeral" }
         });
         if let (0, Some(name)) = (turn, force_tool) {
             request_body["tool_choice"] = serde_json::json!({ "type": "tool", "name": name });
@@ -3261,7 +3273,7 @@ async fn run_kevin_anthropic_tool_loop(
             Err(e) => return Err(format!("anthropic json: {e}")),
         };
 
-        usage.input_tokens += value["usage"]["input_tokens"].as_i64().unwrap_or(0) as i32;
+        usage.input_tokens += billed_input_tokens(&value["usage"]);
         usage.output_tokens += value["usage"]["output_tokens"].as_i64().unwrap_or(0) as i32;
 
         let stop_reason = value["stop_reason"].as_str().unwrap_or("end_turn");
@@ -3317,6 +3329,13 @@ async fn run_kevin_anthropic_tool_loop(
     }
 
     Err("max anthropic tool turns reached".to_string())
+}
+
+/// Input tokens priced as uncached input, so costs and AI budgets stay right
+/// with prompt caching: cache writes cost 1.25x, cache reads 0.1x.
+fn billed_input_tokens(usage: &serde_json::Value) -> i32 {
+    let n = |k: &str| usage[k].as_i64().unwrap_or(0) as f64;
+    (n("input_tokens") + 1.25 * n("cache_creation_input_tokens") + 0.1 * n("cache_read_input_tokens")).round() as i32
 }
 
 /// Rough cost of one Kevin reply per model, to check it still fits in a paid
@@ -3531,6 +3550,12 @@ async fn run_kevin_routed(
     // Paid plans: the model their plan and remaining AI budget allow; None
     // means the budget is (nearly) spent and Flash-Lite answers below.
     let paid = if is_pro || is_basic { paid_model(&complexity, is_pro, budget) } else { None };
+    // Claude credit below its warning level: one model cheaper (Haiku stays).
+    let paid = if paid.is_some() && crate::spend_console::is_low(&state.db, "claude").await {
+        step_down(paid).or(paid)
+    } else {
+        paid
+    };
 
     // Set when Claude was chosen but failed (e.g. credits ran out): Gemini
     // answers instead, on the stronger Flash model.
@@ -3587,7 +3612,9 @@ async fn run_kevin_routed(
         let budget_ok = budget.map_or(true, |b| {
             matches!(b.level(), crate::ai_budget::Level::Full | crate::ai_budget::Level::StepDown)
         });
-        let model = if claude_failed || (complexity == QueryComplexity::Reasoning && budget_ok) {
+        // Free while the Gemini balance is low: Flash-Lite only.
+        let free_saving = !is_pro && !is_basic && crate::spend_console::is_low(&state.db, "gemini").await;
+        let model = if claude_failed || (complexity == QueryComplexity::Reasoning && budget_ok && !free_saving) {
             REASONING_GEMINI_MODEL
         } else {
             state.gemini_model.as_str()
@@ -3671,6 +3698,13 @@ mod reasoning_tests {
         assert_eq!(classify_query_complexity("hi"), QueryComplexity::Simple);
         assert_ne!(classify_query_complexity("find me investors in fintech"), QueryComplexity::Reasoning);
         assert_ne!(classify_query_complexity("I have 3 intros this week"), QueryComplexity::Reasoning);
+    }
+
+    #[test]
+    fn cached_tokens_priced_as_input() {
+        let u = serde_json::json!({ "input_tokens": 100, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 10000 });
+        assert_eq!(super::billed_input_tokens(&u), 100 + 1250 + 1000);
+        assert_eq!(super::billed_input_tokens(&serde_json::json!({ "input_tokens": 42 })), 42);
     }
 
     #[test]

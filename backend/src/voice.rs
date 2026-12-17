@@ -43,7 +43,9 @@ pub async fn voice_access(state: &AppState, user_id: uuid::Uuid) -> VoiceAccess 
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(FREE_VOICE_PER_WEEK);
-    VoiceAccess { paid, allowed: free_voice_left(paid, used, limit) }
+    // Free gets no voice while the ElevenLabs allowance is below its warning level.
+    let saving = !paid && crate::spend_console::is_low(&state.db, "elevenlabs").await;
+    VoiceAccess { paid, allowed: free_voice_left(paid, used, limit) && !saving }
 }
 
 fn free_voice_left(paid: bool, used_this_week: i64, limit: i64) -> bool {

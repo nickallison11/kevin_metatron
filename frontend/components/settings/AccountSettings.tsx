@@ -1044,16 +1044,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                               sub={
                                 <>
                                   {me.email}
-                                  {emailLocked && <span className="block">{hasPhone ? (
-                                        "Share your phone to hide it"
-                                      ) : (
-                                        <>
-                                          <a href={`/${role === "STARTUP" ? "startup" : role === "INVESTOR" ? "investor" : "connector"}/kevin`} className="underline">
-                                            Connect WhatsApp
-                                          </a>{" "}
-                                          to hide it
-                                        </>
-                                      )}</span>}
+                                  {emailLocked && hasPhone && <span className="block">Share your phone to hide it</span>}
                                 </>
                               }
                             >

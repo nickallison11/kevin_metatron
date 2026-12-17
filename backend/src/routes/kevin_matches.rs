@@ -349,6 +349,9 @@ async fn get_received_intros(
     Ok(Json(rows))
 }
 
+/// A founder passing on an investor's intro request.
+const FOUNDER_PASS_TEMPLATE: &str = "Thank you for your interest in {firm}. It isn't the right time for us to take this further, but we appreciate you reaching out and hope our paths cross again.\n\n— {firm}";
+
 const DEFAULT_PASS_TEMPLATE: &str = "Thank you for sharing {company} with us. After careful review, this isn't the right fit for our current portfolio focus. We wish you the very best with your raise and hope our paths cross again.\n\n— {firm}";
 
 async fn view_deck(
@@ -566,7 +569,25 @@ pub(crate) async fn answer_intro_request(
     .await
     .map_err(internal)?;
     let (firm_name, template_opt) = profile.unwrap_or((None, None));
-    let investor_name = firm_name.unwrap_or_else(|| user_email.clone());
+    // The one passing can be a founder answering an investor's request: then
+    // it's signed with their startup and worded from their side (2026-12-17:
+    // an investor got "thank you for sharing your company", signed with the
+    // founder's email address).
+    let (decliner_company, decliner_person): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT NULLIF(TRIM(p.company_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')
+           FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?
+    .unwrap_or((None, None));
+    let founder_passing = firm_name.is_none() && decliner_company.is_some();
+    let investor_name = firm_name
+        .or(decliner_company)
+        .or(decliner_person)
+        .unwrap_or_else(|| user_email.clone());
+    let template_opt = if founder_passing { Some(FOUNDER_PASS_TEMPLATE.to_string()) } else { template_opt };
 
     sqlx::query("UPDATE kevin_matches SET intro_passed_at = NOW() WHERE id = $1")
         .bind(match_id)
@@ -593,7 +614,7 @@ pub(crate) async fn answer_intro_request(
             .replace("{company}", &company)
             .replace("{firm}", &investor_name);
         let subject = format!("An update from {}", investor_name);
-        let html = email::intro_passed_html(&investor_name, &pass_msg);
+        let html = email::intro_passed_html(&investor_name, &pass_msg, founder_passing);
         email::send_email(
             &state.http_client,
             state.resend_api_key.as_deref(),
@@ -889,7 +910,18 @@ pub(crate) async fn generate_for(
     // `match_limit` again, so Basic could collect 3 new every refresh.
     // Same rolling week as the outside fill and the dashboard's count.
     let new_this_week: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND COALESCE(first_matched_at, generated_at) > NOW() - INTERVAL '7 days'",
+        // Only matches the user can see (same rules as the match list): a
+        // hidden one (no name, suspended) used the week's room. Passed ones still
+        // count, or each pass would bring another
+        // (2026-12-17: an investor saw 2 of their 3).
+        r#"SELECT COUNT(*)::bigint FROM kevin_matches km
+             LEFT JOIN users u ON u.id = km.matched_user_id
+             LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
+             LEFT JOIN profiles p ON p.user_id = km.matched_user_id
+            WHERE km.for_user_id = $1
+              AND COALESCE(km.first_matched_at, km.generated_at) > NOW() - INTERVAL '7 days'
+              AND NOT COALESCE(u.is_suspended, false)
+              AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL"#,
     )
     .bind(user.id)
     .fetch_one(&state.db)
@@ -1234,7 +1266,14 @@ pub(crate) async fn generate_for(
                          CROSS JOIN unnest($1) AS isec
                          WHERE TRIM(LOWER(fsec)) = TRIM(LOWER(isec))
                        ))
-                   AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s)) END
+                   AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s))
+                   -- Only startups they aren't matched with yet, as on the founder
+                   -- side (2026-12-17: the AI kept picking existing matches, so a
+                   -- Free investor's weekly 1 never came).
+                   AND p.user_id NOT IN (
+                     SELECT matched_user_id FROM kevin_matches
+                     WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
+                   ) END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'STARTUP'
                    AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
@@ -1396,7 +1435,8 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     } else {
         (
             all_candidates.len().max(1),
-            format!("Return the top {match_limit} matches only, ranked by the sum of the four parts, highest first."),
+            // Only as many as the week has room for: the rest would be dropped.
+            format!("Return the top {} matches only, ranked by the sum of the four parts, highest first.", room.min(all_candidates.len().max(1) as i64)),
         )
     };
     let mut ranked: Vec<Value> = vec![];

@@ -145,7 +145,7 @@ export default function InvestorDashboardPage() {
             )}
             {deals && openIntros > 0 && (
               <a href="#deals" className={`${chip} hover:text-[var(--text)]`}>
-                <b className="text-[var(--text)]">{openIntros}</b> open intros
+                <b className="text-[var(--text)]">{openIntros}</b> open {openIntros === 1 ? "intro" : "intros"}
               </a>
             )}
             {newMatches != null && newMatches > 0 && (

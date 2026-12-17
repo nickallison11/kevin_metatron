@@ -1225,16 +1225,22 @@ pub fn intro_requested_founder_html(investor_name: &str, company_name: &str, rev
     )
 }
 
-pub fn intro_passed_html(investor_name: &str, pass_message: &str) -> String {
+/// `to_investor`: the one told is an investor whose request a founder passed on.
+pub fn intro_passed_html(investor_name: &str, pass_message: &str, to_investor: bool) -> String {
     let escaped = pass_message.replace('\n', "<br>");
+    let (next, link, label) = if to_investor {
+        ("Kevin will keep finding startups for you.", "https://kevin.metatron.id/investor", "View your matches →")
+    } else {
+        ("Kevin will keep working to find the right investors for your raise.", "https://kevin.metatron.id/startup/investors?mine=1", "View your matches →")
+    };
     shell_html(
         &format!("An update from {}", investor_name),
         &format!(
             r#"
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;line-height:1.7;">{escaped}</p>
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">Kevin will keep working to find the right investors for your raise.</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">{next}</p>
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="{link}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">{label}</a>
 </p>
 <p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#

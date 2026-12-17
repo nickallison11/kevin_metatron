@@ -296,12 +296,19 @@ fn clip(text: &str, max: usize) -> String {
 /// Free sees basic details and few results; Basic and Pro see more. Contact
 /// details never come back here, only through an accepted intro.
 async fn search_network(state: &AppState, user: &McpUser, args: &Value) -> String {
-    let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
+    let kind = args["type"].as_str().unwrap_or("all");
+    search_network_for(state, user.id, user.is_basic, user.is_pro, args["query"].as_str().unwrap_or(""), kind).await
+}
+
+/// Network search with the plan's limits (Free 5 results, basics; Basic 20
+/// with details; Pro 50 with profile links). Kevin's chat uses it too: it
+/// had its own copy with no plan limits until 2026-12-17.
+pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool, query: &str, kind: &str) -> String {
+    let query = query.trim().to_lowercase();
     if query.chars().count() < 2 {
         return "Give a name, sector, stage or country to search for.".to_string();
     }
-    let kind = args["type"].as_str().unwrap_or("all");
-    let (limit, level): (i64, u8) = if user.is_pro { (50, 2) } else if user.is_basic { (20, 1) } else { (5, 0) };
+    let (limit, level): (i64, u8) = if is_pro { (50, 2) } else if is_basic { (20, 1) } else { (5, 0) };
     let like = format!("%{query}%");
     let country_name = |c: Option<String>| {
         c.map(|c| crate::countries::resolve(c.trim()).map(|(_, n)| n.to_string()).unwrap_or(c))
@@ -322,7 +329,7 @@ async fn search_network(state: &AppState, user: &McpUser, args: &Value) -> Strin
             )
             .bind(&like)
             .bind(limit)
-            .bind(user.id)
+            .bind(user_id)
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
@@ -357,7 +364,7 @@ async fn search_network(state: &AppState, user: &McpUser, args: &Value) -> Strin
             )
             .bind(&like)
             .bind(limit)
-            .bind(user.id)
+            .bind(user_id)
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();

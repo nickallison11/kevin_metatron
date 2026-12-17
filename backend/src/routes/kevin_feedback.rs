@@ -108,6 +108,26 @@ pub(crate) async fn record(state: &AppState, user_id: Uuid, input: &Value) -> St
             Err(_) => return "Not saved: about_user_id isn't a valid ID.".to_string(),
         },
     };
+    // Kevin often has only the Match ID (that's what the intro and match
+    // lists show): take it and use the other side of that match
+    // (2026-12-17: a founder's reason for passing on an intro was lost).
+    let about = match about {
+        Some(id) => Some(
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT CASE WHEN for_user_id = $2 THEN matched_user_id ELSE for_user_id END
+                   FROM kevin_matches
+                  WHERE id = $1 AND (for_user_id = $2 OR matched_user_id = $2) AND matched_user_id IS NOT NULL",
+            )
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(id),
+        ),
+        None => None,
+    };
     if kind == "intro_outcome" && about.is_none() {
         return "Not saved: intro_outcome needs about_user_id. Call lookup_match to find it.".to_string();
     }

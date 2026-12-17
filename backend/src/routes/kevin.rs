@@ -1912,63 +1912,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
 
-    if role == "INVESTOR" {
-        #[derive(sqlx::FromRow)]
-        struct PendingIntroCtx {
-            id: Uuid,
-            note: Option<String>,
-            company_name: Option<String>,
-            one_liner: Option<String>,
-            stage: Option<String>,
-            sector: Option<String>,
-        }
-        let pending: Vec<PendingIntroCtx> = sqlx::query_as(
-            r#"
-            SELECT i.id, i.note, p.company_name, p.one_liner, p.stage, p.sector
-            FROM introductions i
-            LEFT JOIN profiles p ON p.user_id = i.startup_user_id
-            WHERE i.investor_user_id = $1 AND i.status = 'PENDING'
-            ORDER BY i.created_at DESC
-            "#,
-        )
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default();
-
-        if !pending.is_empty() {
-            let lines: Vec<String> = pending
-                .iter()
-                .map(|p| {
-                    let company = p.company_name.as_deref().unwrap_or("A founder");
-                    let mut s = format!("- introduction_id {}: {}", p.id, company);
-                    if let Some(v) = &p.one_liner {
-                        s.push_str(&format!(" — {v}"));
-                    }
-                    if p.stage.is_some() || p.sector.is_some() {
-                        s.push_str(&format!(
-                            " ({}{}{})",
-                            p.stage.as_deref().unwrap_or(""),
-                            if p.stage.is_some() && p.sector.is_some() { " · " } else { "" },
-                            p.sector.as_deref().unwrap_or("")
-                        ));
-                    }
-                    if let Some(v) = &p.note {
-                        if !v.trim().is_empty() {
-                            s.push_str(&format!(" — note: \"{v}\""));
-                        }
-                    }
-                    s
-                })
-                .collect();
-            parts.push(format!(
-                "You have {} pending introduction request(s) awaiting your response. Bring these up naturally if relevant, and use accept_introduction or decline_introduction (with the introduction_id below) when the user tells you what to do with one:\n{}",
-                pending.len(),
-                lines.join("\n")
-            ));
-        }
-    }
-
+    // Intro requests waiting for the user come from kevin_matches (below);
+    // the legacy `introductions` table and its accept/decline tools were
+    // dropped from Kevin 2026-12-17 (Kevin picked them and found nothing).
     let waiting = super::profile_tools::waiting_requests_section(state, user_id).await;
     if !waiting.is_empty() {
         parts.push(waiting);
@@ -2114,34 +2060,6 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
                 "required": ["matched_user_id"]
             }
         }));
-        tools.push(serde_json::json!({
-            "name": "accept_introduction",
-            "description": "Accept a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to accept"
-                    }
-                },
-                "required": ["introduction_id"]
-            }
-        }));
-        tools.push(serde_json::json!({
-            "name": "decline_introduction",
-            "description": "Decline a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to decline"
-                    }
-                },
-                "required": ["introduction_id"]
-            }
-        }));
     }
 
     tools.push(super::kevin_feedback::tool_for_anthropic());
@@ -2231,34 +2149,6 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
                     }
                 },
                 "required": ["matched_user_id"]
-            }
-        }));
-        declarations.push(serde_json::json!({
-            "name": "accept_introduction",
-            "description": "Accept a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to accept"
-                    }
-                },
-                "required": ["introduction_id"]
-            }
-        }));
-        declarations.push(serde_json::json!({
-            "name": "decline_introduction",
-            "description": "Decline a pending introduction request from a founder. Use the introduction_id given in the pending-introductions context.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "introduction_id": {
-                        "type": "string",
-                        "description": "The UUID of the pending introduction to decline"
-                    }
-                },
-                "required": ["introduction_id"]
             }
         }));
     }

@@ -2071,7 +2071,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
     let mut tools = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up a matched startup or investor by name. Returns their profile and match details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -2085,7 +2085,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
         }),
         serde_json::json!({
             "name": "request_intro",
-            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it.",
+            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it. Pass the Match ID or just the name; no lookup needed first.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -2190,7 +2190,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
     let mut declarations = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up a matched startup or investor by name. Returns their profile and match details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2204,7 +2204,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
         }),
         serde_json::json!({
             "name": "request_intro",
-            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it.",
+            "description": "Request an introduction to one of the user's matches: a metatron member or an investor/startup outside metatron. Only when the user asks for it. Pass the Match ID or just the name; no lookup needed first.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2305,6 +2305,69 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
 }
 
 
+/// One of the user's matches by Match ID, a member's user ID, or name
+/// (exact first, then partial). Same loader as Kevin's match list, so
+/// matches outside metatron are found too.
+async fn find_match<'a>(
+    state: &AppState,
+    user_id: Uuid,
+    matches: &'a [crate::routes::kevin_matches::KevinMatch],
+    key: &str,
+) -> Option<&'a crate::routes::kevin_matches::KevinMatch> {
+    if let Ok(id) = key.trim().parse::<Uuid>() {
+        if let Some(m) = matches.iter().find(|m| m.id == id) {
+            return Some(m);
+        }
+        let by_user: Option<Uuid> = sqlx::query_scalar("SELECT id FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 LIMIT 1")
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+        return by_user.and_then(|mid| matches.iter().find(|m| m.id == mid));
+    }
+    let want = key.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let name_of = |m: &crate::routes::kevin_matches::KevinMatch| {
+        m.company_name.clone().or(m.firm_name.clone()).unwrap_or_default().to_lowercase()
+    };
+    matches.iter().find(|m| name_of(m) == want).or_else(|| {
+        matches.iter().find(|m| {
+            let n = name_of(m);
+            !n.is_empty() && (n.contains(&want) || want.contains(&n))
+        })
+    })
+}
+
+/// Kevin's lookup tool (rewritten 2026-12-17): it searched one name column
+/// and failed outright on matches outside metatron, so Kevin said
+/// "not found" and gave up. Now the same loader as the list.
+async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::Value) -> String {
+    let key = input["name"].as_str().unwrap_or("").trim().to_string();
+    if key.is_empty() {
+        return "No name provided.".to_string();
+    }
+    let Ok(matches) = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await else {
+        return "Couldn't load the user's matches. Try again in a moment.".to_string();
+    };
+    let Some(m) = find_match(state, user_id, &matches, &key).await else {
+        return format!("'{key}' isn't one of the user's matches.");
+    };
+    let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into());
+    let mut s = format!("Name: {name}\nMatch ID: {}\nFit: {}%", m.id, m.score);
+    s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
+    for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why it's a fit", &m.reasoning), ("Deck", &m.deck_url)] {
+        if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
+            s.push_str(&format!("\n{label}: {v}"));
+        }
+    }
+    s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id)));
+    s
+}
+
 /// Kevin's intro tool: the same path as the dashboard and the match page
 /// (`request_intro_for`), so intros to investors and startups outside metatron
 /// work from chat too (2026-12-17; the old tool took only a member's user ID).
@@ -2323,32 +2386,7 @@ async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: 
     let Ok(matches) = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await else {
         return "Not done: couldn't load the user's matches. Try again in a moment.".to_string();
     };
-    let found = match key.parse::<Uuid>() {
-        Ok(id) => match matches.iter().find(|m| m.id == id) {
-            Some(m) => Some(m),
-            None => {
-                // An older call may pass the member's user ID.
-                let by_user: Option<Uuid> = sqlx::query_scalar("SELECT id FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 LIMIT 1")
-                    .bind(user_id)
-                    .bind(id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .ok()
-                    .flatten();
-                by_user.and_then(|mid| matches.iter().find(|m| m.id == mid))
-            }
-        },
-        Err(_) => {
-            let want = key.to_lowercase();
-            let name_of = |m: &&crate::routes::kevin_matches::KevinMatch| {
-                m.company_name.clone().or(m.firm_name.clone()).unwrap_or_default().to_lowercase()
-            };
-            matches
-                .iter()
-                .find(|m| name_of(m) == want)
-                .or_else(|| matches.iter().find(|m| { let n = name_of(m); !n.is_empty() && (n.contains(&want) || want.contains(&n)) }))
-        }
-    };
+    let found = find_match(state, user_id, &matches, &key).await;
     let Some(m) = found else {
         return format!("Not done: \"{key}\" isn't one of the user's matches. Use a Match ID from the matches list.");
     };
@@ -2395,118 +2433,7 @@ async fn run_kevin_tool(
     tool_input: &serde_json::Value,
 ) -> String {
     match tool_name {
-        "lookup_match" => {
-            let name = tool_input["name"].as_str().unwrap_or("").to_lowercase();
-            if name.is_empty() {
-                return "No name provided.".to_string();
-            }
-
-            #[derive(sqlx::FromRow)]
-            struct MatchRow {
-                matched_user_id: Uuid,
-                display_name: Option<String>,
-                score: i32,
-                match_type: String,
-                intro_requested_at: Option<chrono::DateTime<chrono::Utc>>,
-                intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
-            }
-
-            let rows: Vec<MatchRow> = sqlx::query_as(
-                r#"SELECT km.matched_user_id, km.display_name, km.score, km.match_type,
-                          km.intro_requested_at, km.intro_accepted_at
-                   FROM kevin_matches km
-                   WHERE km.for_user_id = $1
-                     AND LOWER(km.display_name) LIKE $2
-                   LIMIT 5"#,
-            )
-            .bind(user_id)
-            .bind(format!("%{name}%"))
-            .fetch_all(&state.db)
-            .await
-            .unwrap_or_default();
-
-            if rows.is_empty() {
-                return format!("No matches found for '{name}'.");
-            }
-
-            let mut parts = Vec::new();
-            for r in rows {
-                let mut info = format!(
-                    "Name: {}\nID: {}\nMatch type: {}\nScore: {}",
-                    r.display_name.as_deref().unwrap_or("Unknown"),
-                    r.matched_user_id,
-                    r.match_type,
-                    r.score,
-                );
-                if r.intro_requested_at.is_some() {
-                    info.push_str("\nIntro: requested");
-                }
-                if r.intro_accepted_at.is_some() {
-                    info.push_str(", accepted");
-                }
-
-                if r.match_type == "founder_investor" || r.match_type == "investor_founder" {
-                    let profile: Option<(
-                        Option<String>,
-                        Option<String>,
-                        Option<String>,
-                        Option<String>,
-                    )> = sqlx::query_as(
-                        "SELECT company_name, one_liner, stage, sector FROM profiles WHERE user_id = $1",
-                    )
-                    .bind(r.matched_user_id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .ok()
-                    .flatten();
-
-                    if let Some((company, one_liner, stage, sector)) = profile {
-                        if let Some(v) = company {
-                            info.push_str(&format!("\nCompany: {v}"));
-                        }
-                        if let Some(v) = one_liner {
-                            info.push_str(&format!("\nOne-liner: {v}"));
-                        }
-                        if let Some(v) = stage {
-                            info.push_str(&format!("\nStage: {v}"));
-                        }
-                        if let Some(v) = sector {
-                            info.push_str(&format!("\nSector: {v}"));
-                        }
-                    }
-
-                    let deck: Option<(Option<String>,)> = sqlx::query_as(
-                        r#"SELECT CASE WHEN deck_expires_at IS NULL OR deck_expires_at > now()
-                                       THEN pitch_deck_url ELSE NULL END
-                           FROM profiles WHERE user_id = $1"#,
-                    )
-                    .bind(r.matched_user_id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .ok()
-                    .flatten();
-
-                    if let Some((Some(url),)) = deck {
-                        let can: bool = sqlx::query_scalar("SELECT can_view_deck($1, $2)")
-                            .bind(user_id)
-                            .bind(r.matched_user_id)
-                            .fetch_one(&state.db)
-                            .await
-                            .unwrap_or(false);
-                        if can {
-                            let link = crate::deck_store::signed_url(state, &url, chrono::Duration::days(7));
-                            info.push_str(&format!("\nPitch deck: {link}"));
-                        } else {
-                            info.push_str("\nPitch deck: private (the user can request it from the founder)");
-                        }
-                    }
-                }
-
-                parts.push(info);
-            }
-
-            parts.join("\n\n---\n\n")
-        }
+        "lookup_match" => lookup_match_tool(state, user_id, tool_input).await,
 
         "request_intro" => request_intro_tool(state, user_id, role, tool_input).await,
 

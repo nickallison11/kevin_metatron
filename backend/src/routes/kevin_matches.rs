@@ -1234,7 +1234,14 @@ pub(crate) async fn generate_for(
                          CROSS JOIN unnest($1) AS isec
                          WHERE TRIM(LOWER(fsec)) = TRIM(LOWER(isec))
                        ))
-                   AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s)) END
+                   AND ($2::text[] IS NULL OR COALESCE(array_length($2, 1), 0) = 0 OR p.stage IS NULL OR LOWER(p.stage) = ANY(SELECT LOWER(s) FROM unnest($2) AS s))
+                   -- Only startups they aren't matched with yet, as on the founder
+                   -- side (2026-12-17: the AI kept picking existing matches, so a
+                   -- Free investor's weekly 1 never came).
+                   AND p.user_id NOT IN (
+                     SELECT matched_user_id FROM kevin_matches
+                     WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
+                   ) END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'STARTUP'
                    AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
@@ -1396,7 +1403,8 @@ Return ONLY a valid JSON array, no markdown, no code fences:
     } else {
         (
             all_candidates.len().max(1),
-            format!("Return the top {match_limit} matches only, ranked by the sum of the four parts, highest first."),
+            // Only as many as the week has room for: the rest would be dropped.
+            format!("Return the top {} matches only, ranked by the sum of the four parts, highest first.", room.min(all_candidates.len().max(1) as i64)),
         )
     };
     let mut ranked: Vec<Value> = vec![];

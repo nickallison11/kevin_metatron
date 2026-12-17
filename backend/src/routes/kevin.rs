@@ -969,8 +969,15 @@ fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
         );
     }
     let list = |plan: &str| crate::routes::stripe_billing::plan_includes(state, role, plan).join("; ");
+    // Pro is named by what it adds to Basic, as on the pricing page: listing
+    // its whole plan made Kevin call Basic features (voice) Pro only.
+    let basic_items = crate::routes::stripe_billing::plan_includes(state, role, "basic");
+    let pro_adds: Vec<String> = crate::routes::stripe_billing::plan_includes(state, role, "pro")
+        .into_iter()
+        .filter(|i| !basic_items.contains(i))
+        .collect();
     let basic = format!("Basic: $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year). It includes: {}", list("basic"));
-    let pro = format!("Pro: $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year). It includes: {}", list("pro"));
+    let pro = format!("Pro: $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year). Everything in Basic, plus: {}", pro_adds.join("; "));
     let plans = if is_basic { pro } else { format!("{basic}. {pro}") };
     format!(
         "Upgrading: when the user asks how to upgrade, what a plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
@@ -2309,7 +2316,7 @@ async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: 
     }
     let shared = std::sync::Arc::new(state.clone());
     match crate::routes::kevin_matches::request_intro_for(&shared, user_id, role, m.id).await {
-        Ok(_) => format!("Done: intro to {name} requested. Kevin has emailed them; the user hears back here and by email when they answer."),
+        Ok(_) => format!("Done: intro to {name} requested. I've emailed them, and you'll hear back here and by email when they answer."),
         Err((_, msg)) => format!("Not done: {msg}"),
     }
 }
@@ -2542,7 +2549,7 @@ async fn run_kevin_tool(
             if !can_view {
                 return match crate::routes::deck_requests::request_deck(state, user_id, matched_id, None).await {
                     Ok(v) if v["status"] == "declined" => "This founder keeps their deck private and declined to share it.".to_string(),
-                    Ok(_) => "This founder keeps their deck private. A request to see it has been sent to them; the user will be notified when they approve.".to_string(),
+                    Ok(_) => "This founder keeps their deck private. I've asked them to share it, and you'll hear when they approve.".to_string(),
                     Err((_, m)) => m,
                 };
             }

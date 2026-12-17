@@ -1490,12 +1490,18 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
     if let Ok(Some((phone, linkedin, name, email))) =
-        sqlx::query_as::<_, (bool, bool, bool, bool)>("SELECT share_phone_on_intro, share_linkedin_on_intro, share_name_on_intro, share_email_on_intro FROM users WHERE id = $1")
+        sqlx::query_as::<_, (bool, bool, bool, bool)>(
+            r#"SELECT share_phone_on_intro AND COALESCE(whatsapp_number, shared_phone, phone_number) IS NOT NULL,
+                      share_linkedin_on_intro AND NULLIF(linkedin_url, '') IS NOT NULL,
+                      share_name_on_intro AND NULLIF(first_name, '') IS NOT NULL,
+                      share_email_on_intro
+               FROM users WHERE id = $1"#,
+        )
             .bind(user_id)
             .fetch_optional(&state.db)
             .await
     {
-        let on = |b: bool| if b { "shared" } else { "not shared (turned off)" };
+        let on = |b: bool| if b { "shared" } else { "not shared (turned off or not on their account)" };
         parts.push(format!(
             "When the user accepts an intro, the other side gets their contact card by email and on WhatsApp or Telegram: company or firm name always; their name {}; email {}; phone {}; LinkedIn profile link {}. Email or phone always stays on. They change this in Settings > Intro sharing.",
             on(name), on(email), on(phone), on(linkedin)

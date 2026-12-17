@@ -1120,7 +1120,11 @@ pub fn intro_accepted_founder_html(
     investor_email: Option<&str>,
     investor_person: Option<&str>,
     linkedin: Option<&str>,
+    phone: Option<&str>,
 ) -> String {
+    let phone = phone
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .unwrap_or_default();
     let linkedin = linkedin
         .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
         .unwrap_or_default();
@@ -1139,7 +1143,7 @@ pub fn intro_accepted_founder_html(
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Their contact</p>
-  {person}{investor_email}
+  {person}{investor_email}{phone}
   {linkedin}
 </div>
 
@@ -1159,8 +1163,12 @@ pub fn intro_accepted_investor_html(
     founder_email: Option<&str>,
     founder_person: Option<&str>,
     linkedin: Option<&str>,
+    phone: Option<&str>,
     deck_url: Option<&str>,
 ) -> String {
+    let phone = phone
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .unwrap_or_default();
     let linkedin = linkedin
         .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
         .unwrap_or_default();
@@ -1185,7 +1193,7 @@ pub fn intro_accepted_investor_html(
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Founder contact</p>
-  {person}{founder_email}
+  {person}{founder_email}{phone}
   {linkedin}
   {deck_block}
 </div>

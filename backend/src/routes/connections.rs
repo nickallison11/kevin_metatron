@@ -233,7 +233,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         };
 
         let f_subject = format!("You're connected with {}", investor_name);
-        let f_html = email::intro_accepted_founder_html(&investor_name, &company, inv_shown_email.as_deref(), inv_person.as_deref(), inv_linkedin.as_deref());
+        let f_html = email::intro_accepted_founder_html(&investor_name, &company, inv_shown_email.as_deref(), inv_person.as_deref(), inv_linkedin.as_deref(), inv_card_phone.as_deref());
         let mut bits: Vec<String> = vec![];
         if let Some(p) = inv_person.as_ref().filter(|p| **p != investor_name) {
             bits.push(p.clone());
@@ -311,6 +311,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             f_shown_email.as_deref(),
             Some(founder_full_name.as_str()),
             f_linkedin.as_deref(),
+            card_phone.as_deref(),
             deck_url.as_deref(),
         );
         let email_line = f_shown_email.as_deref().map(|e| format!("\n\nFounder email: {e}")).unwrap_or_default();
@@ -894,7 +895,21 @@ fn internal<E: std::fmt::Debug>(_e: E) -> (StatusCode, String) {
 
 #[cfg(test)]
 mod linkedin_tests {
-    use super::linkedin_link;
+    use super::{founder_vcard, linkedin_link};
+
+    #[test]
+    fn card_follows_sharing() {
+        // Phone on, email off, LinkedIn on.
+        let c = founder_vcard("Jane Doe", Some("Jane"), Some("Doe"), "Acme", Some("27123456789"), None, Some("https://linkedin.com/in/jane"));
+        assert!(c.contains("TEL;TYPE=CELL:+27123456789"));
+        assert!(!c.contains("EMAIL"));
+        assert!(c.contains("URL:https://linkedin.com/in/jane"));
+        // Phone off, email on, no LinkedIn.
+        let c = founder_vcard("Acme", None, None, "Acme", None, Some("jane@acme.com"), None);
+        assert!(!c.contains("TEL"));
+        assert!(c.contains("EMAIL;TYPE=WORK:jane@acme.com"));
+        assert!(!c.contains("URL:"));
+    }
 
     #[test]
     fn only_linkedin_profiles() {

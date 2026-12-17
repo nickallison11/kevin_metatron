@@ -140,7 +140,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
   const [emailPrefsSaving, setEmailPrefsSaving] = useState(false);
 
   const [publicListingLoaded, setPublicListingLoaded] = useState(false);
-  const [sharing, setSharing] = useState<{ share_phone: boolean; share_linkedin: boolean; phone: string | null; linkedin_url: string | null } | null>(null);
+  const [sharing, setSharing] = useState<{ share_name: boolean; share_email: boolean; share_phone: boolean; share_linkedin: boolean; phone: string | null; linkedin_url: string | null } | null>(null);
   const [sharingSaving, setSharingSaving] = useState(false);
   const [sharingMsg, setSharingMsg] = useState<string | null>(null);
   const [isPubliclyListed, setIsPubliclyListed] = useState(true);
@@ -505,7 +505,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
     }
   }
 
-  async function toggleSharing(key: "share_phone" | "share_linkedin") {
+  async function toggleSharing(key: "share_name" | "share_email" | "share_phone" | "share_linkedin") {
     if (!token || !sharing) return;
     const prev = sharing;
     const next = { ...sharing, [key]: !sharing[key] };
@@ -516,13 +516,13 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
       const res = await fetch(`${API_BASE}/auth/intro-sharing`, {
         method: "PUT",
         headers: authJsonHeaders(token),
-        body: JSON.stringify({ share_phone: next.share_phone, share_linkedin: next.share_linkedin }),
+        body: JSON.stringify({ share_name: next.share_name, share_email: next.share_email, share_phone: next.share_phone, share_linkedin: next.share_linkedin }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error((await res.text()).trim() || "Could not save.");
       setSharingMsg("Saved.");
-    } catch {
+    } catch (err) {
       setSharing(prev);
-      setSharingMsg("Could not save.");
+      setSharingMsg(err instanceof Error && err.message ? err.message : "Could not save.");
     } finally {
       setSharingSaving(false);
     }
@@ -1022,16 +1022,35 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                     <MetatronLoader compact />
                   ) : (
                     <>
-                      <Row title="Name, company, email" sub="Shared when you accept an intro">
+                      <Row title={isFounder ? "Company" : "Company or firm"} sub="Shared when you accept an intro">
                         <span className="rounded-full bg-[var(--overlay-6)] px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--text-muted)]">Always</span>
                       </Row>
+                      <Row title="Name" sub={[me.first_name, me.last_name].filter(Boolean).join(" ") || "No name on your account"}>
+                        <Switch label="Share name" on={sharing.share_name} disabled={sharingSaving} onChange={() => void toggleSharing("share_name")} />
+                      </Row>
+                      <Row title="Email" sub={me.email}>
+                        <Switch
+                          label="Share email"
+                          on={sharing.share_email}
+                          disabled={sharingSaving || (sharing.share_email && !(sharing.share_phone && sharing.phone))}
+                          onChange={() => void toggleSharing("share_email")}
+                        />
+                      </Row>
                       <Row title="Phone" sub={sharing.phone ? `+${sharing.phone}` : "No number on your account"}>
-                        <Switch label="Share phone" on={sharing.share_phone} disabled={sharingSaving} onChange={() => void toggleSharing("share_phone")} />
+                        <Switch
+                          label="Share phone"
+                          on={sharing.share_phone}
+                          disabled={sharingSaving || (sharing.share_phone && !sharing.share_email)}
+                          onChange={() => void toggleSharing("share_phone")}
+                        />
                       </Row>
                       <Row title="LinkedIn" sub={sharing.linkedin_url || "No LinkedIn on your account"}>
                         <Switch label="Share LinkedIn" on={sharing.share_linkedin} disabled={sharingSaving} onChange={() => void toggleSharing("share_linkedin")} />
                       </Row>
                     </>
+                  )}
+                  {sharing && (
+                    <p className="border-t border-[var(--border)] px-5 py-3 text-xs text-[var(--text-muted)]">Email or phone always stays on.</p>
                   )}
                 </section>
                 <Note text={sharingMsg} />

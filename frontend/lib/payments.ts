@@ -1,5 +1,5 @@
+import { getCached } from "@/lib/getCached";
 import { useEffect, useState } from "react";
-import { API_BASE } from "@/lib/api";
 
 /**
  * Whether paid plans can be bought right now. The backend's PAYMENTS_ENABLED
@@ -11,14 +11,10 @@ export function usePaymentsEnabled(): boolean | null {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/commerce/config`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { payments_enabled?: boolean } | null) => {
-        if (!cancelled) setEnabled(d?.payments_enabled === true);
-      })
-      .catch(() => {
-        if (!cancelled) setEnabled(false);
-      });
+    // Site-wide setting: one fetch serves every component for 5 minutes.
+    void getCached<{ payments_enabled?: boolean }>("/commerce/config", null, 300000).then((d) => {
+      if (!cancelled) setEnabled(d?.payments_enabled === true);
+    });
     return () => {
       cancelled = true;
     };

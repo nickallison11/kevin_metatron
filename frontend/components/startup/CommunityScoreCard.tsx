@@ -1,7 +1,7 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import { useEffect, useState } from "react";
-import { API_BASE, authHeaders } from "@/lib/api";
 import { ScoreBar, card, eyebrow } from "@/components/startup/dashboardStyles";
 import { reviewerKind, type MyReview } from "@/components/startup/StartupReviewsCard";
 
@@ -29,10 +29,7 @@ export default function CommunityScoreCard({ token, reviews }: { token: string; 
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/ratings/mine/summary`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? (r.json() as Promise<Summary | null>) : null))
-      .then((d) => !cancelled && setSummary(d))
-      .catch(() => !cancelled && setSummary(null));
+    void getCached<Summary>("/ratings/mine/summary", token).then((d) => !cancelled && setSummary(d));
     return () => {
       cancelled = true;
     };

@@ -13,7 +13,8 @@ import {
   IconUserCircle,
   IconUsersPlus,
 } from "@tabler/icons-react";
-import { API_BASE, authHeaders } from "@/lib/api";
+
+import { getCached } from "@/lib/getCached";
 import type { MeResponse } from "@/lib/me";
 import { usePaymentsEnabled } from "@/lib/payments";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
@@ -46,9 +47,7 @@ function ago(iso: string): string {
 }
 
 function getJson<T>(token: string, path: string): Promise<T | null> {
-  return fetch(`${API_BASE}${path}`, { headers: authHeaders(token) })
-    .then((r) => (r.ok ? (r.json() as Promise<T>) : null))
-    .catch(() => null);
+  return getCached<T>(path, token);
 }
 
 /** Closes a popover on outside click, Escape, and navigation. */

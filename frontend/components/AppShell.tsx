@@ -1,11 +1,11 @@
 "use client";
+import { getCached } from "@/lib/getCached";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 
-import { API_BASE } from "@/lib/api";
 import {
   AUTH_CHANGED_EVENT,
   clearTokens,
@@ -107,16 +107,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       return;
     }
     let cancelled = false;
-    fetch(`${API_BASE}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: MeResponse | null) => {
-        if (!cancelled) setMe(data);
-      })
-      .catch(() => {
-        if (!cancelled) setMe(null);
-      });
+    void getCached<MeResponse>("/auth/me", token).then((data) => {
+      if (!cancelled) setMe(data);
+    });
     return () => {
       cancelled = true;
     };

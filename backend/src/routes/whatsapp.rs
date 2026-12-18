@@ -5,7 +5,7 @@ use std::time::Duration;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -47,10 +47,56 @@ async fn verify_webhook(
     Err(StatusCode::FORBIDDEN)
 }
 
+/// Meta signs every webhook with the app secret: header
+/// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`.
+/// With WHATSAPP_APP_SECRET set, anything unsigned or wrongly signed is
+/// refused, so nobody can post messages "from" a user's number.
+fn signature_ok(secret: &str, headers: &axum::http::HeaderMap, raw: &[u8]) -> bool {
+    use hmac::{Hmac, Mac};
+    let Some(got) = headers
+        .get("x-hub-signature-256")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("sha256="))
+        .and_then(|h| hex::decode(h.trim()).ok())
+    else {
+        return false;
+    };
+    let Ok(mut mac) = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(raw);
+    mac.verify_slice(&got).is_ok()
+}
+
+fn app_secret() -> Option<&'static str> {
+    static SECRET: OnceLock<Option<String>> = OnceLock::new();
+    SECRET
+        .get_or_init(|| {
+            std::env::var("WHATSAPP_APP_SECRET")
+                .ok()
+                .map(|s| s.trim().trim_matches('"').to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .as_deref()
+}
+
 async fn webhook_post(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
+    headers: axum::http::HeaderMap,
+    raw: axum::body::Bytes,
 ) -> StatusCode {
+    match app_secret() {
+        Some(secret) if !signature_ok(secret, &headers, &raw) => {
+            tracing::warn!("whatsapp webhook: missing or bad X-Hub-Signature-256, refused");
+            return StatusCode::UNAUTHORIZED;
+        }
+        Some(_) => {}
+        None => tracing::warn!("whatsapp webhook: WHATSAPP_APP_SECRET not set, signature not checked"),
+    }
+    let body: Value = match serde_json::from_slice(&raw) {
+        Ok(v) => v,
+        Err(_) => return StatusCode::BAD_REQUEST,
+    };
     // Answer Meta at once: reading a video or a deck can take longer than
     // Meta waits, and a late answer makes it resend the message.
     tokio::spawn(async move {
@@ -847,4 +893,28 @@ pub(crate) async fn send_whatsapp_template(
         return Err(format!("whatsapp template {name}: {}", t.chars().take(300).collect::<String>()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use hmac::{Hmac, Mac};
+
+    fn sign(secret: &str, body: &[u8]) -> String {
+        let mut m = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes()).unwrap();
+        m.update(body);
+        format!("sha256={}", hex::encode(m.finalize().into_bytes()))
+    }
+
+    #[test]
+    fn checks_meta_signature() {
+        let body = br#"{"object":"whatsapp_business_account"}"#;
+        let mut h = axum::http::HeaderMap::new();
+        assert!(!super::signature_ok("s3cret", &h, body), "unsigned");
+        h.insert("x-hub-signature-256", sign("s3cret", body).parse().unwrap());
+        assert!(super::signature_ok("s3cret", &h, body), "good");
+        assert!(!super::signature_ok("other", &h, body), "wrong secret");
+        assert!(!super::signature_ok("s3cret", &h, b"{}"), "changed body");
+        h.insert("x-hub-signature-256", "sha256=zz".parse().unwrap());
+        assert!(!super::signature_ok("s3cret", &h, body), "garbage");
+    }
 }

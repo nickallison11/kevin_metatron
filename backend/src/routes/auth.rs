@@ -608,9 +608,15 @@ fn new_signup_code() -> String {
 
 async fn signup_start(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<SignupStartRequest>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     require_registration_open(&state)?;
+    // Sign-up code emails: 10 an hour per IP (each address also waits 30s).
+    let ip = crate::rate_limit::client_ip(&headers);
+    if crate::rate_limit::hit(&format!("signup-ip:{ip}"), crate::rate_limit::HOUR) > 10 {
+        return Err(crate::rate_limit::too_many("Too many codes sent. Try again in an hour."));
+    }
     let email_addr = normalize_signup_email(&body.email)
         .ok_or((StatusCode::BAD_REQUEST, "Enter a valid email address.".to_string()))?;
     let (phone, channel, role) =
@@ -669,9 +675,15 @@ async fn signup_start(
 
 async fn signup_resend(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<SignupResendRequest>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     require_registration_open(&state)?;
+    // Sign-up code emails: 10 an hour per IP (each address also waits 30s).
+    let ip = crate::rate_limit::client_ip(&headers);
+    if crate::rate_limit::hit(&format!("signup-ip:{ip}"), crate::rate_limit::HOUR) > 10 {
+        return Err(crate::rate_limit::too_many("Too many codes sent. Try again in an hour."));
+    }
     let email_addr = normalize_signup_email(&body.email)
         .ok_or((StatusCode::BAD_REQUEST, "Enter a valid email address.".to_string()))?;
     let code = new_signup_code();
@@ -836,10 +848,20 @@ fn sha256_hex_token(token_hex: &str) -> String {
 
 async fn forgot_password(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<ForgotPasswordRequest>,
 ) -> StatusCode {
+    use crate::rate_limit as rl;
     let email = body.email.trim();
     if email.is_empty() {
+        return StatusCode::OK;
+    }
+    // Reset emails: 3 per address and 10 per IP an hour. Over the limit we
+    // still answer OK (no hint whether the address has an account).
+    let ip_n = rl::hit(&format!("reset-ip:{}", rl::client_ip(&headers)), rl::HOUR);
+    let email_n = rl::hit(&format!("reset-email:{}", email.to_lowercase()), rl::HOUR);
+    if ip_n > 10 || email_n > 3 {
+        tracing::warn!("forgot-password: rate limited");
         return StatusCode::OK;
     }
 
@@ -978,12 +1000,22 @@ async fn reset_password(
 
 async fn login(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<SignupRequest>,
 ) -> Result<Json<LoginResponse>, (axum::http::StatusCode, String)> {
+    use crate::rate_limit as rl;
+    // Wrong passwords: 10 per email and 30 per IP every 15 minutes.
+    let ip_key = format!("login-ip:{}", rl::client_ip(&headers));
+    let email_key = format!("login-email:{}", body.email.trim().to_lowercase());
+    if rl::over(&ip_key, 30, rl::MIN15) || rl::over(&email_key, 10, rl::MIN15) {
+        return Err(rl::too_many("Too many sign-in attempts. Try again in 15 minutes, or reset your password."));
+    }
     let user_id =
         auth::verify_user_credentials(&state.db, &body.email, &body.password)
             .await
             .map_err(|_| {
+                rl::hit(&ip_key, rl::MIN15);
+                rl::hit(&email_key, rl::MIN15);
                 (
                     axum::http::StatusCode::UNAUTHORIZED,
                     "invalid credentials".to_string(),
@@ -2016,6 +2048,11 @@ async fn two_fa_login(
     let claims = decode_partial_token(&state, &body.partial_token)?;
     let user_id = uuid::Uuid::parse_str(&claims.sub)
         .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+    // Wrong 2FA codes: 10 per account every 15 minutes.
+    let twofa_key = format!("2fa:{user_id}");
+    if crate::rate_limit::over(&twofa_key, 10, crate::rate_limit::MIN15) {
+        return Err(crate::rate_limit::too_many("Too many wrong codes. Try again in 15 minutes."));
+    }
 
     let (totp_enabled, totp_secret_enc): (bool, Option<String>) = sqlx::query_as(
         "SELECT totp_enabled, totp_secret FROM users WHERE id = $1",
@@ -2046,6 +2083,7 @@ async fn two_fa_login(
     let totp = totp_from_base32_secret(&secret_base32, email)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if !second_factor_ok(&state, user_id, &totp, &body.code).await? {
+        crate::rate_limit::hit(&twofa_key, crate::rate_limit::MIN15);
         return Err((StatusCode::BAD_REQUEST, "invalid 2FA code".to_string()));
     }
 

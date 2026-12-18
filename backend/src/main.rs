@@ -28,6 +28,7 @@ mod monid;
 mod spend_console;
 mod memory;
 mod net;
+mod rate_limit;
 mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", routes::kevin::router())`).
 mod session_cookie;
 mod settings;

@@ -50,6 +50,11 @@ export function decodeJwtSub(token: string): string | null {
   return typeof parsed?.sub === "string" ? parsed.sub : null;
 }
 
+/** Where a signed-in user's home is, from their access token. */
+export function dashboardPathForToken(token: string): string {
+  return dashboardPathForRole(decodeJwtRole(token));
+}
+
 function dashboardPathForRole(role: string | null): string {
   if (role === "INVESTOR") return "/investor";
   if (role === "INTERMEDIARY") return "/connector";

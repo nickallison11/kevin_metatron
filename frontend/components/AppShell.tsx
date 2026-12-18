@@ -151,16 +151,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <div className="relative min-h-screen">
       <nav className="nav-metatron">
         {/* Logo */}
-        <Link href={loggedIn ? dashboardHref : "/"} className="flex shrink-0 items-center gap-2.5 md:flex-1">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={LOGO_URL}
-            alt="metatron"
-            height={42}
-            width={37}
-            className="h-[42px] w-auto"
-          />
-        </Link>
+        {/* The column stretches; the link stays the size of the logo. */}
+        <div className="flex shrink-0 items-center md:flex-1">
+          <Link href={loggedIn ? dashboardHref : "/"} className="flex items-center rounded-[10px]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={LOGO_URL}
+              alt="metatron"
+              height={42}
+              width={37}
+              className="h-[42px] w-auto"
+            />
+          </Link>
+        </div>
 
         {/* Desktop nav links — centered, hidden on mobile */}
         <div className="hidden min-w-0 flex-1 items-center justify-center gap-x-6 md:flex">

@@ -1,5 +1,6 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import AngelScoreCard from "@/components/AngelScoreCard";
@@ -11,7 +12,7 @@ import { btn, btnPrimary, card, eyebrow } from "@/components/startup/dashboardSt
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
 import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
-import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
+import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
@@ -66,7 +67,7 @@ export default function StartupDashboardPage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const get = (path: string) => getCached<unknown>(path, token);
     const [m, prof, pitches, ms, reqs, revs, ds] = await Promise.all([
       get("/auth/me"),
       get("/profile"),

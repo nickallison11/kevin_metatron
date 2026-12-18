@@ -1,7 +1,8 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
+import { API_BASE, authJsonHeaders } from "@/lib/api";
 import type { MeResponse } from "@/lib/me";
 import {
   acceptedPeerUserIds,
@@ -242,15 +243,9 @@ export default function MessagingWidget({ token }: { token: string | null }) {
       return;
     }
     let cancelled = false;
-    void fetch(`${API_BASE}/auth/me`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: MeResponse | null) => {
-        if (cancelled) return;
-        setUserId(data?.id ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setUserId(null);
-      });
+    void getCached<MeResponse>("/auth/me", token).then((data) => {
+      if (!cancelled) setUserId(data?.id ?? null);
+    });
     return () => {
       cancelled = true;
     };

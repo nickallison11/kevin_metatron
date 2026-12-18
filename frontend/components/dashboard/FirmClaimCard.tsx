@@ -5,6 +5,7 @@
 // once when the account email is at that domain, else with a code sent to
 // a work address there.
 
+import { getCached } from "@/lib/getCached";
 import { useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 
@@ -29,10 +30,9 @@ export function FirmClaimCard({ token }: { token: string | null }) {
 
   useEffect(() => {
     if (!token) return;
-    fetch(`${API_BASE}/firm-claim`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? (r.json() as Promise<{ suggestions: Suggestion[] }>) : null))
-      .then((d) => setS(d?.suggestions.find((x) => !localStorage.getItem(dismissKey(x.id))) ?? null))
-      .catch(() => null);
+    void getCached<{ suggestions: Suggestion[] }>("/firm-claim", token).then((d) =>
+      setS(d?.suggestions.find((x) => !localStorage.getItem(dismissKey(x.id))) ?? null),
+    );
   }, [token]);
 
   if (!token || !s) return null;

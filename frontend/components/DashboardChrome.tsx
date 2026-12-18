@@ -1,9 +1,9 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconShieldLock } from "@tabler/icons-react";
-import { API_BASE, authHeaders } from "@/lib/api";
 import { getAccessToken } from "@/lib/tokenStore";
 
 type IconComponent = ComponentType<{ size?: number | string; stroke?: number | string }>;
@@ -159,10 +159,7 @@ export default function DashboardChrome({
   useEffect(() => {
     const token = getAccessToken();
     if (!token) return;
-    void fetch(`${API_BASE}/auth/me`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((me: { is_admin?: boolean } | null) => setIsAdmin(Boolean(me?.is_admin)))
-      .catch(() => {});
+    void getCached<{ is_admin?: boolean }>("/auth/me", token).then((me) => setIsAdmin(Boolean(me?.is_admin)));
   }, []);
 
   const groups: ChromeNavGroup[] =

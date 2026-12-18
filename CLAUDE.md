@@ -212,10 +212,8 @@ A metatron white paper rewrite (from V1.3) is pending, targeting institutional p
 | Angel Score detail | Summary only | Full breakdown | Full breakdown |
 | Strong-match alerts | No | Yes | Yes |
 | Network search (`search_network`) | 5 results, basics | 20 results + details | 50 results + profile links |
-| Investment memos (investors) | 3/month | Unlimited | Unlimited |
-| Investor deal flow list | 10 startups | All | All |
 
-Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-landing `app/page.tsx`) list only what is built and enforced. The manual investor pipeline was removed 2026-12-12; the investor dashboard shows "Your deals" instead, built from intros (`GET /kevin-matches/deals`) and outcomes told to Kevin (`kevin_feedback`). The `investor_pipeline` table is left in place, unused. Memos are counted from `llm_usage` (feature `investment_memo`), so deleting a memo does not give the allowance back. Plan checks use `users.is_basic`/`is_pro`; the old `investor_profiles.investor_tier` column is no longer read for gating.
+Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-landing `app/page.tsx`) list only what is built and enforced. The manual investor pipeline was removed 2026-12-12; the investor dashboard shows "Your deals" instead, built from intros (`GET /kevin-matches/deals`) and outcomes told to Kevin (`kevin_feedback`). The `investor_pipeline` table is left in place, unused. Investment memos have no UI or Kevin tool since 2026-12-12 (backend `investment_memos.rs` and its 3/month Free limit remain, unreachable), and Browse Startups is open to every investor (no Free cap); neither is on a plan card. Plan checks use `users.is_basic`/`is_pro`; the old `investor_profiles.investor_tier` column is no longer read for gating.
 
 ### Match Limits — Critical Rules
 - Match limits apply to **ALL roles equally** — founders AND investors see the same limits
@@ -223,6 +221,7 @@ Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-l
 - `FOUNDER_PRO_MATCH_LIMIT=0` means unlimited (maps to `i64::MAX` in Rust)
 - Both `get_matches` and `generate_matches` handlers use `is_basic`/`is_pro` from `users` table for ALL roles (not role-specific queries)
 - Cache interval: `is_basic || is_pro_user` → 6 hours; else → 7 days
+- The limit is **new matches per rolling 7 days** (`weekly_room` in `generate_for`, since 2026-12-17), counting only matches the user can see (named, not suspended); passed ones still count. Week full → no AI ranking call. Investor candidates leave out startups already matched, like the founder side.
 
 ### Kevin Daily Limits
 - Single counter per `user_id + usage_date` in `kevin_daily_usage` table

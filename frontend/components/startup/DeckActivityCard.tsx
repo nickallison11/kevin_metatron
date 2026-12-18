@@ -1,8 +1,8 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { API_BASE, authHeaders } from "@/lib/api";
 import { ago, btn, card } from "@/components/startup/dashboardStyles";
 import MetatronLoader from "@/components/MetatronLoader";
 
@@ -21,10 +21,7 @@ export default function DeckActivityCard({ token, hasDeck }: { token: string; ha
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/deck-views/mine`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? (r.json() as Promise<DeckView[]>) : []))
-      .then((d) => !cancelled && setViews(d))
-      .catch(() => !cancelled && setViews([]));
+    void getCached<DeckView[]>("/deck-views/mine", token).then((d) => !cancelled && setViews(d ?? []));
     return () => {
       cancelled = true;
     };

@@ -1,5 +1,6 @@
 "use client";
 
+import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { MatchSpotlight } from "@/components/dashboard/MatchSpotlight";
@@ -79,7 +80,7 @@ export default function InvestorDashboardPage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    const get = (path: string) => fetch(`${API_BASE}${path}`, { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const get = (path: string) => getCached<unknown>(path, token);
     const [m, ip, prof, reqs] = await Promise.all([
       get("/auth/me"),
       get("/investor-profile"),

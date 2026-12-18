@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { API_BASE, authHeaders } from "@/lib/api";
+import { getCached } from "@/lib/getCached";
 
 type ReceivedIntroState = { intro_accepted_at: string | null; intro_passed_at: string | null };
 
@@ -18,12 +18,9 @@ export function useIntroRequestCount(token: string | null): number {
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    fetch(`${API_BASE}/kevin-matches/received-intros`, { headers: authHeaders(token) })
-      .then((r) => (r.ok ? (r.json() as Promise<ReceivedIntroState[]>) : []))
-      .then((rows) => {
-        if (!cancelled) setCount(rows.filter((r) => !r.intro_accepted_at && !r.intro_passed_at).length);
-      })
-      .catch(() => {});
+    void getCached<ReceivedIntroState[]>("/kevin-matches/received-intros", token).then((rows) => {
+      if (!cancelled && rows) setCount(rows.filter((r) => !r.intro_accepted_at && !r.intro_passed_at).length);
+    });
     return () => {
       cancelled = true;
     };

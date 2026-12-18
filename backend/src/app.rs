@@ -24,8 +24,6 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .nest("/auth", auth_router)
-        .nest("/compliance", routes::compliance::router())
-        .nest("/investments", routes::investments::router())
         .nest("/introductions", routes::introductions::router())
         .nest("/pitches", routes::pitches::router())
         .nest("/pools", routes::pools::router())
@@ -67,8 +65,35 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .nest("/reviewer-accounts", routes::reviewer_accounts::router())
         .nest("/deck-views", routes::deck_views::router())
         .layer(cors)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security_headers))
         .layer(DefaultBodyLimit::max(55 * 1024 * 1024))
         .with_state(state)
+}
+
+/// CORS stays open for token requests (MCP and other tools), but only our
+/// own frontend may send cookies: for any other Origin the credentials
+/// header is dropped, so browsers refuse credentialed requests from it.
+/// Also sets the basic security headers on every API response.
+async fn security_headers(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    let own_origin = crate::session_cookie::origin_allowed(&state, req.headers());
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    if !own_origin {
+        h.remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+    }
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    h.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=63072000; includeSubDomains"),
+    );
+    res
 }
 
 async fn health() -> &'static str {

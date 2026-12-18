@@ -1302,13 +1302,24 @@ pub async fn serve_file(
         .await
         .map_err(|_| (StatusCode::NOT_FOUND, "not found".into()))?;
 
-    let mime = mime_guess::from_path(&name)
-        .first_or_octet_stream()
-        .to_string();
+    // Only types a browser can't run as a page are shown inline; anything
+    // else (html, svg, xml...) is sent as a download.
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    const INLINE: &[&str] = &[
+        "pdf", "png", "jpg", "jpeg", "gif", "webp", "m4a", "mp3", "wav", "ogg", "oga", "opus", "webm", "mp4", "aac", "flac",
+    ];
+    let inline = INLINE.contains(&ext.as_str());
+    let mime = if inline {
+        mime_guess::from_path(&name).first_or_octet_stream().to_string()
+    } else {
+        "application/octet-stream".to_string()
+    };
+    let disposition = if inline { "inline" } else { "attachment" };
 
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_DISPOSITION, disposition)
         .body(Body::from(bytes))
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "body".into()))
 }

@@ -162,6 +162,16 @@ async fn upload_call(
         .collect::<String>()
         .to_lowercase();
 
+    // Audio only: the file lands in the public /files folder, so any other
+    // type (html, svg...) could be served back as a page on our domain.
+    const AUDIO: &[&str] = &["m4a", "mp3", "wav", "ogg", "oga", "opus", "webm", "mp4", "aac", "flac", "mpga", "mpeg"];
+    if !AUDIO.contains(&ext.as_str()) {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "Upload an audio file (mp3, m4a, wav, ogg, webm, aac or flac).".to_string(),
+        ));
+    }
+
     let file_id = Uuid::new_v4();
     let stored_name = format!("{file_id}.{ext}");
     let path = state.upload_dir.join(&stored_name);

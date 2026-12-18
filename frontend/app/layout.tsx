@@ -1,18 +1,28 @@
 import "./globals.css";
 import AppShell from "@/components/AppShell";
-import { DM_Sans, JetBrains_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-const dmSans = DM_Sans({
+// Type (2026-12-18): Instrument Serif for headlines and card titles, Geist
+// for everything you read, Geist Mono for labels and numbers.
+const sans = Geist({
   subsets: ["latin"],
-  variable: "--font-dm-sans",
+  variable: "--font-sans",
   display: "swap"
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const mono = Geist_Mono({
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+  variable: "--font-mono",
+  display: "swap"
+});
+
+const serif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-serif",
   display: "swap"
 });
 
@@ -36,7 +46,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           }}
         />
       </head>
-      <body className={`${dmSans.variable} ${jetbrainsMono.variable} font-sans`}>
+      <body className={`${sans.variable} ${mono.variable} ${serif.variable} font-sans`}>
         <AppShell>
           {children}
         </AppShell>

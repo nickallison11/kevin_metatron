@@ -3,10 +3,10 @@
 @tailwind utilities;
 
 :root {
-  --bg: #0a0a0f;
-  --bg-card: #16161f;
-  --text: #e8e8ed;
-  --text-muted: #8888a0;
+  --bg: #0d0e12;
+  --bg-card: #15171c;
+  --text: #edebe6;
+  --text-muted: #9c9aa5;
   /* Accent: purple in dark mode, metatron green in light mode. Every accent
      use goes through these — the Tailwind `metatron-accent` colour reads
      --accent-ch (space-separated channels, so /opacity modifiers work) and
@@ -26,8 +26,11 @@
   --star: #f6d38a;
   --danger: #f0a0a0;
   --card-shadow: none;
-  --border: rgba(255, 255, 255, 0.06);
-  --radius: 12px;
+  --border: #24272e;
+  --radius: 16px;
+  /* Feature panels (Kevin's next step) and the italic headline accent */
+  --feature: #232e38;
+  --steel: #7fa6c9;
   /* Subtle surface tints (dividers, pill backgrounds, hover states) layered
      on top of --bg/--bg-card. Dark mode lightens with white; light mode
      must darken instead, or the same rgba(255,255,255,..) value is
@@ -38,20 +41,20 @@
   --overlay-6: rgba(255, 255, 255, 0.06);
   --overlay-8: rgba(255, 255, 255, 0.08);
   --overlay-12: rgba(255, 255, 255, 0.12);
-  --panel: #0a0a0f; /* dashboard sidebar */
+  --panel: #0d0e12; /* dashboard sidebar */
 }
 
 html.light {
-  --bg: #f5f5f9;
+  --bg: #f6f4ef;
   --bg-card: #ffffff;
-  --text: #16161f;
-  --text-muted: #66667b;
-  --accent: #15803d;
-  --accent-hover: #166534;
-  --accent-rgb: 21, 128, 61;
-  --accent-ch: 21 128 61;
-  --accent-hover-ch: 22 101 52;
-  --accent-fg: #166534;
+  --text: #15151a;
+  --text-muted: #66656e;
+  --accent: #5a4ad4;
+  --accent-hover: #4b3cc4;
+  --accent-rgb: 90, 74, 212;
+  --accent-ch: 90 74 212;
+  --accent-hover-ch: 75 60 196;
+  --accent-fg: #4b3cc4;
   --good: #0f766e;
   --good-bg: rgba(15, 118, 110, 0.10);
   --warn: #b0590e;
@@ -59,7 +62,9 @@ html.light {
   --star: #b07412;
   --danger: #c0392b;
   --card-shadow: 0 1px 2px rgba(20, 20, 40, 0.05), 0 4px 14px rgba(20, 20, 40, 0.05);
-  --border: rgba(0, 0, 0, 0.08);
+  --border: #e3dfd6;
+  --feature: #e4ecf2;
+  --steel: #3e6c94;
   --overlay-2: rgba(0, 0, 0, 0.03);
   --overlay-3: rgba(0, 0, 0, 0.04);
   --overlay-4: rgba(0, 0, 0, 0.05);
@@ -79,7 +84,7 @@ body {
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-family: var(--font-dm-sans), "DM Sans", system-ui, sans-serif;
+  font-family: var(--font-sans), "Geist", system-ui, sans-serif;
 }
 
 /* Fixed grid — hidden */
@@ -91,7 +96,7 @@ body {
    modes share every colour token and the same two font families — this
    only affects density/emphasis, never introduces a new palette. */
 .mono-num {
-  font-family: var(--font-jetbrains-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-family: var(--font-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -176,3 +181,32 @@ html.light .nav-metatron {
 html.light .input-metatron {
   background: #ffffff;
 }
+
+/* Editorial type (2026-12-18). Headlines, card titles, match names and big
+   scores use the serif at weight 400; everything else stays in Geist.
+   These follow @tailwind utilities, and the element + class selectors
+   outrank a single utility class. */
+h1[class], main h2[class]:not(.text-sm):not(.uppercase) {
+  font-family: var(--font-serif), "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.08;
+}
+h1.text-\[28px\] { font-size: 40px; }
+h2.text-\[28px\] { font-size: 44px; }
+main h2.text-base.font-semibold, main h2.text-lg.font-semibold, main h2.text-\[17px\], main .text-xl.font-semibold {
+  font-family: var(--font-serif), "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.15;
+}
+main .mono-num.text-5xl {
+  font-family: var(--font-serif), "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  font-size: 64px;
+  line-height: 1;
+}
+h1 em, h2 em { font-style: italic; color: var(--steel); }
+
+/* Buttons are pills */
+.rounded-xl.bg-metatron-accent, button.rounded-xl.border, a.rounded-xl.border { border-radius: 9999px; }

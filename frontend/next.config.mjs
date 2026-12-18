@@ -20,6 +20,23 @@ const nextConfig = {
   // ({site}/deck/<cid>, {site}/media/<cid>). Both go to the backend's
   // GET /uploads/file/:cid, which serves only files metatron stored, and only
   // PDFs and raster images — never arbitrary IPFS content on the app's origin.
+  // Basic security headers on every page: no framing by other sites
+  // (clickjacking), no type sniffing, no full URLs leaked to other sites,
+  // and no camera, microphone or location access (the app uses none).
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       { source: "/deck/:cid", destination: `${API_BASE}/uploads/file/:cid` },

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { dashboardPathForToken } from "@/lib/auth";
 import { getAccessToken } from "@/lib/tokenStore";
+import { getCached } from "@/lib/getCached";
 import SignupFlow, { type SignupRole } from "@/components/onboarding/SignupFlow";
 import MetatronLoader from "@/components/MetatronLoader";
 
@@ -308,10 +309,18 @@ function HomePageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const setup = searchParams.get("setup") === "1";
-  // Signed in: the landing page's sign-up buttons don't apply, go home.
+  // Signed in (the server still accepts the token): the landing page's
+  // sign-up buttons don't apply, go to the dashboard.
   useEffect(() => {
     const token = getAccessToken();
-    if (token && !setup) router.replace(dashboardPathForToken(token));
+    if (!token || setup) return;
+    let cancelled = false;
+    void getCached("/auth/me", token).then((me) => {
+      if (me && !cancelled) router.replace(dashboardPathForToken(token));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [router, setup]);
   // `?setup=1`: back from Google, LinkedIn or GitHub with a new account that
   // still needs founder/investor, a mobile number and a channel.

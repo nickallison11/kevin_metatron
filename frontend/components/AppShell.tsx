@@ -133,7 +133,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     router.push("/login");
   }
 
-  const accountMenu = token ? (
+  // Only once the server accepts the token: an expired session left in
+  // storage must not show the avatar and bell (e.g. on the landing page).
+  const accountMenu = token && me ? (
     <AccountMenu token={token} role={role} me={me} theme={theme} onToggleTheme={toggleTheme} onLogout={logOut} />
   ) : null;
 

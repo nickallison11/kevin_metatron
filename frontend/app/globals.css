@@ -210,4 +210,5 @@ main .mono-num.text-5xl {
 h1 em, h2 em { font-style: italic; color: var(--steel); }
 
 /* Buttons are pills */
-.rounded-xl.bg-metatron-accent, button.rounded-xl.border, a.rounded-xl.border { border-radius: 9999px; }
+/* Only real buttons (they have horizontal padding), not tiles or previews */
+.rounded-xl.bg-metatron-accent[class*="px-"], button.rounded-xl.border[class*="px-"], a.rounded-xl.border[class*="px-"] { border-radius: 9999px; }

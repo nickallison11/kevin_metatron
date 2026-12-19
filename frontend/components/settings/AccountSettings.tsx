@@ -624,7 +624,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                 aria-current={tab === id ? "page" : undefined}
                 onClick={() => setTab(id)}
                 className={`min-h-10 shrink-0 rounded-[10px] px-3 text-left text-sm ${
-                  tab === id ? "bg-metatron-accent/15 font-semibold text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--overlay-4)]"
+                  tab === id ? "bg-[var(--overlay-6)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--overlay-4)]"
                 } ${id === "delete" ? "text-[var(--danger)]" : ""}`}
               >
                 {label}

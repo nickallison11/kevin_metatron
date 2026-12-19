@@ -177,7 +177,7 @@ export function ProfileHeading({
               if (e.key === "Escape") setEditing(false);
             }}
             aria-label="Name"
-            className="min-w-0 flex-1 rounded-[10px] border border-metatron-accent/60 bg-transparent px-2 py-1 text-[28px] font-semibold tracking-tight text-[var(--text)] outline-none"
+            className="min-w-0 flex-1 rounded-[10px] border border-metatron-accent/60 bg-transparent px-2 py-1 font-serif text-[40px] font-normal leading-tight text-[var(--text)] outline-none"
           />
         ) : (
           <button
@@ -187,7 +187,7 @@ export function ProfileHeading({
               setEditing(true);
             }}
             title="Edit name"
-            className="min-w-0 truncate rounded-[10px] px-2 py-1 text-left text-[28px] font-semibold tracking-tight text-[var(--text)] hover:bg-[var(--overlay-4)]"
+            className="min-w-0 truncate rounded-[10px] px-2 py-1 text-left font-serif text-[40px] font-normal leading-tight text-[var(--text)] hover:bg-[var(--overlay-4)]"
           >
             {shown}
           </button>

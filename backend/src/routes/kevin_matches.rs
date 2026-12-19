@@ -2040,7 +2040,7 @@ pub(crate) async fn request_intro_for(
                     .await;
             }
             if let Some(wa) = founder_wa.as_deref() {
-                let t = crate::channel::Template { name: "intro_request", params: vec![investor_name.clone(), review_url.clone()] };
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![investor_name.clone(), review_url.clone()] };
                 crate::channel::whatsapp_notify(&state, wa, &msg, Some(t)).await;
             }
         }
@@ -2317,7 +2317,7 @@ pub(crate) async fn request_intro_for(
                     founder_email,
                 );
                 let link = format!("{}/investor", state.frontend_url);
-                let t = crate::channel::Template { name: "intro_request", params: vec![company_name.to_string(), link] };
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
                 sent_whatsapp = crate::channel::whatsapp_notify(&state, wa_number, &wa_text, Some(t)).await;
             }
 
@@ -2509,7 +2509,7 @@ pub(crate) async fn request_intro_for(
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
                 ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
                 let link = crate::routes::match_page::url(&state, match_id, investor_user_id);
-                let t = crate::channel::Template { name: "intro_request", params: vec![company_name.to_string(), link] };
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
                 crate::channel::whatsapp_notify(&state, wa_number, &wa_msg, Some(t)).await;
             }
 

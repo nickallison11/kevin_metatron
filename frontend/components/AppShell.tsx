@@ -47,19 +47,23 @@ function dashboardPathForRole(role: string | null | undefined): string {
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  // "system" follows the device; the saved choice is in localStorage.
+  const [themePref, setThemePref] = useState<"dark" | "light" | "system">("system");
+  const [systemLight, setSystemLight] = useState(false);
+  const theme: "dark" | "light" = themePref === "system" ? (systemLight ? "light" : "dark") : themePref;
   // The inline script in app/layout.tsx sets the class before paint; don't
   // touch it until the saved theme has been read, or light mode flashes dark.
   const [themeReady, setThemeReady] = useState(false);
 
   useEffect(() => {
     const stored = localStorage.getItem("metatron_theme");
-    if (stored === "light" || stored === "dark") {
-      setTheme(stored);
-    } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
-      setTheme("light");
-    }
+    if (stored === "light" || stored === "dark") setThemePref(stored);
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    setSystemLight(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemLight(e.matches);
+    mq.addEventListener("change", onChange);
     setThemeReady(true);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -115,12 +119,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
   }, [token]);
 
-  function toggleTheme() {
-    setTheme((t) => {
-      const next = t === "dark" ? "light" : "dark";
-      localStorage.setItem("metatron_theme", next);
-      return next;
-    });
+  function chooseTheme(pref: "dark" | "light" | "system") {
+    setThemePref(pref);
+    try {
+      if (pref === "system") localStorage.removeItem("metatron_theme");
+      else localStorage.setItem("metatron_theme", pref);
+    } catch {
+      /* storage blocked */
+    }
   }
 
   const role = token ? decodeRoleFromJwt(token) : null;
@@ -136,7 +142,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // Only once the server accepts the token: an expired session left in
   // storage must not show the avatar and bell (e.g. on the landing page).
   const accountMenu = token && me ? (
-    <AccountMenu token={token} role={role} me={me} theme={theme} onToggleTheme={toggleTheme} onLogout={logOut} />
+    <AccountMenu token={token} role={role} me={me} themePref={themePref} onChooseTheme={chooseTheme} onLogout={logOut} />
   ) : null;
 
   // Match pages (/m/...) are opened from WhatsApp/Telegram, intro pages
@@ -160,9 +166,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <img
               src={LOGO_URL}
               alt="metatron"
-              height={42}
-              width={37}
-              className="h-[42px] w-auto"
+              height={34}
+              width={30}
+              className="h-[34px] w-auto"
             />
           </Link>
         </div>

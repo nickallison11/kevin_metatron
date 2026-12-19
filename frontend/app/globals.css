@@ -127,15 +127,16 @@ html.light .orb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 32px;
-  background: rgba(10, 10, 15, 0.85);
+  height: 64px;
+  padding: 0 28px;
+  background: rgba(13, 14, 18, 0.85);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
 html.light .nav-metatron {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(246, 244, 239, 0.9);
 }
 
 /* Scrollbar (reference) */

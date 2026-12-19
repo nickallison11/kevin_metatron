@@ -17,7 +17,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-[calc(100vh-72px)] flex-col md:flex-row">
-      <aside className="shrink-0 border-b border-[var(--border)] px-4 py-5 md:sticky md:top-[72px] md:h-[calc(100vh-72px)] md:w-60 md:border-b-0 md:border-r md:px-5 md:py-7">
+      <aside className="shrink-0 border-b border-[var(--border)] px-4 py-5 md:sticky md:top-16 md:h-[calc(100vh-64px)] md:w-60 md:border-b-0 md:border-r md:px-5 md:py-7">
         <Link href="/admin/spend" className="flex items-center gap-2.5 px-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={LOGO_URL} alt="metatron" className="h-7 w-auto object-contain" />

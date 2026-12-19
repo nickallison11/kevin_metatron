@@ -54,14 +54,6 @@ type Connection = { client_id: string; client_name: string; connected_at: string
 
 const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-
-/** "Connected · used 30 Oct" for the most recent of one app's connections. */
-function connectedStatus(cs: Connection[]) {
-  const used = cs.map((c) => c.last_used_at).filter((d): d is string => !!d).sort().pop();
-  return used ? `Connected · used ${day(used)}` : `Connected · ${day(cs[0]!.connected_at)}`;
-}
-
 function CopyAddress({ id }: { id?: string }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
@@ -167,7 +159,7 @@ export function ConnectKevin({ profileHref }: { profileHref: string }) {
                   <ConnectRow
                     logo={app.logo}
                     name={app.name}
-                    status={cs.length ? connectedStatus(cs) : app.needs}
+                    status={cs.length ? "Connected" : app.needs}
                     good={cs.length > 0}
                     action={
                       cs.length ? (
@@ -199,7 +191,7 @@ export function ConnectKevin({ profileHref }: { profileHref: string }) {
                 key={c.client_id}
                 logo="+"
                 name={c.client_name}
-                status={connectedStatus([c])}
+                status="Connected"
                 good
                 action={
                   <button type="button" disabled={busy === c.client_id} onClick={() => void disconnect(c.client_id, [c])} className={rowBtn}>

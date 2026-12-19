@@ -382,6 +382,23 @@ fn plan_from_lookup_key(key: &str) -> Option<(&'static str, &'static str)> {
     Some((plan, billing))
 }
 
+/// Plan and billing of a Stripe price: its lookup key, or else its
+/// `plan`/`billing` metadata. Lookup keys move to the new price when prices
+/// change, so subscribers still on an old price are only known by metadata
+/// (every price carries it; /root/stripe_setup.sh sets it).
+fn plan_from_price(price: &Value) -> Option<(&'static str, &'static str)> {
+    if let Some(found) = price["lookup_key"].as_str().and_then(plan_from_lookup_key) {
+        return Some(found);
+    }
+    let meta = &price["metadata"];
+    let key = format!(
+        "{}_{}",
+        meta["plan"].as_str().unwrap_or(""),
+        meta["billing"].as_str().unwrap_or("")
+    );
+    plan_from_lookup_key(&key)
+}
+
 async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> {
     let sub_id = sub["id"].as_str().ok_or("subscription without id")?;
     let customer = sub["customer"].as_str().unwrap_or("");
@@ -391,9 +408,9 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
     };
 
     let item = &sub["items"]["data"][0];
-    let lookup_key = item["price"]["lookup_key"].as_str().unwrap_or("");
-    let Some((plan, billing)) = plan_from_lookup_key(lookup_key) else {
-        tracing::warn!("stripe: subscription {sub_id} has unknown price {lookup_key}");
+    let Some((plan, billing)) = plan_from_price(&item["price"]) else {
+        let price_id = item["price"]["id"].as_str().unwrap_or("");
+        tracing::error!("stripe: subscription {sub_id} has price {price_id} with no plan (no lookup key or plan/billing metadata)");
         return Ok(());
     };
     // Newer API versions put the period end on the item.
@@ -532,7 +549,12 @@ async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String>
         .as_str()
         .or_else(|| invoice["lines"]["data"][0]["pricing"]["price_details"]["price"].as_str())
         .unwrap_or("");
-    let name = plan_name(plan_from_lookup_key(key).map(|(p, _)| p).unwrap_or("basic"));
+    let name = plan_name(
+        plan_from_lookup_key(key)
+            .or_else(|| plan_from_price(&invoice["lines"]["data"][0]["price"]))
+            .map(|(p, _)| p)
+            .unwrap_or("basic"),
+    );
     let link = invoice["hosted_invoice_url"]
         .as_str()
         .map(str::to_string)
@@ -700,7 +722,10 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
         .as_str()
         .or_else(|| line["pricing"]["price_details"]["price"].as_str())
         .unwrap_or("");
-    let billing = plan_from_lookup_key(lookup_key).map(|(_, b)| b).unwrap_or("monthly");
+    let billing = plan_from_lookup_key(lookup_key)
+        .or_else(|| plan_from_price(&line["price"]))
+        .map(|(_, b)| b)
+        .unwrap_or("monthly");
     let start = line["period"]["start"].as_i64().unwrap_or(0) as f64;
     let end = line["period"]["end"].as_i64().unwrap_or(0) as f64;
 
@@ -727,4 +752,21 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod plan_from_price_tests {
+    use serde_json::json;
+
+    #[test]
+    fn lookup_key_then_metadata() {
+        let keyed = json!({"lookup_key": "pro_annual_eur", "metadata": {}});
+        assert_eq!(super::plan_from_price(&keyed), Some(("pro", "annual")));
+        // Old price after the lookup key moved to the new one.
+        let old = json!({"lookup_key": null, "metadata": {"plan": "basic", "billing": "monthly"}});
+        assert_eq!(super::plan_from_price(&old), Some(("basic", "monthly")));
+        let unknown = json!({"lookup_key": null, "metadata": {}});
+        assert_eq!(super::plan_from_price(&unknown), None);
+        assert_eq!(super::plan_from_price(&json!(null)), None);
+    }
 }

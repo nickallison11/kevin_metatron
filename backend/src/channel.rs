@@ -87,3 +87,72 @@ pub async fn kevin_says(state: &AppState, user_id: Uuid, text: &str, template: O
         .await;
     }
 }
+
+/// Is `number` (any format) a metatron user who wrote to Kevin on WhatsApp in
+/// the last 23 hours? Only then may a business message be free text.
+pub async fn whatsapp_in_window(state: &AppState, number: &str) -> bool {
+    let digits: String = number.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return false;
+    }
+    sqlx::query_scalar::<_, Option<bool>>(
+        r#"SELECT bool_or(s.last_message_at > now() - interval '23 hours')
+             FROM users u JOIN kevin_messaging_sessions s ON s.user_id = u.id
+            WHERE regexp_replace(COALESCE(u.whatsapp_number, ''), '\D', '', 'g') = $1"#,
+    )
+    .bind(&digits)
+    .fetch_one(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
+/// Template parameters can't hold newlines, tabs or long runs of spaces.
+fn template_param(p: &str) -> String {
+    let one_line = p.split_whitespace().collect::<Vec<_>>().join(" ");
+    one_line.chars().take(900).collect()
+}
+
+/// A notification to a WhatsApp number (user or outside contact): free text
+/// inside the 24-hour window, otherwise the approved `template`, otherwise
+/// nothing. Meta accepts out-of-window text and only fails it later, so the
+/// window is checked here. True when WhatsApp accepted the message.
+pub async fn whatsapp_notify(state: &AppState, number: &str, text: &str, template: Option<Template<'_>>) -> bool {
+    let to: String = number.chars().filter(|c| c.is_ascii_digit()).collect();
+    if to.is_empty() {
+        return false;
+    }
+    if whatsapp_in_window(state, &to).await {
+        return match crate::routes::whatsapp::send_whatsapp_text(state, &to, text).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("whatsapp_notify text: {e}");
+                false
+            }
+        };
+    }
+    let Some(t) = template else {
+        tracing::info!("whatsapp_notify: outside 24h window, no template, skipped");
+        return false;
+    };
+    let params: Vec<String> = t.params.iter().map(|p| template_param(p)).collect();
+    match crate::routes::whatsapp::send_whatsapp_template(state, &to, t.name, &params).await {
+        Ok(()) => {
+            tracing::info!("whatsapp_notify: sent template {}", t.name);
+            true
+        }
+        Err(e) => {
+            tracing::warn!("whatsapp_notify: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn template_params_are_one_line() {
+        assert_eq!(super::template_param("Why:\n\nGood  fit\tnow"), "Why: Good fit now");
+    }
+}

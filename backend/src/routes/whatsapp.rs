@@ -536,7 +536,7 @@ async fn download_whatsapp_media(state: &AppState, media_id: &str) -> Result<Vec
         .whatsapp_access_token
         .as_deref()
         .ok_or_else(|| "WHATSAPP_ACCESS_TOKEN not set".to_string())?;
-    let meta_url = format!("https://graph.facebook.com/v18.0/{}", media_id);
+    let meta_url = format!("https://graph.facebook.com/v24.0/{}", media_id);
     let r = state
         .http_client
         .get(&meta_url)
@@ -794,7 +794,7 @@ async fn mark_read_and_typing(state: &AppState, message_id: &str) -> Result<(), 
         .as_deref()
         .ok_or_else(|| "WHATSAPP_PHONE_NUMBER_ID not set".to_string())?;
 
-    let url = format!("https://graph.facebook.com/v18.0/{}/messages", phone_id);
+    let url = format!("https://graph.facebook.com/v24.0/{}/messages", phone_id);
     let payload = json!({
         "messaging_product": "whatsapp",
         "status": "read",
@@ -831,7 +831,7 @@ pub(crate) async fn send_whatsapp_text(state: &AppState, to: &str, body: &str) -
         .as_deref()
         .ok_or_else(|| "WHATSAPP_PHONE_NUMBER_ID not set".to_string())?;
 
-    let url = format!("https://graph.facebook.com/v18.0/{}/messages", phone_id);
+    let url = format!("https://graph.facebook.com/v24.0/{}/messages", phone_id);
     let payload = json!({
         "messaging_product": "whatsapp",
         "recipient_type": "individual",
@@ -882,7 +882,7 @@ pub(crate) async fn send_whatsapp_template(
     });
     let r = state
         .http_client
-        .post(format!("https://graph.facebook.com/v18.0/{phone_id}/messages"))
+        .post(format!("https://graph.facebook.com/v24.0/{phone_id}/messages"))
         .bearer_auth(token)
         .json(&payload)
         .send()

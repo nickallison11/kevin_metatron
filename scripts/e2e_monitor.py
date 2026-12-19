@@ -826,8 +826,11 @@ def stripe_active_plans(email):
         )
         subs.raise_for_status()
         for sub in subs.json().get("data", []):
-            key = sub["items"]["data"][0]["price"].get("lookup_key") or ""
-            plans.append(key.split("_")[0])
+            price = sub["items"]["data"][0]["price"]
+            # Old prices lose their lookup key when prices change; the plan
+            # metadata on every price still names it.
+            key = price.get("lookup_key") or ""
+            plans.append(key.split("_")[0] if key else (price.get("metadata") or {}).get("plan", ""))
     return plans
 
 

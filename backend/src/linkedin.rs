@@ -674,6 +674,7 @@ struct Mine {
     company_name: Option<String>,
     person_url: Option<String>,
     company_url: Option<String>,
+    logo_url: Option<String>,
 }
 
 /// LinkedIn data with the user's own edits on top: their account name,
@@ -684,7 +685,8 @@ async fn me_json(state: &AppState, user_id: Uuid) -> Value {
         r#"SELECT u.first_name, u.last_name, u.headline, u.company_tagline,
                   NULLIF(TRIM(COALESCE(p.company_name, ip.firm_name, cp.organisation, '')), '') AS company_name,
                   NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, le.person_url, '')), '') AS person_url,
-                  COALESCE(NULLIF(TRIM(p.company_linkedin_url), ''), le.company_url) AS company_url
+                  COALESCE(NULLIF(TRIM(p.company_linkedin_url), ''), le.company_url) AS company_url,
+                  u.logo_url
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -704,7 +706,15 @@ async fn me_json(state: &AppState, user_id: Uuid) -> Value {
         (!n.is_empty()).then_some(n)
     };
     let p = e.person.as_ref();
-    let c = e.company.as_ref();
+    // Monid's company data has no images: show the account's logo (uploaded,
+    // or the one found on the company website) when LinkedIn has none.
+    let company = e.company.clone().map(|mut c| {
+        if c.logo.is_none() {
+            c.logo = m.logo_url.clone();
+        }
+        c
+    });
+    let c = company.as_ref();
     json!({
         "person": p,
         "company": c,

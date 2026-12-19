@@ -700,6 +700,20 @@ pub fn plan_ended_email_html(plan_name: &str, free_includes: &[String], resubscr
     )
 }
 
+pub fn payment_failed_email_html(plan_name: &str, pay_url: &str) -> String {
+    shell_html(
+        &format!("Your {plan_name} renewal didn't go through"),
+        &format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your card was declined when we tried to renew your {plan_name} plan. You keep {plan_name} while we retry over the next few days. Pay with another card to keep it.</p>
+<p style="margin:0 0 0 0;">
+  <a href="{pay_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Update payment</a>
+</p>
+"#
+        ),
+    )
+}
+
 pub fn email_changed_notice_html(new_email: &str) -> String {
     shell_html(
         "Your metatron email has been changed",

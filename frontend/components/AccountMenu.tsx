@@ -6,6 +6,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconBell,
   IconBrandWhatsapp,
+  IconCircleCheck,
+  IconCircleX,
   IconCreditCard,
   IconEye,
   IconLogout,
@@ -22,6 +24,10 @@ type Status = { subscription_status: string; subscription_period_end: string | n
 type Usage = { messages_today: number; daily_limit: number | null; ai_usage_percent?: number; ai_usage_renews?: string };
 type ReceivedIntro = { intro_accepted_at: string | null; intro_passed_at: string | null };
 type DeckView = { id: string; viewed_at: string; viewer_email: string | null; viewer_org: string | null };
+type Deal = { id: string; direction: string; status: string; updated_at: string; name: string | null };
+
+/** Answers to intros you asked for, shown in the bell for this long. */
+const ANSWER_DAYS = 14;
 
 const BELL_SEEN_KEY = "metatron_bell_seen";
 
@@ -81,12 +87,13 @@ const row =
   "flex min-h-11 items-center gap-3.5 px-[18px] text-sm text-[var(--text)] transition-colors hover:bg-[var(--overlay-4)] [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)]";
 const divider = <div className="my-1 h-px bg-[var(--border)]" aria-hidden />;
 
-/** Bell: intro requests waiting and (founders) recent deck views. */
+/** Bell: intro requests waiting, answers to intros you asked for, and (founders) recent deck views. */
 function NotificationBell({ token, role, base }: { token: string; role: string | null; base: string }) {
   const { open, setOpen, ref } = usePopover();
   const pathname = usePathname();
   const [requests, setRequests] = useState(0);
   const [views, setViews] = useState<DeckView[]>([]);
+  const [answers, setAnswers] = useState<Deal[]>([]);
   const [seen, setSeen] = useState(0);
 
   useEffect(() => {
@@ -103,6 +110,21 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
       void getJson<ReceivedIntro[]>(token, "/kevin-matches/received-intros").then((rows) => {
         if (!cancelled && rows) setRequests(rows.filter((r) => !r.intro_accepted_at && !r.intro_passed_at).length);
       });
+      void getJson<Deal[]>(token, "/kevin-matches/deals").then((rows) => {
+        if (!cancelled && rows) {
+          const since = Date.now() - ANSWER_DAYS * 86_400_000;
+          setAnswers(
+            rows
+              .filter(
+                (d) =>
+                  d.direction === "sent" &&
+                  (d.status === "connected" || d.status === "declined") &&
+                  new Date(d.updated_at).getTime() > since,
+              )
+              .slice(0, 5),
+          );
+        }
+      });
     }
     if (role === "STARTUP") {
       void getJson<DeckView[]>(token, "/deck-views/mine").then((rows) => {
@@ -115,11 +137,12 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
   }, [token, role, pathname]);
 
   const newViews = views.filter((v) => new Date(v.viewed_at).getTime() > seen).length;
-  const count = requests + newViews;
+  const newAnswers = answers.filter((a) => new Date(a.updated_at).getTime() > seen).length;
+  const count = requests + newAnswers + newViews;
 
   function toggle() {
-    // Opening the bell marks deck views as seen; intro requests stay until answered.
-    if (!open && newViews > 0) {
+    // Opening the bell marks answers and deck views as seen; intro requests stay until answered.
+    if (!open && newViews + newAnswers > 0) {
       const now = Date.now();
       setSeen(now);
       try {
@@ -138,6 +161,20 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
         <IconUsersPlus size={19} stroke={1.7} />
         <span className="flex-1">
           {requests} intro request{requests === 1 ? "" : "s"} waiting for you
+        </span>
+      </Link>,
+    );
+  }
+  for (const a of answers) {
+    const accepted = a.status === "connected";
+    items.push(
+      <Link key={`answer-${a.id}`} href={base} className={`${row} py-2.5`}>
+        {accepted ? <IconCircleCheck size={19} stroke={1.7} /> : <IconCircleX size={19} stroke={1.7} />}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="line-clamp-2 leading-snug">
+            {a.name || "Someone"} {accepted ? "accepted your intro" : "passed on your intro"}
+          </span>
+          <span className="text-xs text-[var(--text-muted)]">{ago(a.updated_at)}</span>
         </span>
       </Link>,
     );

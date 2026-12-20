@@ -2247,6 +2247,7 @@ pub(crate) async fn request_intro_for(
                         privacy_url: &privacy_url,
                         block_url: &block_url,
                     }),
+                    None,
                 );
                 email::send_email(
                     &state.http_client,
@@ -2440,6 +2441,7 @@ pub(crate) async fn request_intro_for(
                     reasoning_str,
                     deck_url,
                     None,
+                    Some(&crate::routes::match_page::url(&state, match_id, investor_user_id)),
                 ),
             )
             .await;
@@ -2519,7 +2521,7 @@ pub(crate) async fn request_intro_for(
                 state.resend_api_key.as_deref(),
                 &state.email_from,
                 &founder_email,
-                &format!("Kevin has introduced you to {}", investor_name),
+                &format!("Intro requested: {}", investor_name),
                 &email::intro_founder_confirmation_html(
                     &investor_name,
                     &company_name,
@@ -2535,7 +2537,7 @@ pub(crate) async fn request_intro_for(
                     (founder_tg.as_deref(), state.telegram_bot_token.as_deref())
                 {
                     let msg = format!(
-                        "✅ Done! I've introduced you to {}.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and will reach out if interested. Keep building! 🚀",
+                        "✅ Done! I've asked {} for an intro.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and can accept or pass. I'll tell you as soon as they answer.",
                         investor_name, reasoning_str, investor_channels_local
                     );
                     let _ = state
@@ -2764,7 +2766,7 @@ async fn approve_suggestion(
             &state.email_from,
             &inv_email,
             &format!("{company} wants to connect via Kevin"),
-            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None),
+            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None, None),
         )
         .await;
     }

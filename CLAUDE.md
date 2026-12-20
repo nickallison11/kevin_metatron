@@ -58,17 +58,19 @@ All UI must match the metatron.id design system. **Never deviate from these toke
 
 | Token | Value |
 |---|---|
-| Font (body) | DM Sans (Google Fonts) |
-| Font (mono/labels) | JetBrains Mono |
-| Background | `#0a0a0f` |
-| Card background | `#16161f` |
-| Text | `#e8e8ed` |
-| Muted text | `#8888a0` |
-| Accent (primary) | `#6c5ce7` (purple) |
+| Font (headlines, card titles, big numbers) | Instrument Serif 400 (since 2026-12-18; italic for one accent word, `--steel`) |
+| Font (body) | Geist (was DM Sans until 2026-12-18) |
+| Font (mono/labels) | Geist Mono (was JetBrains Mono) |
+| Background | `#0d0e12` dark / `#f6f4ef` light |
+| Card background | `#15171c` dark / `#ffffff` light |
+| Text | `#edebe6` dark / `#15151a` light |
+| Muted text | `#9c9aa5` dark / `#66656e` light |
+| Accent (primary) | `#6c5ce7` dark / `#5a4ad4` light (purple in both modes; light was green until 2026-12-18) |
+| Feature panel | `--feature`: `#232e38` dark / `#e4ecf2` light (Kevin's next step) |
 | Accent glow | `rgba(108,92,231,0.2)` |
-| Borders | `rgba(255,255,255,0.06)`, 1px solid |
+| Borders | `--border`: `#24272e` dark / `#e3dfd6` light, 1px solid |
 | Surface overlays (dividers, pill backgrounds, hover states) | `var(--overlay-2/3/4/6/8/12)` — never raw `rgba(255,255,255,0.0X)`, which is invisible against light-mode's light surfaces. Dark mode = white tints, light mode = matching black tints (defined in `globals.css`). |
-| Border radius | 12px |
+| Border radius | 16px cards; buttons are pills |
 | Nav | Sticky, `rgba(10,10,15,0.85)`, `backdrop-filter: blur(12px)`, border-bottom `rgba(255,255,255,0.06)` |
 | Logo | `https://metatron.id/metatron-logo.png` at 42px height, no separate wordmark. NEVER use the WordPress `/wp-content/...` URL — metatron.id is no longer on WordPress. |
 | Background effects | 52px grid (`grid-bg`) + purple orb glow (radial-gradient) |
@@ -176,9 +178,9 @@ Crossmint was evaluated for fiat-to-USDC checkout and embedded wallet creation. 
 - All colours use the design system tokens above — never use emerald/green/slate from old designs
 - Keep the metatron.id logo as-is (no separate wordmark text next to it)
 - Sidebar nav on dashboards with links: Dashboard, Profile, Pitches, Calls (founder) / Dashboard, Deal Flow, Watchlist (investor)
-- Use DM Sans everywhere, JetBrains Mono for code/labels/mono elements
-- Cards: `#16161f` bg, 12px radius, `rgba(255,255,255,0.06)` border
-- Buttons: `#6c5ce7` primary, hover slightly lighter, 12px radius
+- Geist for text, Geist Mono for labels/numbers, Instrument Serif for headlines (globals.css "Editorial type" block)
+- Cards: `var(--bg-card)`, `var(--radius)` (16px), `var(--border)`
+- Buttons: `bg-metatron-accent` primary, pill-shaped (rounded-full)
 - All API calls from frontend go through `NEXT_PUBLIC_API_BASE_URL`
 - Backend uses sqlx migrations — add new tables via `backend/migrations/`
 - Solana interactions use Helius RPC (devnet for testing, mainnet for production)

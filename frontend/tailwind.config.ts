@@ -18,10 +18,11 @@ const config: Config = {
         }
       },
       fontFamily: {
-        sans: ["var(--font-dm-sans)", "DM Sans", "system-ui", "sans-serif"],
+        sans: ["var(--font-sans)", "Geist", "system-ui", "sans-serif"],
+        serif: ["var(--font-serif)", "Instrument Serif", "Georgia", "serif"],
         mono: [
-          "var(--font-jetbrains-mono)",
-          "JetBrains Mono",
+          "var(--font-mono)",
+          "Geist Mono",
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",

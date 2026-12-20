@@ -271,7 +271,7 @@ pub async fn send_whatsapp_voice(state: &AppState, to: &str, audio: Vec<u8>) -> 
         .part("file", part);
     let r = state
         .http_client
-        .post(format!("https://graph.facebook.com/v18.0/{phone_id}/media"))
+        .post(format!("https://graph.facebook.com/v24.0/{phone_id}/media"))
         .bearer_auth(token)
         .multipart(form)
         .send()
@@ -289,7 +289,7 @@ pub async fn send_whatsapp_voice(state: &AppState, to: &str, audio: Vec<u8>) -> 
 
     let r = state
         .http_client
-        .post(format!("https://graph.facebook.com/v18.0/{phone_id}/messages"))
+        .post(format!("https://graph.facebook.com/v24.0/{phone_id}/messages"))
         .bearer_auth(token)
         .json(&serde_json::json!({
             "messaging_product": "whatsapp",

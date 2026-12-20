@@ -451,18 +451,13 @@ async fn view_deck(
                     .send()
                     .await;
             }
-            if let (Some(wa), Some(tok), Some(pid)) = (
-                f_wa.as_deref(),
-                state.whatsapp_access_token.as_deref(),
-                state.whatsapp_phone_number_id.as_deref(),
-            ) {
-                let _ = state
-                    .http_client
-                    .post(format!("https://graph.facebook.com/v18.0/{pid}/messages", pid = pid))
-                    .bearer_auth(tok)
-                    .json(&serde_json::json!({"messaging_product":"whatsapp","recipient_type":"individual","to":wa,"type":"text","text":{"body":msg}}))
-                    .send()
-                    .await;
+            if let Some(wa) = f_wa.as_deref() {
+                let link = format!("{}/startup", state.frontend_url);
+                let t = crate::channel::Template {
+                    name: "deck_activity",
+                    params: vec![format!("{investor_name} viewed your deck for {company}"), link],
+                };
+                crate::channel::whatsapp_notify(&state, wa, &msg, Some(t)).await;
             }
         }
     }
@@ -632,18 +627,10 @@ pub(crate) async fn answer_intro_request(
                 .send()
                 .await;
         }
-        if let (Some(wa), Some(tok), Some(pid)) = (
-            f_wa.as_deref(),
-            state.whatsapp_access_token.as_deref(),
-            state.whatsapp_phone_number_id.as_deref(),
-        ) {
-            let _ = state
-                .http_client
-                .post(format!("https://graph.facebook.com/v18.0/{pid}/messages", pid = pid))
-                .bearer_auth(tok)
-                .json(&serde_json::json!({"messaging_product":"whatsapp","recipient_type":"individual","to":wa,"type":"text","text":{"body":pass_msg}}))
-                .send()
-                .await;
+        if let Some(wa) = f_wa.as_deref() {
+            let link = format!("{}/startup/investors?mine=1", state.frontend_url);
+            let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
+            crate::channel::whatsapp_notify(state, wa, &pass_msg, Some(t)).await;
         }
     }
     Ok(())
@@ -1820,23 +1807,12 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
 
     let wa = r.whatsapp_number.as_deref().filter(|s| !s.trim().is_empty());
     let tg = r.telegram_id.as_deref().filter(|s| !s.trim().is_empty());
-    let sent = if let (Some(to), Some(token), Some(phone_id)) = (
-        wa,
-        state.whatsapp_access_token.as_deref(),
-        state.whatsapp_phone_number_id.as_deref(),
-    ) {
-        state
-            .http_client
-            .post(format!("https://graph.facebook.com/v18.0/{phone_id}/messages"))
-            .bearer_auth(token)
-            .json(&serde_json::json!({
-                "messaging_product": "whatsapp", "recipient_type": "individual",
-                "to": to, "type": "text", "text": { "body": text }
-            }))
-            .send()
-            .await
-            .map(|res| res.status().is_success())
-            .unwrap_or(false)
+    let sent = if let Some(to) = wa {
+        let t = crate::channel::Template {
+            name: "match_alert",
+            params: vec![m.name.clone(), m.score.to_string(), link.clone()],
+        };
+        crate::channel::whatsapp_notify(state, to, &text, Some(t)).await
     } else if let (Some(chat_id), Some(bot_token)) = (tg, state.telegram_bot_token.as_deref()) {
         state
             .http_client
@@ -2063,18 +2039,9 @@ pub(crate) async fn request_intro_for(
                     .send()
                     .await;
             }
-            if let (Some(wa), Some(tok), Some(pid)) = (
-                founder_wa.as_deref(),
-                state.whatsapp_access_token.as_deref(),
-                state.whatsapp_phone_number_id.as_deref(),
-            ) {
-                let _ = state
-                    .http_client
-                    .post(format!("https://graph.facebook.com/v18.0/{pid}/messages", pid = pid))
-                    .bearer_auth(tok)
-                    .json(&serde_json::json!({"messaging_product":"whatsapp","recipient_type":"individual","to":wa,"type":"text","text":{"body":msg}}))
-                    .send()
-                    .await;
+            if let Some(wa) = founder_wa.as_deref() {
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![investor_name.clone(), review_url.clone()] };
+                crate::channel::whatsapp_notify(&state, wa, &msg, Some(t)).await;
             }
         }
 
@@ -2280,6 +2247,7 @@ pub(crate) async fn request_intro_for(
                         privacy_url: &privacy_url,
                         block_url: &block_url,
                     }),
+                    None,
                 );
                 email::send_email(
                     &state.http_client,
@@ -2334,11 +2302,7 @@ pub(crate) async fn request_intro_for(
             }
 
             // Investor WhatsApp
-            if let (Some(wa_number), Some(wa_token), Some(phone_id)) = (
-                investor_wa.as_deref().filter(|s| !s.trim().is_empty()),
-                state.whatsapp_access_token.as_deref(),
-                state.whatsapp_phone_number_id.as_deref(),
-            ) {
+            if let Some(wa_number) = investor_wa.as_deref().filter(|s| !s.trim().is_empty()) {
                 let deck_line = founder_deck_url
                     .as_deref()
                     .map(|u| format!("\nDeck: {u}"))
@@ -2353,35 +2317,9 @@ pub(crate) async fn request_intro_for(
                     deck_line,
                     founder_email,
                 );
-                let wa_url = format!("https://graph.facebook.com/v18.0/{}/messages", phone_id);
-                let wa_payload = serde_json::json!({
-                    "messaging_product": "whatsapp",
-                    "recipient_type": "individual",
-                    "to": wa_number,
-                    "type": "text",
-                    "text": { "body": wa_text }
-                });
-                match state
-                    .http_client
-                    .post(&wa_url)
-                    .bearer_auth(wa_token)
-                    .json(&wa_payload)
-                    .send()
-                    .await
-                {
-                    Ok(resp) if resp.status().is_success() => {
-                        sent_whatsapp = true;
-                    }
-                    Ok(resp) => {
-                        tracing::warn!(
-                            "investor whatsapp notification failed status={}",
-                            resp.status()
-                        );
-                    }
-                    Err(e) => {
-                        tracing::warn!("investor whatsapp notification error: {e}");
-                    }
-                }
+                let link = format!("{}/investor", state.frontend_url);
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
+                sent_whatsapp = crate::channel::whatsapp_notify(&state, wa_number, &wa_text, Some(t)).await;
             }
 
             // Build human-readable channels string
@@ -2503,6 +2441,7 @@ pub(crate) async fn request_intro_for(
                     reasoning_str,
                     deck_url,
                     None,
+                    Some(&crate::routes::match_page::url(&state, match_id, investor_user_id)),
                 ),
             )
             .await;
@@ -2560,11 +2499,7 @@ pub(crate) async fn request_intro_for(
                 investor_whatsapp
             };
 
-            if let (Some(wa_number), Some(wa_token), Some(phone_id)) = (
-                effective_whatsapp,
-                state.whatsapp_access_token.as_deref(),
-                state.whatsapp_phone_number_id.as_deref(),
-            ) {
+            if let Some(wa_number) = effective_whatsapp.as_deref() {
                 let wa_msg = format!(
                     "👋 {}, Kevin here.\n\nI've matched you with a founder I think you should meet.\n\nHere's why:\n{}\n\n🏢 {}\n💡 {}\n📍 Stage: {} · Sector: {}{}",
                     investor_name,
@@ -2575,22 +2510,9 @@ pub(crate) async fn request_intro_for(
                     founder_sector,
                     deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
                 ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
-                let _ = state
-                    .http_client
-                    .post(format!(
-                        "https://graph.facebook.com/v18.0/{}/messages",
-                        phone_id
-                    ))
-                    .bearer_auth(wa_token)
-                    .json(&serde_json::json!({
-                        "messaging_product": "whatsapp",
-                        "recipient_type": "individual",
-                        "to": wa_number,
-                        "type": "text",
-                        "text": { "body": wa_msg }
-                    }))
-                    .send()
-                    .await;
+                let link = crate::routes::match_page::url(&state, match_id, investor_user_id);
+                let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
+                crate::channel::whatsapp_notify(&state, wa_number, &wa_msg, Some(t)).await;
             }
 
             // Founder confirmation — same as metatron connect path
@@ -2599,7 +2521,7 @@ pub(crate) async fn request_intro_for(
                 state.resend_api_key.as_deref(),
                 &state.email_from,
                 &founder_email,
-                &format!("Kevin has introduced you to {}", investor_name),
+                &format!("Intro requested: {}", investor_name),
                 &email::intro_founder_confirmation_html(
                     &investor_name,
                     &company_name,
@@ -2615,7 +2537,7 @@ pub(crate) async fn request_intro_for(
                     (founder_tg.as_deref(), state.telegram_bot_token.as_deref())
                 {
                     let msg = format!(
-                        "✅ Done! I've introduced you to {}.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and will reach out if interested. Keep building! 🚀",
+                        "✅ Done! I've asked {} for an intro.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and can accept or pass. I'll tell you as soon as they answer.",
                         investor_name, reasoning_str, investor_channels_local
                     );
                     let _ = state
@@ -2693,30 +2615,9 @@ pub(crate) async fn request_intro_for(
                 }
             }
 
-            // WhatsApp notification
-            if let (Some(wa_number), Some(wa_token), Some(phone_id)) = (
-                whatsapp_number,
-                state.whatsapp_access_token.as_deref(),
-                state.whatsapp_phone_number_id.as_deref(),
-            ) {
-                let wa_url = format!("https://graph.facebook.com/v18.0/{}/messages", phone_id);
-                let wa_payload = serde_json::json!({
-                    "messaging_product": "whatsapp",
-                    "recipient_type": "individual",
-                    "to": wa_number,
-                    "type": "text",
-                    "text": { "body": kevin_msg }
-                });
-                if let Err(e) = state
-                    .http_client
-                    .post(&wa_url)
-                    .bearer_auth(wa_token)
-                    .json(&wa_payload)
-                    .send()
-                    .await
-                {
-                    tracing::warn!("founder whatsapp notification failed: {e}");
-                }
+            // WhatsApp: a confirmation only, so no template outside the window.
+            if let Some(wa_number) = whatsapp_number.as_deref() {
+                crate::channel::whatsapp_notify(&state, wa_number, &kevin_msg, None).await;
             }
         }
     }
@@ -2865,7 +2766,7 @@ async fn approve_suggestion(
             &state.email_from,
             &inv_email,
             &format!("{company} wants to connect via Kevin"),
-            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None),
+            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None, None),
         )
         .await;
     }

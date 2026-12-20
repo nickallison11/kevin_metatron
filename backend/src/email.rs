@@ -700,6 +700,20 @@ pub fn plan_ended_email_html(plan_name: &str, free_includes: &[String], resubscr
     )
 }
 
+pub fn payment_failed_email_html(plan_name: &str, pay_url: &str) -> String {
+    shell_html(
+        &format!("Your {plan_name} renewal didn't go through"),
+        &format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your card was declined when we tried to renew your {plan_name} plan. You keep {plan_name} while we retry over the next few days. Pay with another card to keep it.</p>
+<p style="margin:0 0 0 0;">
+  <a href="{pay_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Update payment</a>
+</p>
+"#
+        ),
+    )
+}
+
 pub fn email_changed_notice_html(new_email: &str) -> String {
     shell_html(
         "Your metatron email has been changed",
@@ -1010,13 +1024,23 @@ pub fn intro_investor_email_html(
     reasoning: &str,
     deck_url: Option<&str>,
     outside: Option<OutsideContact<'_>>,
+    review_url: Option<&str>,
 ) -> String {
     // Someone not on metatron: say why they got this and where their details
     // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
     // Outside metatron: buttons instead of "reply", plus the footer.
-    let (reply_line, outside_block) = match &outside {
-        Some(o) => (outside_buttons(o), outside_footer(company_name, o)),
-        None => (
+    let (reply_line, outside_block) = match (&outside, review_url) {
+        (Some(o), _) => (outside_buttons(o), outside_footer(company_name, o)),
+        // On metatron: answer on the match page (accept shares contact
+        // details both ways), like a founder answering an investor.
+        (None, Some(url)) => (
+            format!(
+                r#"<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">{company_name} would like an intro. If you accept, Kevin shares your contact details with them, and theirs with you.</p>
+<p style="margin:0;"><a href="{url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Accept or decline →</a></p>"#
+            ),
+            String::new(),
+        ),
+        (None, None) => (
             r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
             String::new(),
         ),
@@ -1070,17 +1094,17 @@ pub fn intro_founder_confirmation_html(
 ) -> String {
     let _ = company_name;
     shell_html(
-        &format!("Kevin has introduced you to {}", investor_name),
+        &format!("Intro requested: {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your introduction to <strong>{investor_name}</strong> has been sent.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your intro request to <strong>{investor_name}</strong> has been sent.</p>
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">What Kevin told them</p>
   <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
 </div>
 
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">They've been notified via {investor_channels} and will reach out if they're interested. I'll keep you posted.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">They've been notified via {investor_channels} and can accept or pass. I'll tell you as soon as they answer.</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>
 
 <p style="margin:0 0 24px 0;">

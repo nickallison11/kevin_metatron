@@ -172,7 +172,7 @@ export default function StartupDashboardPage() {
         )}
 
         {req ? (
-          <section id="requests" className={`${card} scroll-mt-6 border-metatron-accent/40 bg-metatron-accent/[0.06]`}>
+          <section id="requests" className={`${card} scroll-mt-6 border-transparent bg-[var(--feature)]`}>
             <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
             {requests.map((r, i) => (
               <div key={r.id} className={`flex flex-wrap items-center gap-3 ${i > 0 ? "border-t border-[var(--border)] pt-3" : ""}`}>
@@ -187,7 +187,7 @@ export default function StartupDashboardPage() {
             ))}
           </section>
         ) : checklist ? null : missing.length > 0 ? (
-          <section className={`${card} border-metatron-accent/40 bg-metatron-accent/[0.06]`}>
+          <section className={`${card} border-transparent bg-[var(--feature)]`}>
             <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
             <span className="text-xl font-semibold">
               {pitch ? `Add your ${missing[0]!.label.toLowerCase()}` : "Upload your pitch deck"}
@@ -206,7 +206,7 @@ export default function StartupDashboardPage() {
             </div>
           </section>
         ) : (
-          <section className={`${card} border-metatron-accent/40 bg-metatron-accent/[0.06]`}>
+          <section className={`${card} border-transparent bg-[var(--feature)]`}>
             <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
             <span className="text-xl font-semibold">Your pitch is complete. Reach out to your top matches.</span>
             <div>
@@ -279,7 +279,7 @@ export default function StartupDashboardPage() {
                 const firm = m.firm_name || "Investor";
                 const meta = [m.sector, m.stage, m.country].filter(Boolean).join(" · ");
                 const title = (
-                  <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="font-semibold text-[var(--text)] hover:underline">
+                  <MatchLink href={m.matched_user_id ? `/startup/investors/${m.matched_user_id}` : null} onOpen={() => setOpenMatch(m.id)} className="font-serif text-[21px] font-normal text-[var(--text)] hover:underline">
                     {firm}
                   </MatchLink>
                 );

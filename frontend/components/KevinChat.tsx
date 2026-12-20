@@ -337,7 +337,7 @@ export default function KevinChat() {
             <div style={{ minWidth: 0 }}>
               <div
                 style={{
-                  fontFamily: "var(--font-dm-sans), DM Sans, sans-serif",
+                  fontFamily: "var(--font-sans), Geist, sans-serif",
                   fontSize: 14,
                   fontWeight: 600,
                   color: "#e8e8ed",
@@ -350,7 +350,7 @@ export default function KevinChat() {
                   fontSize: 11,
                   color: "#8888a0",
                   fontFamily:
-                    "var(--font-jetbrains-mono), 'JetBrains Mono', monospace",
+                    "var(--font-mono), 'Geist Mono', monospace",
                 }}
               >
                 AI copilot
@@ -441,7 +441,7 @@ export default function KevinChat() {
                   fontSize: 14,
                   fontWeight: 600,
                   cursor: "pointer",
-                  fontFamily: "var(--font-dm-sans), DM Sans, sans-serif",
+                  fontFamily: "var(--font-sans), Geist, sans-serif",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.background = "rgba(var(--accent-rgb),0.12)";
@@ -481,7 +481,7 @@ export default function KevinChat() {
                     display: "flex",
                     flexDirection: "column",
                     gap: 2,
-                    fontFamily: "var(--font-dm-sans), DM Sans, sans-serif",
+                    fontFamily: "var(--font-sans), Geist, sans-serif",
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.background = "rgba(var(--accent-rgb),0.12)";

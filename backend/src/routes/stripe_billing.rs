@@ -560,6 +560,22 @@ async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String>
         .map(str::to_string)
         .unwrap_or_else(|| format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role)));
     tracing::info!("stripe: renewal payment failed for user {user_id}");
+    // Always by email: Kevin's chat message below only reaches Telegram, or
+    // WhatsApp within 23 hours of the user's last message.
+    let email_to: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(email_to) = email_to {
+        send_billing_email(
+            state,
+            &email_to,
+            &format!("Your metatron {name} renewal didn't go through"),
+            &crate::email::payment_failed_email_html(name, &link),
+        )
+        .await;
+    }
     let text = format!("Your card was declined when renewing {name}. Pay with another card here to keep it: {link}");
     crate::channel::kevin_says(state, user_id, &text, None).await;
     Ok(())

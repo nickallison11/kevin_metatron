@@ -100,6 +100,24 @@ pub fn years(r: &Role) -> String {
 }
 
 /// The handle in a LinkedIn URL: `/in/<slug>` for `kind` "in", `/company/<slug>` for "company".
+/// Stores the company's LinkedIn logo as the account logo. LinkedIn's image
+/// links expire, so the image itself is saved. About $0.001 a lookup.
+async fn linkedin_logo(state: &AppState, user_id: Uuid, company_slug: &str, who: crate::monid::For<'_>) -> bool {
+    let input = json!({ "url": format!("https://www.linkedin.com/company/{company_slug}"), "max_cost_usd": 0.003 });
+    let Ok(v) = crate::monid::run(state, "anyapi", "/linkedin.company_thin", input, who).await else { return false };
+    let o = if v.is_array() { &v[0] } else { &v };
+    let Some(src) = o["logoUrl"].as_str().filter(|s| s.starts_with("https://")) else { return false };
+    let Ok(img) = crate::net::safe_get(src, 1024 * 1024, false).await else { return false };
+    let Some((ext, mime)) = crate::net::sniff_image(&img.bytes) else { return false };
+    match crate::routes::uploads::store_logo(state, user_id, img.bytes, ext, mime, "linkedin").await {
+        Ok(_) => true,
+        Err((_, e)) => {
+            tracing::warn!("linkedin logo {user_id}: {e}");
+            false
+        }
+    }
+}
+
 pub fn slug(url: &str, kind: &str) -> Option<String> {
     let lower = url.trim().to_ascii_lowercase();
     if !lower.contains("linkedin.com/") {
@@ -362,8 +380,15 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
         .execute(&state.db)
         .await;
     }
-    // No logo yet: the company website's logo (Data Legion has no images).
-    if !l.has_logo {
+    // No logo yet: the company's LinkedIn logo (Data Legion has no images),
+    // then the company website's.
+    let mut logo_done = l.has_logo;
+    if !logo_done && paid {
+        if let Some(s) = company_url.as_deref().and_then(|u| slug(u, "company")) {
+            logo_done = linkedin_logo(state, user_id, &s, who).await;
+        }
+    }
+    if !logo_done {
         if let Some(d) = found.domain.as_deref().or(site.as_deref()) {
             if let Ok((bytes, ext, mime)) = crate::logo::find_logo(&format!("https://{d}")).await.map_err(|_| ()).and_then(|r| if r.1 == "ico" { Err(()) } else { Ok(r) }) {
                 if let Err((_, e)) = crate::routes::uploads::store_logo(state, user_id, bytes, ext, mime, "linkedin").await {
@@ -674,6 +699,7 @@ struct Mine {
     company_name: Option<String>,
     person_url: Option<String>,
     company_url: Option<String>,
+    logo_url: Option<String>,
 }
 
 /// LinkedIn data with the user's own edits on top: their account name,
@@ -684,7 +710,8 @@ async fn me_json(state: &AppState, user_id: Uuid) -> Value {
         r#"SELECT u.first_name, u.last_name, u.headline, u.company_tagline,
                   NULLIF(TRIM(COALESCE(p.company_name, ip.firm_name, cp.organisation, '')), '') AS company_name,
                   NULLIF(TRIM(COALESCE(u.linkedin_url, cp.linkedin_url, le.person_url, '')), '') AS person_url,
-                  COALESCE(NULLIF(TRIM(p.company_linkedin_url), ''), le.company_url) AS company_url
+                  COALESCE(NULLIF(TRIM(p.company_linkedin_url), ''), le.company_url) AS company_url,
+                  u.logo_url
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -704,7 +731,15 @@ async fn me_json(state: &AppState, user_id: Uuid) -> Value {
         (!n.is_empty()).then_some(n)
     };
     let p = e.person.as_ref();
-    let c = e.company.as_ref();
+    // Monid's company data has no images: show the account's logo (uploaded,
+    // or the one found on the company website) when LinkedIn has none.
+    let company = e.company.clone().map(|mut c| {
+        if c.logo.is_none() {
+            c.logo = m.logo_url.clone();
+        }
+        c
+    });
+    let c = company.as_ref();
     json!({
         "person": p,
         "company": c,

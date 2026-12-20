@@ -6,10 +6,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconBell,
   IconBrandWhatsapp,
+  IconCircleCheck,
+  IconCircleX,
   IconCreditCard,
   IconEye,
   IconLogout,
-  IconMoon,
   IconUserCircle,
   IconUsersPlus,
 } from "@tabler/icons-react";
@@ -23,6 +24,10 @@ type Status = { subscription_status: string; subscription_period_end: string | n
 type Usage = { messages_today: number; daily_limit: number | null; ai_usage_percent?: number; ai_usage_renews?: string };
 type ReceivedIntro = { intro_accepted_at: string | null; intro_passed_at: string | null };
 type DeckView = { id: string; viewed_at: string; viewer_email: string | null; viewer_org: string | null };
+type Deal = { id: string; direction: string; status: string; updated_at: string; name: string | null };
+
+/** Answers to intros you asked for, shown in the bell for this long. */
+const ANSWER_DAYS = 14;
 
 const BELL_SEEN_KEY = "metatron_bell_seen";
 
@@ -77,17 +82,18 @@ function usePopover() {
 }
 
 const panel =
-  "fixed inset-x-4 top-[76px] z-[200] flex flex-col md:absolute md:inset-x-auto md:right-0 md:top-[calc(100%+10px)] md:w-[340px] rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] py-2 text-[var(--text)] shadow-[0_16px_40px_rgba(0,0,0,0.35)]";
+  "fixed inset-x-4 top-[72px] z-[200] flex flex-col md:absolute md:inset-x-auto md:right-0 md:top-[calc(100%+10px)] md:w-[320px] rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] py-2 text-[var(--text)] shadow-[0_24px_60px_rgba(0,0,0,0.28),0_2px_8px_rgba(0,0,0,0.12)]";
 const row =
   "flex min-h-11 items-center gap-3.5 px-[18px] text-sm text-[var(--text)] transition-colors hover:bg-[var(--overlay-4)] [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)]";
 const divider = <div className="my-1 h-px bg-[var(--border)]" aria-hidden />;
 
-/** Bell: intro requests waiting and (founders) recent deck views. */
+/** Bell: intro requests waiting, answers to intros you asked for, and (founders) recent deck views. */
 function NotificationBell({ token, role, base }: { token: string; role: string | null; base: string }) {
   const { open, setOpen, ref } = usePopover();
   const pathname = usePathname();
   const [requests, setRequests] = useState(0);
   const [views, setViews] = useState<DeckView[]>([]);
+  const [answers, setAnswers] = useState<Deal[]>([]);
   const [seen, setSeen] = useState(0);
 
   useEffect(() => {
@@ -104,6 +110,21 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
       void getJson<ReceivedIntro[]>(token, "/kevin-matches/received-intros").then((rows) => {
         if (!cancelled && rows) setRequests(rows.filter((r) => !r.intro_accepted_at && !r.intro_passed_at).length);
       });
+      void getJson<Deal[]>(token, "/kevin-matches/deals").then((rows) => {
+        if (!cancelled && rows) {
+          const since = Date.now() - ANSWER_DAYS * 86_400_000;
+          setAnswers(
+            rows
+              .filter(
+                (d) =>
+                  d.direction === "sent" &&
+                  (d.status === "connected" || d.status === "declined") &&
+                  new Date(d.updated_at).getTime() > since,
+              )
+              .slice(0, 5),
+          );
+        }
+      });
     }
     if (role === "STARTUP") {
       void getJson<DeckView[]>(token, "/deck-views/mine").then((rows) => {
@@ -116,11 +137,12 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
   }, [token, role, pathname]);
 
   const newViews = views.filter((v) => new Date(v.viewed_at).getTime() > seen).length;
-  const count = requests + newViews;
+  const newAnswers = answers.filter((a) => new Date(a.updated_at).getTime() > seen).length;
+  const count = requests + newAnswers + newViews;
 
   function toggle() {
-    // Opening the bell marks deck views as seen; intro requests stay until answered.
-    if (!open && newViews > 0) {
+    // Opening the bell marks answers and deck views as seen; intro requests stay until answered.
+    if (!open && newViews + newAnswers > 0) {
       const now = Date.now();
       setSeen(now);
       try {
@@ -139,6 +161,20 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
         <IconUsersPlus size={19} stroke={1.7} />
         <span className="flex-1">
           {requests} intro request{requests === 1 ? "" : "s"} waiting for you
+        </span>
+      </Link>,
+    );
+  }
+  for (const a of answers) {
+    const accepted = a.status === "connected";
+    items.push(
+      <Link key={`answer-${a.id}`} href={base} className={`${row} py-2.5`}>
+        {accepted ? <IconCircleCheck size={19} stroke={1.7} /> : <IconCircleX size={19} stroke={1.7} />}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="line-clamp-2 leading-snug">
+            {a.name || "Someone"} {accepted ? "accepted your intro" : "passed on your intro"}
+          </span>
+          <span className="text-xs text-[var(--text-muted)]">{ago(a.updated_at)}</span>
         </span>
       </Link>,
     );
@@ -163,9 +199,9 @@ function NotificationBell({ token, role, base }: { token: string; role: string |
         aria-haspopup="true"
         aria-expanded={open}
         aria-label={count > 0 ? `Notifications, ${count} new` : "Notifications"}
-        className="relative flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--overlay-4)] hover:text-[var(--text)]"
+        className="relative flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--overlay-4)] hover:text-[var(--text)]"
       >
-        <IconBell size={20} stroke={1.75} />
+        <IconBell size={19} stroke={1.5} />
         {count > 0 && (
           <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-metatron-accent px-1 text-[10px] font-semibold text-white">
             {count > 9 ? "9+" : count}
@@ -193,15 +229,15 @@ export default function AccountMenu({
   token,
   role,
   me,
-  theme,
-  onToggleTheme,
+  themePref,
+  onChooseTheme,
   onLogout,
 }: {
   token: string;
   role: string | null;
   me: MeResponse | null;
-  theme: "dark" | "light";
-  onToggleTheme: () => void;
+  themePref: "dark" | "light" | "system";
+  onChooseTheme: (pref: "dark" | "light" | "system") => void;
   onLogout: () => void;
 }) {
   const { open, setOpen, ref } = usePopover();
@@ -256,11 +292,11 @@ export default function AccountMenu({
           aria-expanded={open}
           aria-label="Account menu"
           title={me ? `${name} · ${roleLabel} · ${tier}` : undefined}
-          className={`flex h-10 w-10 items-center justify-center rounded-full bg-metatron-accent/20 text-[13px] font-semibold text-[var(--accent-fg)] transition-shadow hover:ring-2 hover:ring-metatron-accent/40 ${open ? "ring-2 ring-metatron-accent/60" : ""}`}
+          className={`flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--overlay-6)] text-[12px] font-medium tracking-wide text-[var(--text)] transition-colors hover:border-[var(--overlay-12)] ${open ? "border-[var(--overlay-12)] bg-[var(--overlay-8)]" : ""}`}
         >
           {me?.photo_url && !photoBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={me.photo_url} alt="" onError={() => setPhotoBroken(true)} className="h-10 w-10 rounded-full object-cover" />
+            <img src={me.photo_url} alt="" onError={() => setPhotoBroken(true)} className="h-9 w-9 rounded-full object-cover" />
           ) : me ? (
             initials(name)
           ) : (
@@ -270,13 +306,13 @@ export default function AccountMenu({
 
         {open && (
           <div className={panel}>
-            <div className="flex flex-col gap-0.5 px-[18px] py-3">
-              <strong className="truncate text-[15px]">{name}</strong>
+            <div className="flex flex-col gap-1 px-[18px] pb-3 pt-3">
+              <span className="truncate font-serif text-[24px] leading-tight">{name}</span>
               {me && name !== me.email && <span className="truncate text-xs text-[var(--text-muted)]">{me.email}</span>}
-              <span className="truncate text-xs text-[var(--text-muted)]">{roleLabel}</span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">{roleLabel}</span>
             </div>
 
-            <div className="mx-3 mb-2.5 mt-1 flex flex-col gap-3 rounded-xl bg-[var(--overlay-3)] p-3.5">
+            <div className="mx-3 mb-2.5 mt-1 flex flex-col gap-3 rounded-xl bg-[var(--feature)] p-4">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
                   {planLine}
@@ -313,7 +349,7 @@ export default function AccountMenu({
                     </span>
                   </div>
                   {(aiPct !== undefined || usage.daily_limit) && (
-                    <div className="h-1.5 rounded-full bg-[var(--overlay-8)]">
+                    <div className="h-1.5 rounded-full bg-[var(--overlay-12)]">
                       <div className="h-1.5 rounded-full bg-metatron-accent" style={{ width: `${Math.max(pct, 2)}%` }} />
                     </div>
                   )}
@@ -348,21 +384,26 @@ export default function AccountMenu({
             </Link>
 
             {divider}
-            <button type="button" role="switch" aria-checked={theme === "dark"} onClick={onToggleTheme} className={`${row} w-full text-left`}>
-              <IconMoon size={19} stroke={1.7} />
-              <span className="flex-1">Dark mode</span>
-              <span
-                aria-hidden
-                className={`relative h-[22px] w-10 rounded-full transition-colors ${theme === "dark" ? "bg-metatron-accent" : "bg-[var(--overlay-12)]"}`}
-              >
-                <span
-                  className={`absolute top-[3px] h-4 w-4 rounded-full bg-white shadow transition-[left] ${theme === "dark" ? "left-[21px]" : "left-[3px]"}`}
-                />
-              </span>
-            </button>
+            <div className="flex items-center justify-between gap-3 px-[18px] py-2">
+              <span className="text-sm">Theme</span>
+              <div role="radiogroup" aria-label="Theme" className="flex rounded-full border border-[var(--border)] p-0.5">
+                {(["light", "dark", "system"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={themePref === t}
+                    onClick={() => onChooseTheme(t)}
+                    className={`h-8 rounded-full px-3 text-xs capitalize transition-colors ${themePref === t ? "bg-[var(--overlay-8)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"}`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             {divider}
-            <button type="button" onClick={onLogout} className={`${row} w-full text-left`}>
+            <button type="button" onClick={onLogout} className={`${row} w-full text-left text-[var(--text-muted)] hover:text-[var(--text)]`}>
               <IconLogout size={19} stroke={1.7} />
               Log out
             </button>

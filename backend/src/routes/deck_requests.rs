@@ -344,25 +344,10 @@ pub(crate) async fn notify_user(state: &AppState, user_id: Uuid, subject: &str, 
             .json(&json!({ "chat_id": tg, "text": text }))
             .send()
             .await;
-    } else if let (Some(wa), Some(token), Some(phone_id)) = (
-        wa.filter(|s| !s.trim().is_empty()),
-        state.whatsapp_access_token.as_deref(),
-        state.whatsapp_phone_number_id.as_deref(),
-    ) {
-        let digits: String = wa.chars().filter(|c| c.is_ascii_digit()).collect();
-        let _ = state
-            .http_client
-            .post(format!("https://graph.facebook.com/v18.0/{phone_id}/messages"))
-            .bearer_auth(token)
-            .json(&json!({
-                "messaging_product": "whatsapp",
-                "recipient_type": "individual",
-                "to": digits,
-                "type": "text",
-                "text": { "body": text }
-            }))
-            .send()
-            .await;
+    } else if let Some(wa) = wa.filter(|s| !s.trim().is_empty()) {
+        let link = format!("{}/startup", state.frontend_url);
+        let t = crate::channel::Template { name: "deck_activity", params: vec![subject.to_string(), link] };
+        crate::channel::whatsapp_notify(state, &wa, text, Some(t)).await;
     }
 }
 

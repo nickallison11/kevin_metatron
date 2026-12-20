@@ -18,11 +18,11 @@ const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg
 const input =
   "w-full min-h-11 rounded-[10px] border border-[var(--overlay-12)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--text)] outline-none focus:border-metatron-accent";
 const btn =
-  "inline-flex min-h-10 items-center justify-center rounded-[10px] border border-[var(--overlay-12)] px-4 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50";
+  "inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[10px] border border-[var(--overlay-12)] px-4 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50";
 const btnPrimary =
-  "inline-flex min-h-10 items-center justify-center rounded-[10px] bg-metatron-accent px-4 text-[13px] font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-50";
+  "inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[10px] bg-metatron-accent px-4 text-[13px] font-semibold text-white hover:bg-metatron-accent-hover disabled:opacity-50";
 const btnDanger =
-  "inline-flex min-h-10 items-center justify-center rounded-[10px] border border-[var(--danger)] px-4 text-[13px] font-semibold text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-[var(--danger)]";
+  "inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[10px] border border-[var(--danger)] px-4 text-[13px] font-semibold text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-[var(--danger)]";
 
 function Row({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
@@ -624,7 +624,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                 aria-current={tab === id ? "page" : undefined}
                 onClick={() => setTab(id)}
                 className={`min-h-10 shrink-0 rounded-[10px] px-3 text-left text-sm ${
-                  tab === id ? "bg-metatron-accent/15 font-semibold text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--overlay-4)]"
+                  tab === id ? "bg-[var(--overlay-6)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--overlay-4)]"
                 } ${id === "delete" ? "text-[var(--danger)]" : ""}`}
               >
                 {label}
@@ -795,7 +795,7 @@ export function AccountSettings({ role }: { role: "STARTUP" | "INVESTOR" | "INTE
                       !disableMode &&
                       !regenMode &&
                       !backupCodes && (
-                        <div className="flex gap-2">
+                        <div className="flex shrink-0 gap-2">
                           <button
                             type="button"
                             className={btn}

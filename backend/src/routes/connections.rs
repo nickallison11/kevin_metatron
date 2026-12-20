@@ -281,21 +281,10 @@ pub async fn send_kevin_warm_email_for_intro_accept(
                 .send()
                 .await;
         }
-        if let (Some(wa), Some(tok), Some(pid)) = (
-            f_wa.as_deref(),
-            state.whatsapp_access_token.as_deref(),
-            state.whatsapp_phone_number_id.as_deref(),
-        ) {
-            let _ = state
-                .http_client
-                .post(format!(
-                    "https://graph.facebook.com/v18.0/{pid}/messages",
-                    pid = pid
-                ))
-                .bearer_auth(tok)
-                .json(&serde_json::json!({"messaging_product":"whatsapp","recipient_type":"individual","to":wa,"type":"text","text":{"body":f_msg}}))
-                .send()
-                .await;
+        if let Some(wa) = f_wa.as_deref() {
+            let link = format!("{}/startup/investors?mine=1", state.frontend_url);
+            let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
+            crate::channel::whatsapp_notify(state, wa, &f_msg, Some(t)).await;
         }
 
         let deck_msg = deck_url
@@ -395,29 +384,26 @@ pub async fn send_kevin_warm_email_for_intro_accept(
                 }
             }
         }
-        if let (Some(wa), Some(tok), Some(pid)) = (
-            inv_wa.as_deref(),
-            state.whatsapp_access_token.as_deref(),
-            state.whatsapp_phone_number_id.as_deref(),
-        ) {
-            let url = format!("https://graph.facebook.com/v18.0/{pid}/messages", pid = pid);
+        // The contact card is a free-form message: only inside the window.
+        let inv_in_window = match inv_wa.as_deref() {
+            Some(wa) => crate::channel::whatsapp_in_window(state, wa).await,
+            None => false,
+        };
+        if let Some(wa) = inv_wa.as_deref() {
             // Native card only WhatsApp -> WhatsApp; otherwise details go in the text.
             let text = if founder_on_whatsapp { &inv_msg } else { &inv_msg_with_contact };
-            let _ = state
-                .http_client
-                .post(&url)
-                .bearer_auth(tok)
-                .json(&serde_json::json!({"messaging_product":"whatsapp","recipient_type":"individual","to":wa,"type":"text","text":{"body":text}}))
-                .send()
-                .await;
+            let link = format!("{}/investor/startups?mine=1", state.frontend_url);
+            let t = crate::channel::Template { name: "intro_update", params: vec![company.clone(), link] };
+            crate::channel::whatsapp_notify(state, wa, text, Some(t)).await;
         }
-        if let (Some(wa), Some(tok), Some(pid), true) = (
+        if let (Some(wa), Some(tok), Some(pid), true, true) = (
             inv_wa.as_deref(),
             state.whatsapp_access_token.as_deref(),
             state.whatsapp_phone_number_id.as_deref(),
             founder_on_whatsapp,
+            inv_in_window,
         ) {
-            let url = format!("https://graph.facebook.com/v18.0/{pid}/messages", pid = pid);
+            let url = format!("https://graph.facebook.com/v24.0/{pid}/messages", pid = pid);
             let mut contact = serde_json::json!({
                 "name": {
                     "formatted_name": founder_full_name.clone(),

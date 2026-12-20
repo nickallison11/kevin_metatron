@@ -212,7 +212,7 @@ export default function InvestorDashboardPage() {
                   <LogoTile name={company} url={r.logo_url} />
                   <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <Link href={`/investor/startups/${r.for_user_id}`} className="text-base font-semibold text-[var(--text)] hover:underline">
+                      <Link href={`/investor/startups/${r.for_user_id}`} className="font-serif text-[21px] font-normal text-[var(--text)] hover:underline">
                         {company}
                       </Link>
                       <span className="rounded-lg bg-[var(--good-bg)] px-2 py-0.5 font-mono text-xs text-[var(--good)]">{r.score}% fit</span>

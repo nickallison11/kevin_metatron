@@ -3,8 +3,10 @@
 import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconShieldLock } from "@tabler/icons-react";
+import { IconBrandWhatsapp, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconShieldLock } from "@tabler/icons-react";
 import { getAccessToken } from "@/lib/tokenStore";
+import { usePaymentsEnabled } from "@/lib/payments";
+import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 
 type IconComponent = ComponentType<{ size?: number | string; stroke?: number | string }>;
 
@@ -72,11 +74,14 @@ function NavRow({
     />
   );
   const badge = item.badge && item.badge > 0 ? <Badge n={item.badge} floating={!expanded} /> : null;
+  // Active: a slim accent bar on the left edge, ivory text, no filled box.
   const base = expanded
-    ? "relative flex h-10 w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm transition-colors"
-    : "relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors";
-  const activeCls = "bg-metatron-accent/15 font-semibold text-[var(--text)] [&>svg]:text-metatron-accent";
-  const inactiveCls = "font-medium text-[var(--text-muted)] hover:bg-[var(--overlay-4)] hover:text-[var(--text)]";
+    ? "relative flex h-11 w-full items-center gap-3 rounded-[10px] pl-4 pr-3 text-left text-[15px] font-medium transition-colors"
+    : "relative flex h-11 w-11 items-center justify-center rounded-[10px] transition-colors";
+  const activeCls = expanded
+    ? "text-[var(--text)] [&>svg]:text-[var(--accent-fg)] before:absolute before:left-0 before:top-2.5 before:bottom-2.5 before:w-[2px] before:rounded-full before:bg-metatron-accent"
+    : "bg-[var(--overlay-6)] text-[var(--text)] [&>svg]:text-[var(--accent-fg)]";
+  const inactiveCls = "text-[var(--text-muted)] hover:bg-[var(--overlay-4)] hover:text-[var(--text)]";
 
   if (item.kind === "locked") {
     return (
@@ -87,7 +92,7 @@ function NavRow({
         aria-label={expanded ? `${item.label} (upgrade required)` : `${item.label} (locked, upgrade required)`}
         className={`${base} ${inactiveCls} cursor-pointer opacity-60`}
       >
-        <Icon size={18} stroke={1.75} />
+        <Icon size={18} stroke={1.5} />
         {expanded && item.label}
         {lockedDot}
       </button>
@@ -102,7 +107,7 @@ function NavRow({
       aria-current={active ? "page" : undefined}
       className={`${base} ${active ? activeCls : inactiveCls}`}
     >
-      <Icon size={18} stroke={1.75} />
+      <Icon size={18} stroke={1.5} />
       {expanded && item.label}
       {badge}
       {!badge && lockedDot}
@@ -141,6 +146,14 @@ function MobileLink({ item, active }: { item: ChromeNavItem; active: boolean }) 
   );
 }
 
+type SidebarMe = {
+  is_admin?: boolean;
+  is_pro?: boolean;
+  is_basic?: boolean;
+  whatsapp_number?: string | null;
+  telegram_id?: string | number | null;
+};
+
 export default function DashboardChrome({
   roleLabel,
   pathname,
@@ -153,14 +166,21 @@ export default function DashboardChrome({
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [me, setMe] = useState<SidebarMe | null>(null);
+  const isAdmin = Boolean(me?.is_admin);
+  const paymentsEnabled = usePaymentsEnabled();
+  const { openUpgrade } = useUpgrade();
+  const base = "/" + (pathname.split("/")[1] || "startup");
 
   // Admins get Admin as the first item, before Dashboard (sidebar and phone tabs).
+  // The same record drives the plan card at the bottom.
   useEffect(() => {
     const token = getAccessToken();
     if (!token) return;
-    void getCached<{ is_admin?: boolean }>("/auth/me", token).then((me) => setIsAdmin(Boolean(me?.is_admin)));
+    void getCached<SidebarMe>("/auth/me", token).then((m) => setMe(m));
   }, []);
+  const tier = me?.is_pro ? "Pro" : me?.is_basic ? "Basic" : "Free";
+  const channel = me?.whatsapp_number ? "WhatsApp" : me?.telegram_id ? "Telegram" : null;
 
   const groups: ChromeNavGroup[] =
     isAdmin && roleGroups.length > 0
@@ -201,39 +221,57 @@ export default function DashboardChrome({
         aria-label={`${roleLabel} menu`}
         className={
           expanded
-            ? "sticky top-[82px] hidden h-[calc(100vh-82px)] w-60 shrink-0 flex-col gap-5 overflow-y-auto border-r border-[var(--border)] bg-[var(--panel)] px-3 py-4 md:flex"
-            : "sticky top-[82px] hidden h-[calc(100vh-82px)] w-16 shrink-0 flex-col items-center gap-5 overflow-y-auto border-r border-[var(--border)] bg-[var(--panel)] py-4 md:flex"
+            ? "sticky top-16 hidden h-[calc(100vh-64px)] w-60 shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--border)] px-3 py-6 md:flex"
+            : "sticky top-16 hidden h-[calc(100vh-64px)] w-16 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[var(--border)] py-6 md:flex"
         }
       >
-        <div className={expanded ? "flex items-center justify-between px-1" : "flex flex-col items-center"}>
-          {expanded && (
-            <span className="rounded-md bg-[var(--overlay-6)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-              {roleLabel}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={toggle}
-            title={`${roleLabel} menu — ${expanded ? "collapse" : "expand"}`}
-            aria-label={expanded ? "Collapse menu" : "Expand menu"}
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--overlay-4)] hover:text-[var(--text)]"
-          >
-            {expanded ? (
-              <IconLayoutSidebarLeftCollapse size={18} stroke={1.75} />
-            ) : (
-              <IconLayoutSidebarLeftExpand size={18} stroke={1.75} />
-            )}
-          </button>
-        </div>
-
         {groups.map((g) => (
           <nav key={g.title} aria-label={g.title} className={expanded ? "flex flex-col gap-0.5" : "flex flex-col items-center gap-1"}>
-            {!expanded && <span className="mb-1 h-px w-6 bg-[var(--border)]" aria-hidden />}
             {g.items.map((item) => (
               <NavRow key={item.key} item={item} active={isActive(item, pathname)} expanded={expanded} />
             ))}
           </nav>
         ))}
+
+        <div className={expanded ? "mt-auto flex flex-col gap-3 pt-6" : "mt-auto flex flex-col items-center gap-3 pt-6"}>
+          {expanded && me && (
+            <div className="flex flex-col gap-3 rounded-[var(--radius)] border border-[var(--border)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">{tier} plan</span>
+                {tier === "Free" && paymentsEnabled && (
+                  <button type="button" onClick={() => openUpgrade()} className="text-xs font-semibold text-[var(--accent-fg)] hover:underline">
+                    Upgrade
+                  </button>
+                )}
+              </div>
+              <Link href={`${base}/kevin`} className="flex items-center gap-2 whitespace-nowrap text-[13px] text-[var(--text)] hover:text-[var(--accent-fg)]">
+                <IconBrandWhatsapp size={17} stroke={1.5} className="shrink-0 text-[var(--text-muted)]" />
+                <span className="flex-1">Kevin on your phone</span>
+                {channel ? (
+                  <span className="h-[7px] w-[7px] rounded-full bg-[var(--good)]" title={channel} aria-label={`Connected on ${channel}`} />
+                ) : (
+                  <span className="text-xs text-[var(--text-muted)]">Set up</span>
+                )}
+              </Link>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={toggle}
+            title={expanded ? "Collapse menu" : "Expand menu"}
+            aria-label={expanded ? "Collapse menu" : "Expand menu"}
+            className={expanded ? "flex h-9 items-center gap-2 self-start rounded-[10px] px-2 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--overlay-4)] hover:text-[var(--text)]" : "flex h-9 w-9 items-center justify-center rounded-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--overlay-4)] hover:text-[var(--text)]"}
+          >
+            {expanded ? (
+              <>
+                <IconLayoutSidebarLeftCollapse size={17} stroke={1.5} />
+                Collapse
+              </>
+            ) : (
+              <IconLayoutSidebarLeftExpand size={17} stroke={1.5} />
+            )}
+          </button>
+        </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex gap-2 overflow-x-auto border-b border-[var(--border)] px-4 py-3 md:hidden">

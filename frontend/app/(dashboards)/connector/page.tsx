@@ -126,7 +126,7 @@ export default function ConnectorDashboardPage() {
         )}
 
         {contacts && (
-          <section className={`${card} border-metatron-accent/40 bg-metatron-accent/[0.06] md:flex-row md:flex-wrap md:items-center`}>
+          <section className={`${card} border-transparent bg-[var(--feature)] md:flex-row md:flex-wrap md:items-center`}>
             <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
               <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
               <span className="text-xl font-semibold">

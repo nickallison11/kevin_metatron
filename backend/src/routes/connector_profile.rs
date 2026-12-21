@@ -140,7 +140,6 @@ struct ConnectorRow {
     bio: Option<String>,
     speciality: Option<String>,
     country: Option<String>,
-    connector_tier: Option<String>,
     ipfs_cid: Option<String>,
     enrichment_credits: Option<i32>,
     website: Option<String>,
@@ -338,13 +337,14 @@ async fn fetch_dto(
     user_id: Uuid,
 ) -> Result<ConnectorProfileDto, (axum::http::StatusCode, String)> {
     let row = sqlx::query_as::<_, ConnectorRow>(
-        r#"SELECT organisation, bio, speciality, country, connector_tier, ipfs_cid, enrichment_credits, website, linkedin_url
+        r#"SELECT organisation, bio, speciality, country, ipfs_cid, enrichment_credits, website, linkedin_url
              FROM connector_profiles WHERE user_id = $1"#,
     )
     .bind(user_id)
     .fetch_optional(&state.db)
     .await
     .map_err(internal)?;
+    let plan = connector_plan(state, user_id).await?;
 
     Ok(row
         .map(|r| ConnectorProfileDto {
@@ -352,7 +352,7 @@ async fn fetch_dto(
             bio: r.bio,
             speciality: r.speciality,
             country: r.country,
-            connector_tier: r.connector_tier,
+            connector_tier: Some(plan.clone()),
             ipfs_cid: r.ipfs_cid,
             enrichment_credits: r.enrichment_credits,
             website: r.website,
@@ -361,19 +361,27 @@ async fn fetch_dto(
         .unwrap_or_default())
 }
 
+/// A connector's plan, from their subscription like every other role:
+/// "paid" on Basic or Pro, else "free". The old connector_profiles.connector_tier
+/// column is no longer read: nothing sets it when someone pays.
+async fn connector_plan(
+    state: &AppState,
+    user_id: Uuid,
+) -> Result<String, (axum::http::StatusCode, String)> {
+    let paid = sqlx::query_scalar::<_, bool>("SELECT is_basic OR is_pro FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .unwrap_or(false);
+    Ok(if paid { "paid" } else { "free" }.to_string())
+}
+
 async fn connector_tier_and_active_count(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<(String, i64), (axum::http::StatusCode, String)> {
-    let tier = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT connector_tier FROM connector_profiles WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?
-    .flatten()
-    .unwrap_or_else(|| "free".to_string());
+    let tier = connector_plan(state, user_id).await?;
     let active_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM connector_network_contacts WHERE connector_user_id = $1 AND NOT is_archived",
     )
@@ -388,17 +396,7 @@ async fn require_connector_paid(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<(), (axum::http::StatusCode, String)> {
-    let tier = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT connector_tier FROM connector_profiles WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?
-    .flatten();
-    // Paid connector activation wrote 'paid'; older rows may
-    // say 'connector_basic'. Both mean a paying connector.
-    if !matches!(tier.as_deref(), Some("paid") | Some("connector_basic")) {
+    if connector_plan(state, user_id).await? != "paid" {
         return Err((
             axum::http::StatusCode::PAYMENT_REQUIRED,
             "Basic required".into(),
@@ -1683,15 +1681,7 @@ async fn ipfs_snapshot(
     Query(as_user): Query<AsUserQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
-    let tier = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT connector_tier FROM connector_profiles WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?
-    .flatten()
-    .unwrap_or_else(|| "free".to_string());
+    let tier = connector_plan(&state, user_id).await?;
     if tier == "free" {
         return Err((
             axum::http::StatusCode::PAYMENT_REQUIRED,

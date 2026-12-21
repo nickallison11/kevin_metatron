@@ -417,10 +417,9 @@ export function BrowseViews({
                   ))}
                 </div>
               )}
-              <div className="mt-auto flex items-center gap-2 border-t border-[var(--border)] pt-3.5">
-                {it.score && <span className="rounded-md bg-metatron-accent/15 px-2 py-1 font-mono text-[11px] text-[var(--accent-fg)]">{it.score}</span>}
-                <span className="flex-1" />
-                {actions?.(it)}
+              <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3.5">
+                {it.score && <span className="whitespace-nowrap rounded-md bg-metatron-accent/15 px-2 py-1 font-mono text-[11px] text-[var(--accent-fg)]">{it.score}</span>}
+                <span className="ml-auto">{actions?.(it)}</span>
               </div>
             </article>,
             i,

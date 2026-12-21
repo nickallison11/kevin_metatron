@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ChatGPTLogo, ClaudeLogo, GeminiLogo, GrokLogo } from "@/components/kevin/AppLogos";
-import { ConnectRow, RowPanel, listCard, rowBtn, rowBtnPrimary, sectionTitle } from "@/components/kevin/ConnectRow";
+import { ConnectRow, RowPanel, listCard, rowBtn, sectionTitle } from "@/components/kevin/ConnectRow";
 import { KevinChannelPicker } from "@/components/kevin/KevinChannelPicker";
 import { API_BASE, CONFIGURED_API, authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -171,7 +171,7 @@ export function ConnectKevin({ profileHref }: { profileHref: string }) {
                           type="button"
                           aria-expanded={isOpen}
                           onClick={() => setOpen(isOpen ? null : app.name)}
-                          className={isOpen ? rowBtn : rowBtnPrimary}
+                          className={rowBtn}
                         >
                           {isOpen ? "Close" : "Connect"}
                         </button>

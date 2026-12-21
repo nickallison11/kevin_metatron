@@ -243,7 +243,7 @@ export default function StartupDashboardPage() {
           {publicLink && <ShareProfileCard link={publicLink} company={company} />}
           {!paid && (
             <section className={`${card} p-[22px]`}>
-              <span className="text-[15px] font-semibold">Get more from Kevin with Basic</span>
+              <span className="font-serif text-[21px] leading-tight">Get more from Kevin with Basic</span>
               <span className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                 3 matches a week, the full Angel Score breakdown and deck upload.
               </span>

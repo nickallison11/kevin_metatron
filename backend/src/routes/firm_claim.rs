@@ -113,6 +113,7 @@ async fn entries_at(state: &AppState, role: &str, domains: &[String]) -> Result<
     let patterns: Vec<String> = domains.iter().map(|d| format!("%{d}%")).collect();
     let rows: Vec<Entry> = sqlx::query_as(&format!(
         "{ENTRY_SQL} WHERE role = $1 AND joined_user_id IS NULL
+           AND connector_user_id IN (SELECT id FROM users WHERE role = 'INTERMEDIARY')
            AND (website ILIKE ANY($2) OR email ILIKE ANY($2))
          LIMIT 50"
     ))

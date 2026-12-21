@@ -1069,7 +1069,9 @@ pub(crate) async fn generate_for(
         .await
         .map_err(internal)?;
 
-        // Connector network investors (metatron connect + all connectors)
+        // Connector network investors (metatron connect + all connectors).
+        // Only contacts owned by connector accounts: founders' and investors'
+        // own networks (My Network, 2026-12-21) never feed other people's matches.
         #[derive(sqlx::FromRow)]
         struct ContactCandidate {
             id: Uuid,
@@ -1084,6 +1086,7 @@ pub(crate) async fn generate_for(
             r#"SELECT id, name, firm_or_company, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
                  WHERE role = 'investor' AND is_archived = false
+                   AND connector_user_id IN (SELECT id FROM users WHERE role = 'INTERMEDIARY')
                    AND (email IS NULL OR LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions))
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
@@ -1289,6 +1292,7 @@ pub(crate) async fn generate_for(
             r#"SELECT id, name, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
                  WHERE role = 'founder' AND is_archived = false AND email IS NOT NULL
+                   AND connector_user_id IN (SELECT id FROM users WHERE role = 'INTERMEDIARY')
                    AND COALESCE(email_status, 'ok') NOT IN ('invalid', 'no_mail', 'bounced')
                    AND LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions)
                    AND CASE WHEN $2 THEN id IN (

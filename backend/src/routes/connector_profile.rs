@@ -52,6 +52,33 @@ async fn resolve_connector_user(
     Ok(authed.id)
 }
 
+/// My Network (contacts, import, enrichment, export) is open to founders,
+/// investors and connectors (2026-12-21); the rest of this router is
+/// connector-only.
+async fn resolve_network_user(
+    state: &AppState,
+    token: &str,
+    as_user: Option<Uuid>,
+) -> Result<Uuid, (axum::http::StatusCode, String)> {
+    let authed = require_user(state, token).await?;
+    if !matches!(authed.role.as_str(), "INTERMEDIARY" | "STARTUP" | "INVESTOR") && !authed.is_super_admin {
+        return Err((
+            axum::http::StatusCode::FORBIDDEN,
+            "wrong role for this resource".to_string(),
+        ));
+    }
+    if let Some(target) = as_user {
+        if !authed.is_super_admin {
+            return Err((
+                axum::http::StatusCode::FORBIDDEN,
+                "super admin required for as_user".to_string(),
+            ));
+        }
+        return Ok(target);
+    }
+    Ok(authed.id)
+}
+
 #[derive(sqlx::FromRow)]
 struct StatusCount {
     status: String,
@@ -102,6 +129,7 @@ pub fn router() -> Router<Arc<AppState>> {
             "/network/staging/:id",
             put(update_staged_contact).delete(delete_staged_contact),
         )
+        .route("/network/limits", get(network_limits))
         .route("/network", get(list_network).post(add_network_contact))
         .route(
             "/network/:id",
@@ -668,12 +696,37 @@ async fn generate_referral_code(
     Ok(Json(serde_json::json!({ "referral_code": code })))
 }
 
+/// The account's network limits, for any role: plan, contacts kept and
+/// allowed, enrichments left now (month's allowance plus bought credits).
+async fn network_limits(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+    Query(as_user): Query<AsUserQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
+    let (plan, contacts) = connector_tier_and_active_count(&state, user_id).await?;
+    let bought: i32 = sqlx::query_scalar("SELECT enrichment_credits FROM connector_profiles WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .unwrap_or(0);
+    let used = crate::contact_enrich::used_this_month(&state.db, user_id).await;
+    Ok(Json(serde_json::json!({
+        "plan": plan,
+        "contacts": contacts,
+        "contact_limit": crate::contact_enrich::contact_limit(&plan),
+        "enrichments_left": crate::contact_enrich::left(&plan, used, bought as i64),
+        "enrichments_monthly": crate::contact_enrich::monthly_enrichments(&plan),
+    })))
+}
+
 async fn list_network(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Query(as_user): Query<AsUserQuery>,
 ) -> Result<Json<Vec<NetworkContactRow>>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let rows = sqlx::query_as::<_, NetworkContactRow>(
         r#"SELECT id, role, name, email, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes,
                     invited_at, joined_user_id, created_at
@@ -694,7 +747,7 @@ async fn add_network_contact(
     Query(as_user): Query<AsUserQuery>,
     Json(body): Json<NetworkContactDto>,
 ) -> Result<Json<NetworkContactRow>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let (tier, active_count) = connector_tier_and_active_count(&state, user_id).await?;
     if active_count >= crate::contact_enrich::contact_limit(&tier) {
         return Err(contact_limit_reached(&tier));
@@ -760,7 +813,7 @@ async fn update_network_contact(
     Path(contact_id): Path<Uuid>,
     Json(body): Json<NetworkContactDto>,
 ) -> Result<Json<NetworkContactRow>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     if body.name.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "name is required".into()));
     }
@@ -823,7 +876,7 @@ async fn delete_network_contact(
     Query(as_user): Query<AsUserQuery>,
     Path(contact_id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     sqlx::query("DELETE FROM connector_network_contacts WHERE id=$1 AND connector_user_id=$2")
         .bind(contact_id)
         .bind(user_id)
@@ -839,7 +892,7 @@ async fn archive_network_contact(
     Query(as_user): Query<AsUserQuery>,
     Path(contact_id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     sqlx::query(
         "UPDATE connector_network_contacts SET is_archived=true WHERE id=$1 AND connector_user_id=$2",
     )
@@ -862,7 +915,7 @@ async fn import_network_csv(
     Query(as_user): Query<AsUserQuery>,
     Json(body): Json<CsvImportBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let (tier, mut active_count) = connector_tier_and_active_count(&state, user_id).await?;
     let (mut imported, mut skipped) = (0u32, 0u32);
     for line in body.csv.lines().skip(1) {
@@ -966,7 +1019,7 @@ async fn batch_import_network(
     Query(as_user): Query<AsUserQuery>,
     Json(body): Json<BatchImportBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let (mut imported, mut skipped) = (0u32, 0u32);
     for contact in body.contacts {
         if contact.name.trim().is_empty()
@@ -1023,7 +1076,7 @@ async fn stage_contacts(
     Query(as_user): Query<AsUserQuery>,
     Json(body): Json<StageBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let mut staged = 0u32;
     for c in body.contacts {
         if c.name.trim().is_empty() || (c.role != "investor" && c.role != "founder") {
@@ -1053,7 +1106,7 @@ async fn list_staging(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Query(params): Query<StagingQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), params.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), params.as_user).await?;
     let per_page = params.per_page.unwrap_or(50).clamp(1, 200);
     let page = params.page.unwrap_or(0).max(0);
     let offset = page * per_page;
@@ -1124,7 +1177,7 @@ async fn clear_staging(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Query(as_user): Query<AsUserQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let result = sqlx::query("DELETE FROM connector_network_staging WHERE connector_user_id=$1")
         .bind(user_id)
         .execute(&state.db)
@@ -1139,7 +1192,7 @@ async fn delete_staged_contact(
     Query(as_user): Query<AsUserQuery>,
     Path(staging_id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     sqlx::query("DELETE FROM connector_network_staging WHERE id=$1 AND connector_user_id=$2")
         .bind(staging_id)
         .bind(user_id)
@@ -1156,7 +1209,7 @@ async fn update_staged_contact(
     Path(staging_id): Path<Uuid>,
     Json(body): Json<UpdateStagedDto>,
 ) -> Result<Json<StagedContactRow>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let row = sqlx::query_as::<_, StagedContactRow>(
         r#"UPDATE connector_network_staging SET
                  contact_name=$1, email=$2, linkedin_url=$3, website=$4,
@@ -1201,7 +1254,7 @@ async fn enrich_staged_contacts(
     let authed = require_user(&state, bearer.token()).await?;
     let user_id = if authed.is_super_admin {
         as_user.as_user.unwrap_or(authed.id)
-    } else if authed.role == "INTERMEDIARY" {
+    } else if matches!(authed.role.as_str(), "INTERMEDIARY" | "STARTUP" | "INVESTOR") {
         authed.id
     } else {
         return Err((
@@ -1211,6 +1264,18 @@ async fn enrich_staged_contacts(
     };
     let byok = authed.custom_ai_api_key;
 
+    let network_path = match sqlx::query_scalar::<_, String>("SELECT role FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("STARTUP") => "/startup/network",
+        Some("INVESTOR") => "/investor/network",
+        _ => "/connector/network",
+    };
     let user_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
         .bind(user_id)
         .fetch_optional(&state.db)
@@ -1357,7 +1422,7 @@ async fn enrich_staged_contacts(
                         "to": to_email,
                         "subject": format!("{} contacts enriched and ready to import — metatron", enriched_count),
                         "html": crate::email::localize_links(&format!(
-                            r#"<div style="background:#f6f4ef;color:#15151a;font-family:'Geist',Arial,Helvetica,sans-serif;padding:40px;max-width:560px;margin:0 auto;border-radius:12px;"><img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="margin-bottom:32px;" /><h1 style="font-size:22px;font-weight:600;margin-bottom:16px;">Your contacts are ready.</h1><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:16px;">Kevin has finished enriching <strong style="color:#15151a;">{}</strong> contacts with web research.</p><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:32px;">Head back to your <a href="https://kevin.metatron.id/connector/network" style="color:#5a4ad4;text-decoration:none;">network page</a> to review and import them into your network.</p><hr style="border:none;border-top:1px solid #e3dfd6;margin:32px 0;" /><p style="color:#66656e;font-size:13px;">metatron — Eliminating information asymmetry between founders and capital, globally.</p></div>"#,
+                            r#"<div style="background:#f6f4ef;color:#15151a;font-family:'Geist',Arial,Helvetica,sans-serif;padding:40px;max-width:560px;margin:0 auto;border-radius:12px;"><img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="margin-bottom:32px;" /><h1 style="font-size:22px;font-weight:600;margin-bottom:16px;">Your contacts are ready.</h1><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:16px;">Kevin has finished enriching <strong style="color:#15151a;">{}</strong> contacts with web research.</p><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:32px;">Head back to your <a href="https://kevin.metatron.id{network_path}" style="color:#5a4ad4;text-decoration:none;">network page</a> to review and import them into your network.</p><hr style="border:none;border-top:1px solid #e3dfd6;margin:32px 0;" /><p style="color:#66656e;font-size:13px;">metatron — Eliminating information asymmetry between founders and capital, globally.</p></div>"#,
                             enriched_count
                         )),
                     }))
@@ -1376,7 +1441,7 @@ async fn import_from_staging(
     Query(as_user): Query<AsUserQuery>,
     Json(body): Json<ImportStagingBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let (tier, mut active_count) = connector_tier_and_active_count(&state, user_id).await?;
 
     let rows: Vec<StagedContactRow> = if let Some(ids) = &body.ids {
@@ -1752,7 +1817,7 @@ async fn export_network(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Query(as_user): Query<AsUserQuery>,
 ) -> Result<Json<Vec<NetworkExportRow>>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
+    let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let rows = sqlx::query_as::<_, NetworkExportRow>(
         r#"SELECT id, role, name, email, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes, created_at
              FROM connector_network_contacts

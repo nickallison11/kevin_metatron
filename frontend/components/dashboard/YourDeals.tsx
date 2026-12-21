@@ -1,13 +1,11 @@
 "use client";
 
-// Every intro in three columns (requested, connected, closed), on both the
-// investor and the founder dashboard. One row per person. Hidden until there
+// Every intro in one list, requested first, then connected, then closed, with
+// a status chip per row; on both the investor and the founder dashboard. One row per person. Hidden until there
 // is at least one intro.
 
 import Link from "next/link";
 import { LogoTile } from "@/components/LogoTile";
-
-const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
 
 function ago(iso: string): string {
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
@@ -77,47 +75,62 @@ export function YourDeals({
   otherSide: string;
 }) {
   if (!deals || deals.length === 0) return null;
+  const order = { requested: 0, connected: 1, closed: 2 } as const;
+  const rows = [...deals].sort(
+    (a, b) => order[column(a)] - order[column(b)] || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+  );
+  const count = (c: keyof typeof order) => deals.filter((d) => column(d) === c).length;
+  const summary = (
+    [
+      ["requested", "requested"],
+      ["connected", "connected"],
+      ["closed", "closed"],
+    ] as const
+  )
+    .map(([c, label]) => [count(c), label] as const)
+    .filter(([n]) => n > 0)
+    .map(([n, label]) => `${n} ${label}`)
+    .join(" · ");
+  const chip: Record<keyof typeof order, [string, string]> = {
+    requested: ["Requested", "bg-[var(--overlay-6)] text-[var(--text-muted)]"],
+    connected: ["Connected", "bg-[var(--good-bg)] text-[var(--good)]"],
+    closed: ["Closed", "bg-[var(--overlay-6)] text-[var(--text-muted)]"],
+  };
   return (
-  <section id="deals" className="flex scroll-mt-6 flex-col gap-3">
-    <h2 className="text-base font-semibold">{title}</h2>
-    {(
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {(
-          [
-            ["requested", "Intro requested"],
-            ["connected", "Connected"],
-            ["closed", "Closed"],
-          ] as const
-        ).map(([col, title]) => {
-          const rows = deals.filter((d) => column(d) === col);
-          return (
-            <div key={col} className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--overlay-3)] p-3">
-              <span className={eyebrow}>
-                {title} · {rows.length}
-              </span>
-              {rows.map((d) => {
-                const nm = d.name || "Startup";
-                return (
-                  <div key={d.id} className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
-                    <LogoTile name={nm} url={d.logo_url} size={36} />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      {d.other_user_id ? (
-                        <Link href={`${base}${d.other_user_id}`} className="truncate text-sm font-semibold text-[var(--text)] hover:underline">
-                          {nm}
-                        </Link>
-                      ) : (
-                        <span className="truncate text-sm font-semibold text-[var(--text)]">{nm}</span>
-                      )}
-                      <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>{dealNote(d, otherSide)}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
+    <section
+      className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <span className="text-[13px] text-[var(--text-muted)]">{summary}</span>
       </div>
-    )}
-  </section>
+      {rows.map((d) => {
+        const col = column(d);
+        const nm = d.name || "Startup";
+        const [chipLabel, chipClass] = chip[col];
+        const inner = (
+          <>
+            <LogoTile name={nm} url={d.logo_url} size={36} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate font-serif text-[19px] leading-tight text-[var(--text)]">{nm}</span>
+              <span className={`truncate text-xs ${col === "closed" && d.outcome === "investing" ? "text-[var(--good)]" : "text-[var(--text-muted)]"}`}>
+                {dealNote(d, otherSide)}
+              </span>
+            </div>
+            <span className={`shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] ${chipClass}`}>{chipLabel}</span>
+          </>
+        );
+        const rowClass = "flex min-h-14 items-center gap-3 border-t border-[var(--border)] py-2.5";
+        return d.other_user_id ? (
+          <Link key={d.id} href={`${base}${d.other_user_id}`} className={`${rowClass} -mx-2 rounded-lg px-2 hover:bg-[var(--overlay-3)]`}>
+            {inner}
+          </Link>
+        ) : (
+          <div key={d.id} className={rowClass}>
+            {inner}
+          </div>
+        );
+      })}
+    </section>
   );
 }

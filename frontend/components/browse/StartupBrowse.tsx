@@ -111,7 +111,7 @@ export function StartupBrowse({
             <button
               type="button"
               onClick={it.onOpen}
-              className="min-h-10 rounded-[10px] bg-metatron-accent px-3.5 text-[13px] font-semibold text-white hover:bg-metatron-accent-hover"
+              className="min-h-10 whitespace-nowrap rounded-[10px] bg-metatron-accent px-3.5 text-[13px] font-semibold text-white hover:bg-metatron-accent-hover"
             >
               Introduce us
             </button>

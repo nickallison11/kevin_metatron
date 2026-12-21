@@ -2566,41 +2566,41 @@ async fn run_kevin_tool(
                 let html = format!(r#"<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap');</style>
+<style>@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono&family=Instrument+Serif&display=swap');</style>
 </head>
-<body style="background:#0a0a0f;margin:0;padding:0;font-family:'DM Sans',system-ui,sans-serif">
+<body style="background:#f6f4ef;margin:0;padding:0;font-family:'Geist',Arial,Helvetica,sans-serif">
   <div style="max-width:560px;margin:0 auto;padding:40px 20px">
     <div style="text-align:center;margin-bottom:32px">
       <img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="display:block;margin:0 auto">
     </div>
-    <h1 style="color:#e8e8ed;font-size:24px;font-weight:600;text-align:center;margin:0 0 4px">Pitch deck ready</h1>
-    <p style="color:#8888a0;font-size:14px;text-align:center;margin:0 0 28px">Requested by Kevin on your behalf</p>
-    <div style="background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:24px;margin-bottom:16px">
-      <p style="color:#e8e8ed;font-size:18px;font-weight:600;margin:0 0 4px">{}</p>
+    <h1 style="color:#15151a;font-family:&#39;Instrument Serif&#39;,Georgia,&#39;Times New Roman&#39;,serif;font-size:32px;font-weight:400;text-align:center;margin:0 0 4px">Pitch deck ready</h1>
+    <p style="color:#66656e;font-size:14px;text-align:center;margin:0 0 28px">Requested by Kevin on your behalf</p>
+    <div style="background:#ffffff;border:1px solid #e3dfd6;border-radius:16px;padding:24px;margin-bottom:16px">
+      <p style="color:#15151a;font-size:18px;font-weight:600;margin:0 0 4px">{}</p>
       {}
       {}
       {}
       <a href="{}"
-         style="display:inline-block;background:#6c5ce7;color:#fff;border-radius:8px;padding:12px 24px;font-size:14px;font-weight:600;text-decoration:none;margin-top:8px">
+         style="display:inline-block;background:#5a4ad4;color:#fff;border-radius:999px;padding:12px 24px;font-size:14px;font-weight:600;text-decoration:none;margin-top:8px">
         View pitch deck
       </a>
     </div>
-    <p style="color:#8888a0;font-size:12px;text-align:center;margin:24px 0 0;line-height:1.6">
+    <p style="color:#66656e;font-size:12px;text-align:center;margin:24px 0 0;line-height:1.6">
       — The metatron team &nbsp;·&nbsp;
-      <a href="https://kevin.metatron.id" style="color:#6c5ce7;text-decoration:none">kevin.metatron.id</a>
+      <a href="https://kevin.metatron.id" style="color:#5a4ad4;text-decoration:none">kevin.metatron.id</a>
     </p>
   </div>
 </body>
 </html>"#,
                     pd.title,
                     if sector_stage.is_empty() { String::new() } else {
-                        format!(r#"<p style="color:#6c5ce7;font-size:12px;font-family:monospace;margin:0 0 12px">{}</p>"#, sector_stage)
+                        format!(r#"<p style="color:#5a4ad4;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;margin:0 0 12px">{}</p>"#, sector_stage)
                     },
                     pd.one_liner.as_deref().map(|s| format!(
-                        r#"<p style="color:#c0c0d0;font-size:14px;line-height:1.6;margin:0 0 12px">{}</p>"#, s
+                        r#"<p style="color:#3d3c45;font-size:14px;line-height:1.6;margin:0 0 12px">{}</p>"#, s
                     )).unwrap_or_default(),
                     pd.funding_ask.as_deref().map(|s| format!(
-                        r#"<p style="color:#8888a0;font-size:13px;font-family:monospace;margin:0 0 16px">Raising: {}</p>"#, s
+                        r#"<p style="color:#66656e;font-size:13px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;margin:0 0 16px">Raising: {}</p>"#, s
                     )).unwrap_or_default(),
                     deck_url,
                 );

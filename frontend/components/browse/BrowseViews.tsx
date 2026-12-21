@@ -304,7 +304,7 @@ export function BrowseViews({
               <LogoTile name={it.name} url={it.logoUrl} size={44} />
               <div className="flex min-w-0 flex-col gap-0.5">
                 <div className="flex min-w-0 items-baseline gap-2">
-                  <Name item={it} className="truncate text-[15px] font-semibold text-[var(--text)]" />
+                  <Name item={it} className="truncate font-serif text-[19px] font-normal leading-tight text-[var(--text)]" />
                   {it.place && <span className="shrink-0 text-[13px] text-[var(--text-muted)]">{it.place}</span>}
                 </div>
                 <span className="truncate text-[13px] text-[var(--text-muted)]">{it.text || it.chips.join(", ") || "\u00a0"}</span>
@@ -379,7 +379,7 @@ export function BrowseViews({
                     <div key={it.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3.5">
                       <LogoTile name={it.name} url={it.logoUrl} size={42} />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <Name item={it} className="truncate text-[15px] font-semibold text-[var(--text)]" />
+                        <Name item={it} className="truncate font-serif text-[19px] font-normal leading-tight text-[var(--text)]" />
                         <span className="truncate text-xs text-[var(--text-muted)]">{[it.place, it.chips[0], it.score].filter(Boolean).join(" · ")}</span>
                       </div>
                       <FitBadge fit={fitOf(it)} />
@@ -402,7 +402,7 @@ export function BrowseViews({
               <div className="flex items-start gap-3">
                 <LogoTile name={it.name} url={it.logoUrl} size={48} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <Name item={it} className="truncate text-[17px] font-semibold text-[var(--text)]" />
+                  <Name item={it} className="truncate font-serif text-[21px] font-normal leading-tight text-[var(--text)]" />
                   {it.place && <span className="text-[13px] text-[var(--text-muted)]">{it.place}</span>}
                 </div>
                 <FitBadge fit={fitOf(it)} big />
@@ -417,10 +417,9 @@ export function BrowseViews({
                   ))}
                 </div>
               )}
-              <div className="mt-auto flex items-center gap-2 border-t border-[var(--border)] pt-3.5">
-                {it.score && <span className="rounded-md bg-metatron-accent/15 px-2 py-1 font-mono text-[11px] text-[var(--accent-fg)]">{it.score}</span>}
-                <span className="flex-1" />
-                {actions?.(it)}
+              <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3.5">
+                {it.score && <span className="whitespace-nowrap rounded-md bg-metatron-accent/15 px-2 py-1 font-mono text-[11px] text-[var(--accent-fg)]">{it.score}</span>}
+                <span className="ml-auto">{actions?.(it)}</span>
               </div>
             </article>,
             i,

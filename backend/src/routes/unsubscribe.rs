@@ -165,10 +165,10 @@ async fn unsubscribe_post(
 const CONTACT_CONFIRM_HTML: &str = r#"<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stop introductions — metatron</title>
-<style>body{font-family:'DM Sans',system-ui,sans-serif;background:#0a0a0f;color:#e8e8ed;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
-.card{background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:40px;max-width:440px;text-align:center}
-h1{font-size:1.4rem;margin-bottom:12px}p{color:#8888a0;line-height:1.6}
-button{background:#6c5ce7;color:#fff;border:0;border-radius:12px;padding:10px 18px;font:600 14px 'DM Sans',system-ui,sans-serif;cursor:pointer}</style></head>
+<style>body{font-family:'Geist',Arial,Helvetica,sans-serif;background:#f6f4ef;color:#15151a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#ffffff;border:1px solid #e3dfd6;border-radius:12px;padding:40px;max-width:440px;text-align:center}
+h1{font-size:1.4rem;margin-bottom:12px}p{color:#66656e;line-height:1.6}
+button{background:#5a4ad4;color:#fff;border:0;border-radius:12px;padding:10px 18px;font:600 14px 'Geist',Arial,Helvetica,sans-serif;cursor:pointer}</style></head>
 <body><div class="card"><h1>Stop introductions from Kevin?</h1>
 <p>Kevin won't contact you again or suggest you to founders.</p>
 <form method="post" action="?token={token}"><button type="submit">Don't contact me again</button></form>
@@ -177,9 +177,9 @@ button{background:#6c5ce7;color:#fff;border:0;border-radius:12px;padding:10px 18
 const CONTACT_DONE_HTML: &str = r#"<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Done — metatron</title>
-<style>body{font-family:'DM Sans',system-ui,sans-serif;background:#0a0a0f;color:#e8e8ed;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
-.card{background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:40px;max-width:440px;text-align:center}
-h1{font-size:1.4rem;margin-bottom:12px}p{color:#8888a0;line-height:1.6}</style></head>
+<style>body{font-family:'Geist',Arial,Helvetica,sans-serif;background:#f6f4ef;color:#15151a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#ffffff;border:1px solid #e3dfd6;border-radius:12px;padding:40px;max-width:440px;text-align:center}
+h1{font-size:1.4rem;margin-bottom:12px}p{color:#66656e;line-height:1.6}</style></head>
 <body><div class="card"><h1>Done</h1>
 <p>Kevin won't contact you again. To have your details deleted too, email hello@metatron.id.</p>
 </div></body></html>"#;
@@ -187,9 +187,9 @@ h1{font-size:1.4rem;margin-bottom:12px}p{color:#8888a0;line-height:1.6}</style><
 const UNSUBSCRIBED_HTML: &str = r#"<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unsubscribed — metatron</title>
-<style>body{font-family:'DM Sans',system-ui,sans-serif;background:#0a0a0f;color:#e8e8ed;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
-.card{background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:40px;max-width:440px;text-align:center}
-h1{font-size:1.4rem;margin-bottom:12px}p{color:#8888a0;line-height:1.6}</style></head>
+<style>body{font-family:'Geist',Arial,Helvetica,sans-serif;background:#f6f4ef;color:#15151a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#ffffff;border:1px solid #e3dfd6;border-radius:12px;padding:40px;max-width:440px;text-align:center}
+h1{font-size:1.4rem;margin-bottom:12px}p{color:#66656e;line-height:1.6}</style></head>
 <body><div class="card"><h1>You've been unsubscribed</h1>
 <p>You will no longer receive weekly match emails from metatron. You can re-enable them anytime in your dashboard settings.</p>
 </div></body></html>"#;

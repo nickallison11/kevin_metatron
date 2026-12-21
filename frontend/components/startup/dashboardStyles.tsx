@@ -35,7 +35,7 @@ export function ScoreBar({
   const fill = tone === "warn" ? "bg-[var(--warn)]" : tone === "star" ? "bg-[var(--star)]" : "bg-metatron-accent";
   return (
     <div className="flex items-center gap-2.5">
-      <span className="w-16 shrink-0 font-mono text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{label}</span>
+      <span className="w-[76px] shrink-0 font-mono text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{label}</span>
       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--overlay-8)]">
         <div className={`h-1.5 rounded-full ${fill}`} style={{ width: `${pct}%` }} />
       </div>

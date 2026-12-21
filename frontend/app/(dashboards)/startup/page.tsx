@@ -130,11 +130,6 @@ export default function StartupDashboardPage() {
               {name ? `, ${name}` : ""}
             </h1>
           </div>
-          {me && (
-            <span className="rounded-full border border-[var(--overlay-12)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-              {me.is_pro ? "Pro plan" : me.is_basic ? "Basic plan" : "Free plan"}
-            </span>
-          )}
         </header>
 
         <FirmClaimCard token={token} />
@@ -248,7 +243,7 @@ export default function StartupDashboardPage() {
           {publicLink && <ShareProfileCard link={publicLink} company={company} />}
           {!paid && (
             <section className={`${card} p-[22px]`}>
-              <span className="text-[15px] font-semibold">Get more from Kevin with Basic</span>
+              <span className="font-serif text-[21px] leading-tight">Get more from Kevin with Basic</span>
               <span className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                 3 matches a week, the full Angel Score breakdown and deck upload.
               </span>
@@ -265,7 +260,7 @@ export default function StartupDashboardPage() {
               <h2 className="text-base font-semibold">Top investor matches</h2>
               <span className="text-[13px] text-[var(--text-muted)]">
                 {!me ? "" : paid ? `${newThisWeek} new this week · ` : "1 new match a week on Free · "}
-                <Link href="/startup/investors?mine=1" className="text-[var(--accent-fg)] hover:underline">
+                <Link href="/startup/investors?mine=1" className="-my-3 inline-block py-3 text-[var(--accent-fg)] hover:underline">
                   See all
                 </Link>
               </span>

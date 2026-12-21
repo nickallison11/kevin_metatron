@@ -504,9 +504,9 @@ async fn check_signup_details(
 
 async fn send_signup_code(state: &AppState, email_addr: &str, code: &str) {
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Here's your code to finish signing up to metatron:</p>
-<p style="margin:0 0 16px 0;font-size:28px;font-weight:700;letter-spacing:6px;color:#e8e8ed;">{code}</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">Enter it on the sign-up page. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Here's your code to finish signing up to metatron:</p>
+<p style="margin:0 0 16px 0;font-family:&#39;Geist Mono&#39;,ui-monospace,Menlo,monospace;font-size:32px;font-weight:600;letter-spacing:8px;color:#15151a;">{code}</p>
+<p style="margin:0;font-size:13px;color:#66656e;">Enter it on the sign-up page. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
     );
     email::send_email(
         &state.http_client,
@@ -514,7 +514,7 @@ async fn send_signup_code(state: &AppState, email_addr: &str, code: &str) {
         &state.account_email_from,
         email_addr,
         &format!("Your metatron code: {code}"),
-        &html,
+        &crate::email::shell_html("Finish signing up", &html),
     )
     .await;
 }
@@ -1392,9 +1392,9 @@ async fn change_email(
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()))?;
 
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Here's your code to confirm this as your new metatron email:</p>
-<p style="margin:0 0 16px 0;font-size:28px;font-weight:700;letter-spacing:6px;color:#e8e8ed;">{code}</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">Enter it in Settings. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Here's your code to confirm this as your new metatron email:</p>
+<p style="margin:0 0 16px 0;font-family:&#39;Geist Mono&#39;,ui-monospace,Menlo,monospace;font-size:32px;font-weight:600;letter-spacing:8px;color:#15151a;">{code}</p>
+<p style="margin:0;font-size:13px;color:#66656e;">Enter it in Settings. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
     );
     email::send_email(
         &state.http_client,
@@ -1402,7 +1402,7 @@ async fn change_email(
         &state.account_email_from,
         &new_email,
         &format!("Your metatron code: {code}"),
-        &html,
+        &crate::email::shell_html("Confirm your new email", &html),
     )
     .await;
 

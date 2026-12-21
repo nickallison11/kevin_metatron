@@ -33,6 +33,7 @@ export default function AngelScoreCard({ token }: { token: string }) {
   const [score, setScore] = useState<AngelScore | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showReasoning, setShowReasoning] = useState(false);
 
   const load = useCallback(async (): Promise<AngelScore | null> => {
     const res = await fetch(`${API_BASE}/angel-score`, { headers: authJsonHeaders(token) });
@@ -98,12 +99,25 @@ export default function AngelScoreCard({ token }: { token: string }) {
           {weakest && (
             <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
               {weakest.label} is holding you back.{" "}
-              <Link href="/startup/profile" className="text-[var(--accent-fg)] hover:underline">
+              <Link href="/startup/profile" className="-my-3 inline-block py-3 text-[var(--accent-fg)] hover:underline">
                 Improve it
               </Link>
             </p>
           )}
-          {score?.reasoning && <p className="text-xs leading-relaxed text-[var(--text-muted)]">{score.reasoning}</p>}
+          {score?.reasoning && (
+            <div className="flex flex-col items-start gap-1">
+              <p className={`text-xs leading-relaxed text-[var(--text-muted)] ${showReasoning ? "" : "line-clamp-3"}`}>{score.reasoning}</p>
+              {score.reasoning.length > 140 && (
+                <button
+                  type="button"
+                  onClick={() => setShowReasoning((v) => !v)}
+                  className="-my-2 py-2 text-xs font-medium text-[var(--accent-fg)] hover:underline"
+                >
+                  {showReasoning ? "Less" : "More"}
+                </button>
+              )}
+            </div>
+          )}
         </>
       ) : score ? (
         <p className="flex items-start gap-2 text-[13px] leading-relaxed text-[var(--text-muted)]">

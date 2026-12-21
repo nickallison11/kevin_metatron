@@ -491,7 +491,7 @@ async fn low_email(state: &AppState, p: &Provider, left: f64, reminder: bool) {
         _ => "Read from the provider.",
     };
     let html = format!(
-        "<p>{} is down to <strong>{}</strong> {what}, under your warning limit of {}.</p><p><a href=\"{}\">Top up</a>. Once the receipt reaches Kevin the console updates by itself.</p><p style=\"color:#8888a0;font-size:13px;\">{basis} You'll get a reminder every 24 hours until it's back above the limit.</p>",
+        "<p>{} is down to <strong>{}</strong> {what}, under your warning limit of {}.</p><p><a href=\"{}\">Top up</a>. Once the receipt reaches Kevin the console updates by itself.</p><p style=\"color:#66656e;font-size:13px;\">{basis} You'll get a reminder every 24 hours until it's back above the limit.</p>",
         label(&p.provider),
         fmt_amount(p, left),
         fmt_amount(p, p.warn_at),

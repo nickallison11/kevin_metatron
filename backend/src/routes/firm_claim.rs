@@ -279,9 +279,9 @@ async fn send_code(
     let to = crate::routes::kevin_matches::intro_test_email().unwrap_or_else(|| work.clone());
     let firm = e.display();
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Here's your code to confirm you're at {firm} on metatron:</p>
-<p style="margin:0 0 16px 0;font-size:28px;font-weight:700;letter-spacing:6px;color:#e8e8ed;">{code}</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">It expires in {CODE_MINUTES} minutes. If you didn't ask for it, you can ignore this email.</p>"#
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Here's your code to confirm you're at {firm} on metatron:</p>
+<p style="margin:0 0 16px 0;font-family:&#39;Geist Mono&#39;,ui-monospace,Menlo,monospace;font-size:32px;font-weight:600;letter-spacing:8px;color:#15151a;">{code}</p>
+<p style="margin:0;font-size:13px;color:#66656e;">It expires in {CODE_MINUTES} minutes. If you didn't ask for it, you can ignore this email.</p>"#
     );
     email::send_email(
         &state.http_client,
@@ -289,7 +289,7 @@ async fn send_code(
         &state.account_email_from,
         &to,
         &format!("Your metatron code: {code}"),
-        &html,
+        &crate::email::shell_html("Confirm your firm", &html),
     )
     .await;
     Ok(Json(json!({"ok": true})))

@@ -433,7 +433,7 @@ async fn notify_reviewer(state: &AppState, id: Uuid, p: &Parsed, category: &str,
 <p>{summary}</p>
 <p><strong>Kevin's draft</strong></p>
 <pre style="white-space:pre-wrap;font-family:inherit;background:#f4f4f5;padding:12px;border-radius:8px">{draft}</pre>
-<p><a href="{link}" style="display:inline-block;background:#6c5ce7;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Review and send</a></p>
+<p><a href="{link}" style="display:inline-block;background:#5a4ad4;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Review and send</a></p>
 <p style="color:#888;font-size:12px">The original is in your inbox. Reply there yourself if you'd rather write it.</p>"#,
         cat = esc(&capitalise(category)),
         subject = esc(&p.subject),

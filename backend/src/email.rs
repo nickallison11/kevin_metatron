@@ -445,18 +445,20 @@ pub async fn send_plaintext_email(
     }
 }
 
-fn shell_html(title: &str, body: &str) -> String {
+/// The shared light email layout: logo, serif title, white card, footer.
+pub fn shell_html(title: &str, body: &str) -> String {
     format!(
         r#"
-<div style="margin:0;padding:0;background:#0a0a0f;color:#e8e8ed;font-family:'DM Sans',Arial,sans-serif;">
+<style>@import url(https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono&family=Instrument+Serif&display=swap);</style>
+<div style="margin:0;padding:0;background:#f6f4ef;color:#15151a;font-family:'Geist',Arial,Helvetica,sans-serif;">
   <div style="max-width:620px;margin:0 auto;padding:28px 20px;">
-    <div style="background:#16161f;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:24px;">
+    <div style="background:#ffffff;border:1px solid #e3dfd6;border-radius:16px;padding:24px;">
       <div style="margin-bottom:18px;">
         <img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="display:block;height:42px;width:auto;" />
       </div>
-      <h1 style="margin:0 0 12px 0;font-size:22px;line-height:1.2;color:#e8e8ed;">{title}</h1>
+      <h1 style="margin:0 0 14px 0;font-family:&#39;Instrument Serif&#39;,Georgia,&#39;Times New Roman&#39;,serif;font-size:30px;font-weight:400;line-height:1.15;color:#15151a;">{title}</h1>
       {body}
-      <p style="margin:18px 0 0 0;font-size:12px;color:#8888a0;">Questions? Reply to this email. - The metatron team</p>
+      <p style="margin:18px 0 0 0;font-size:12px;color:#66656e;">Questions? Reply to this email. - The metatron team</p>
     </div>
   </div>
 </div>
@@ -480,7 +482,7 @@ pub fn high_value_match_html(
     let reasoning_html = reasoning
         .map(|r| {
             format!(
-                r#"<p style="margin:0 0 16px 0;color:#8888a0;font-size:14px;line-height:1.5;">{}</p>"#,
+                r#"<p style="margin:0 0 16px 0;color:#66656e;font-size:14px;line-height:1.5;">{}</p>"#,
                 esc(r)
             )
         })
@@ -488,10 +490,10 @@ pub fn high_value_match_html(
     shell_html(
         "Kevin found a strong match for you",
         &format!(
-            r#"<p style="margin:0 0 10px 0;font-size:16px;color:#e8e8ed;">{}</p>
-<p style="margin:0 0 16px 0;"><span style="display:inline-block;background:rgba(108,92,231,0.2);color:#6c5ce7;font-family:'JetBrains Mono',monospace;font-size:13px;padding:4px 10px;border-radius:6px;">{}% fit</span></p>
+            r#"<p style="margin:0 0 10px 0;font-size:16px;color:#15151a;">{}</p>
+<p style="margin:0 0 16px 0;"><span style="display:inline-block;background:rgba(90,74,212,0.10);color:#5a4ad4;font-family:'Geist Mono',ui-monospace,Menlo,monospace;font-size:13px;padding:4px 10px;border-radius:6px;">{}% fit</span></p>
 {}
-<p style="margin:0;"><a href="{}" style="color:#6c5ce7;">View it on metatron &rarr;</a></p>"#,
+<p style="margin:0;"><a href="{}" style="color:#5a4ad4;">View it on metatron &rarr;</a></p>"#,
             esc(match_label),
             score,
             reasoning_html,
@@ -518,15 +520,15 @@ pub fn founder_invite_signup_notification_html(
     shell_html(
         "Invite signup",
         &format!(
-            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">Someone signed up using an invite link.</p>
-<table style="font-size:14px;color:#e8e8ed;line-height:1.7;border-collapse:collapse;">
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;white-space:nowrap;">Email</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Role</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Invite</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Time (UTC)</td><td>{}</td></tr>
+            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Someone signed up using an invite link.</p>
+<table style="font-size:14px;color:#15151a;line-height:1.7;border-collapse:collapse;">
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;white-space:nowrap;">Email</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Role</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Invite</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Time (UTC)</td><td>{}</td></tr>
 </table>
 <p style="margin:18px 0 0 0;font-size:14px;">
-  <a href="{}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;">View profile in admin →</a>
+  <a href="{}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;">View profile in admin →</a>
 </p>"#,
             esc(signup_email),
             esc(role_display),
@@ -551,11 +553,11 @@ pub fn waitlist_confirmation_html(name: &str, startup_name: &str, tier: &str) ->
     shell_html(
         "You're on the list",
         &format!(
-            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">Hi {},</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">Thanks for joining the metatron waitlist for <strong>{}</strong>.</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">We've recorded your interest in <strong>{}</strong>. We'll email you when it's your turn to get access.</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">In the meantime, you can explore <a href="https://metatron.id" style="color:#6c5ce7;text-decoration:none;">metatron.id</a> and follow updates from the team.</p>
-<p style="margin:0 0 0 0;font-size:14px;color:#e8e8ed;">— metatron</p>"#,
+            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Hi {},</p>
+<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Thanks for joining the metatron waitlist for <strong>{}</strong>.</p>
+<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">We've recorded your interest in <strong>{}</strong>. We'll email you when it's your turn to get access.</p>
+<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">In the meantime, you can explore <a href="https://metatron.id" style="color:#5a4ad4;text-decoration:none;">metatron.id</a> and follow updates from the team.</p>
+<p style="margin:0 0 0 0;font-size:14px;color:#15151a;">— metatron</p>"#,
             esc(name),
             esc(startup_name),
             esc(tier),
@@ -582,14 +584,14 @@ pub fn waitlist_admin_notification_html(
     shell_html(
         "New waitlist signup",
         &format!(
-            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#e8e8ed;">Someone submitted the landing waitlist form.</p>
-<table style="font-size:14px;color:#e8e8ed;line-height:1.7;border-collapse:collapse;">
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;white-space:nowrap;">Name</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Startup</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Email</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Tier</td><td>{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">User-Agent</td><td style="word-break:break-all;">{}</td></tr>
-<tr><td style="padding:6px 14px 6px 0;font-family:ui-monospace,monospace;color:#8888a0;vertical-align:top;">Referrer</td><td style="word-break:break-all;">{}</td></tr>
+            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Someone submitted the landing waitlist form.</p>
+<table style="font-size:14px;color:#15151a;line-height:1.7;border-collapse:collapse;">
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;white-space:nowrap;">Name</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Startup</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Email</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Tier</td><td>{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">User-Agent</td><td style="word-break:break-all;">{}</td></tr>
+<tr><td style="padding:6px 14px 6px 0;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;vertical-align:top;">Referrer</td><td style="word-break:break-all;">{}</td></tr>
 </table>"#,
             esc(name),
             esc(startup_name),
@@ -606,9 +608,9 @@ pub fn welcome_email_html(role: &str, weekly_matches: i64) -> String {
     let free = |items: [String; 4]| {
         format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your account is ready. On the free plan:</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your account is ready. On the free plan:</p>
 {}<p style="margin:0 0 0 0;">
-  <a href="https://kevin.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
+  <a href="https://kevin.metatron.id" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Open metatron</a>
 </p>
 "#,
             bullet_list_html(&items)
@@ -648,7 +650,7 @@ pub fn welcome_email_html(role: &str, weekly_matches: i64) -> String {
 fn bullet_list_html(items: &[String]) -> String {
     let lis: String = items.iter().map(|i| format!("  <li>{i}</li>\n")).collect();
     format!(
-        "<ul style=\"margin:0 0 14px 18px;padding:0;color:#e8e8ed;font-size:14px;line-height:1.6;\">\n{lis}</ul>\n"
+        "<ul style=\"margin:0 0 14px 18px;padding:0;color:#15151a;font-size:14px;line-height:1.6;\">\n{lis}</ul>\n"
     )
 }
 
@@ -659,10 +661,10 @@ pub fn plan_started_email_html(plan_name: &str, includes: &[String], renews: &st
         &format!("Welcome to {plan_name}"),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">You're on metatron {plan_name}. It includes:</p>
-{list}<p style="margin:0 0 16px 0;font-size:13px;color:#8888a0;">Renews {renews}. Your receipt comes separately from Stripe.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">You're on metatron {plan_name}. It includes:</p>
+{list}<p style="margin:0 0 16px 0;font-size:13px;color:#66656e;">Renews {renews}. Your receipt comes separately from Stripe.</p>
 <p style="margin:0 0 0 0;">
-  <a href="https://kevin.metatron.id" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Open metatron</a>
+  <a href="https://kevin.metatron.id" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Open metatron</a>
 </p>
 "#
         ),
@@ -675,9 +677,9 @@ pub fn plan_cancelled_email_html(plan_name: &str, until: &str, keep_url: &str) -
         &format!("You've cancelled {plan_name}"),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">You keep metatron {plan_name} until {until}. After that you're on Free, and your profile, deck and matches stay.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">You keep metatron {plan_name} until {until}. After that you're on Free, and your profile, deck and matches stay.</p>
 <p style="margin:0 0 0 0;">
-  <a href="{keep_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Keep {plan_name}</a>
+  <a href="{keep_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Keep {plan_name}</a>
 </p>
 "#
         ),
@@ -691,9 +693,9 @@ pub fn plan_ended_email_html(plan_name: &str, free_includes: &[String], resubscr
         &format!("Your {plan_name} plan has ended"),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">You're back on Free. Your profile, deck and matches stay. Free includes:</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">You're back on Free. Your profile, deck and matches stay. Free includes:</p>
 {list}<p style="margin:0 0 0 0;">
-  <a href="{resubscribe_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Resubscribe</a>
+  <a href="{resubscribe_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Resubscribe</a>
 </p>
 "#
         ),
@@ -705,9 +707,9 @@ pub fn payment_failed_email_html(plan_name: &str, pay_url: &str) -> String {
         &format!("Your {plan_name} renewal didn't go through"),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your card was declined when we tried to renew your {plan_name} plan. You keep {plan_name} while we retry over the next few days. Pay with another card to keep it.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your card was declined when we tried to renew your {plan_name} plan. You keep {plan_name} while we retry over the next few days. Pay with another card to keep it.</p>
 <p style="margin:0 0 0 0;">
-  <a href="{pay_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Update payment</a>
+  <a href="{pay_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Update payment</a>
 </p>
 "#
         ),
@@ -719,9 +721,9 @@ pub fn email_changed_notice_html(new_email: &str) -> String {
         "Your metatron email has been changed",
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">This is a confirmation that your metatron account email was changed to:</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;"><strong>{new_email}</strong></p>
-<p style="margin:0 0 0 0;font-size:14px;color:#e8e8ed;">If you did not make this change, contact us immediately at <a href="mailto:hello@metatron.id" style="color:#6c5ce7;text-decoration:none;">hello@metatron.id</a>.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">This is a confirmation that your metatron account email was changed to:</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;"><strong>{new_email}</strong></p>
+<p style="margin:0 0 0 0;font-size:14px;color:#15151a;">If you did not make this change, contact us immediately at <a href="mailto:hello@metatron.id" style="color:#5a4ad4;text-decoration:none;">hello@metatron.id</a>.</p>
 "#
         ),
     )
@@ -731,8 +733,8 @@ pub fn password_changed_notice_html() -> String {
     shell_html(
         "Your metatron password was changed",
         r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">This is a confirmation that your metatron password was changed. Other devices have been signed out.</p>
-<p style="margin:0 0 0 0;font-size:14px;color:#e8e8ed;">If you did not make this change, reset your password at <a href="https://kevin.metatron.id/auth/forgot-password" style="color:#6c5ce7;text-decoration:none;">kevin.metatron.id</a> and contact us at <a href="mailto:hello@metatron.id" style="color:#6c5ce7;text-decoration:none;">hello@metatron.id</a>.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">This is a confirmation that your metatron password was changed. Other devices have been signed out.</p>
+<p style="margin:0 0 0 0;font-size:14px;color:#15151a;">If you did not make this change, reset your password at <a href="https://kevin.metatron.id/auth/forgot-password" style="color:#5a4ad4;text-decoration:none;">kevin.metatron.id</a> and contact us at <a href="mailto:hello@metatron.id" style="color:#5a4ad4;text-decoration:none;">hello@metatron.id</a>.</p>
 "#,
     )
 }
@@ -746,11 +748,11 @@ fn password_reset_email_html(token_hex: &str) -> String {
         "Reset your metatron password",
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">We received a request to reset your metatron password. Use the button below to choose a new password.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">We received a request to reset your metatron password. Use the button below to choose a new password.</p>
 <p style="margin:0 0 20px 0;">
-  <a href="{reset_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Reset password</a>
+  <a href="{reset_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Reset password</a>
 </p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">This link expires in 1 hour. If you didn't request this, ignore this email.</p>
+<p style="margin:0 0 0 0;font-size:13px;color:#66656e;">This link expires in 1 hour. If you didn't request this, ignore this email.</p>
 "#,
             reset_url = reset_url,
         ),
@@ -839,11 +841,11 @@ fn reviewer_magic_link_email_html(link_url: &str) -> String {
         "Sign in to metatron reviews",
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Click the button below to sign in and save your startup review on metatron.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">Click the button below to sign in and save your startup review on metatron.</p>
 <p style="margin:0 0 20px 0;">
-  <a href="{link_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Sign in</a>
+  <a href="{link_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Sign in</a>
 </p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">This link expires in 30 days. If you didn't request this, ignore this email.</p>
+<p style="margin:0 0 0 0;font-size:13px;color:#66656e;">This link expires in 30 days. If you didn't request this, ignore this email.</p>
 "#,
             link_url = link_url,
         ),
@@ -874,11 +876,11 @@ fn review_verification_email_html(startup_name: &str, verify_url: &str) -> Strin
         "Confirm your review",
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Please confirm the review you left for {startup_name} on metatron. Unconfirmed reviews don't count toward the public Community Score.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">Please confirm the review you left for {startup_name} on metatron. Unconfirmed reviews don't count toward the public Community Score.</p>
 <p style="margin:0 0 20px 0;">
-  <a href="{verify_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:12px;">Confirm review</a>
+  <a href="{verify_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 20px;border-radius:999px;">Confirm review</a>
 </p>
-<p style="margin:0 0 0 0;font-size:13px;color:#8888a0;">If you didn't leave this review, ignore this email and it will expire automatically.</p>
+<p style="margin:0 0 0 0;font-size:13px;color:#66656e;">If you didn't leave this review, ignore this email and it will expire automatically.</p>
 "#,
             startup_name = startup_name,
             verify_url = verify_url,
@@ -919,8 +921,8 @@ pub struct OutsideContact<'a> {
 pub fn outside_buttons(o: &OutsideContact<'_>) -> String {
     format!(
         r#"<p style="margin:20px 0 0 0;">
-  <a href="{url}?answer=meet" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">I'd like to meet</a>
-  <a href="{url}?answer=pass" style="display:inline-block;margin-left:8px;color:#a29bfe;text-decoration:none;padding:10px 12px;font-weight:600;font-size:14px;">Not for us</a>
+  <a href="{url}?answer=meet" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">I'd like to meet</a>
+  <a href="{url}?answer=pass" style="display:inline-block;margin-left:8px;color:#4b3cc4;text-decoration:none;padding:10px 12px;font-weight:600;font-size:14px;">Not for us</a>
 </p>"#,
         url = o.intro_url,
     )
@@ -930,12 +932,12 @@ pub fn outside_buttons(o: &OutsideContact<'_>) -> String {
 pub fn outside_answer_html(name: &str, accepted: bool, email: Option<&str>) -> String {
     let body = match (accepted, email) {
         (true, Some(e)) => format!(
-            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> would like to meet.</p>
-<p style="margin:0;font-size:14px;color:#e8e8ed;">Reach them at <a href="mailto:{e}" style="color:#a29bfe;">{e}</a>. They have your email too.</p>"#
+            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;"><strong>{name}</strong> would like to meet.</p>
+<p style="margin:0;font-size:14px;color:#15151a;">Reach them at <a href="mailto:{e}" style="color:#4b3cc4;">{e}</a>. They have your email too.</p>"#
         ),
-        _ => format!(r#"<p style="margin:0;font-size:14px;color:#e8e8ed;"><strong>{name}</strong> passed on this one.</p>"#),
+        _ => format!(r#"<p style="margin:0;font-size:14px;color:#15151a;"><strong>{name}</strong> passed on this one.</p>"#),
     };
-    shell_html(&format!("{name} answered your intro"), &format!("{body}\n<p style=\"margin:16px 0 0 0;font-size:14px;color:#8888a0;\">— Kevin</p>"))
+    shell_html(&format!("{name} answered your intro"), &format!("{body}\n<p style=\"margin:16px 0 0 0;font-size:14px;color:#66656e;\">— Kevin</p>"))
 }
 
 /// Footer for an email to someone not on metatron: a way in, why they got
@@ -943,8 +945,8 @@ pub fn outside_answer_html(name: &str, accepted: bool, email: Option<&str>) -> S
 /// for good.
 pub fn outside_footer(requester: &str, o: &OutsideContact<'_>) -> String {
     format!(
-        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#e8e8ed;"><a href="{join}" style="color:#a29bfe;">Claim your profile on metatron →</a></p>
-<p style="margin:20px 0 0 0;font-size:12px;color:#8888a0;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#8888a0;">Privacy policy</a> · <a href="{block}" style="color:#8888a0;">Don't contact me again</a></p>"#,
+        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#15151a;"><a href="{join}" style="color:#4b3cc4;">Claim your profile on metatron →</a></p>
+<p style="margin:20px 0 0 0;font-size:12px;color:#66656e;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#66656e;">Privacy policy</a> · <a href="{block}" style="color:#66656e;">Don't contact me again</a></p>"#,
         join = o.intro_url,
         privacy = o.privacy_url,
         block = o.block_url,
@@ -964,27 +966,27 @@ pub fn intro_outside_founder_html(
     let buttons = outside_buttons(outside);
     // Who the investor is, so the startup can judge the request.
     let about = investor_about.map(str::trim).filter(|s| !s.is_empty()).map(|a| {
-        format!(r#"<p style="margin:0 0 12px 0;font-size:14px;color:#8888a0;line-height:1.6;">{}</p>"#, html_escape(a))
+        format!(r#"<p style="margin:0 0 12px 0;font-size:14px;color:#66656e;line-height:1.6;">{}</p>"#, html_escape(a))
     }).unwrap_or_default();
     let site = investor_website.map(str::trim).filter(|s| s.starts_with("http")).map(|w| {
-        format!(r#"<p style="margin:0 0 16px 0;font-size:14px;"><a href="{w}" style="color:#6c5ce7;text-decoration:none;">{investor_name} website →</a></p>"#)
+        format!(r#"<p style="margin:0 0 16px 0;font-size:14px;"><a href="{w}" style="color:#5a4ad4;text-decoration:none;">{investor_name} website →</a></p>"#)
     }).unwrap_or_default();
     let footer = outside_footer(investor_name, outside);
     shell_html(
         &format!("{investor_name} would like to meet {company_name}"),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Hi {company_name} team,</p>
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Hi {company_name} team,</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
 {about}
 {site}
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Why I made this match</p>
-  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">Why I made this match</p>
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
 </div>
 
 {buttons}
-<p style="margin:16px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 {footer}
 "#
         ),
@@ -1035,20 +1037,20 @@ pub fn intro_investor_email_html(
         // details both ways), like a founder answering an investor.
         (None, Some(url)) => (
             format!(
-                r#"<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">{company_name} would like an intro. If you accept, Kevin shares your contact details with them, and theirs with you.</p>
-<p style="margin:0;"><a href="{url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Accept or decline →</a></p>"#
+                r#"<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">{company_name} would like an intro. If you accept, Kevin shares your contact details with them, and theirs with you.</p>
+<p style="margin:0;"><a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Accept or decline →</a></p>"#
             ),
             String::new(),
         ),
         (None, None) => (
-            r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
+            r#"<p style="margin:0;font-size:14px;color:#15151a;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
             String::new(),
         ),
     };
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
             r#"<p style="margin:16px 0 0 0;">
-              <a href="{url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View pitch deck →</a>
+              <a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View pitch deck →</a>
             </p>"#
         ),
         _ => String::new(),
@@ -1059,26 +1061,26 @@ pub fn intro_investor_email_html(
         &format!("{} — a founder Kevin thinks you should meet", company_name),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Hi {investor_name},</p>
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">I've been tracking <strong>{company_name}</strong> and I think you two should connect.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Hi {investor_name},</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">I've been tracking <strong>{company_name}</strong> and I think you two should connect.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Why I made this match</p>
-  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">Why I made this match</p>
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
 </div>
 
 <table style="width:100%;border-collapse:collapse;margin:0 0 16px 0;">
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Company</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{company_name}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">About</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{one_liner}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{stage_shown}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:ui-monospace,monospace;color:#8888a0;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#e8e8ed;padding:6px 0;">{sector}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Company</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{company_name}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">About</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{one_liner}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{stage_shown}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{sector}</td></tr>
 </table>
 
 {deck_block}
 
-<div style="margin:24px 0 0 0;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;">
+<div style="margin:24px 0 0 0;border-top:1px solid #e3dfd6;padding-top:16px;">
   {reply_line}
-  <p style="margin:12px 0 0 0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+  <p style="margin:12px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
   {outside_block}
 </div>
 "#
@@ -1097,21 +1099,21 @@ pub fn intro_founder_confirmation_html(
         &format!("Intro requested: {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Your intro request to <strong>{investor_name}</strong> has been sent.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your intro request to <strong>{investor_name}</strong> has been sent.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">What Kevin told them</p>
-  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">{reasoning}</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">What Kevin told them</p>
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
 </div>
 
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">They've been notified via {investor_channels} and can accept or pass. I'll tell you as soon as they answer.</p>
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">They've been notified via {investor_channels} and can accept or pass. I'll tell you as soon as they answer.</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/profile" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Update your profile →</a>
+  <a href="https://kevin.metatron.id/startup/profile" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Update your profile →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1122,17 +1124,17 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
         &format!("{} viewed your pitch deck", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> just viewed your pitch deck for <strong>{company_name}</strong>.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> just viewed your pitch deck for <strong>{company_name}</strong>.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0;font-size:14px;color:#e8e8ed;line-height:1.6;">They're actively reviewing your raise — keep the momentum going. If they're interested, you'll hear from them via the metatron messaging centre shortly.</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">They're actively reviewing your raise — keep the momentum going. If they're interested, you'll hear from them via the metatron messaging centre shortly.</p>
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View your matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View your matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1147,35 +1149,35 @@ pub fn intro_accepted_founder_html(
     phone: Option<&str>,
 ) -> String {
     let phone = phone
-        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#15151a;">+{p}</p>"#))
         .unwrap_or_default();
     let linkedin = linkedin
-        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
+        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#5a4ad4;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
         .unwrap_or_default();
     let investor_email = investor_email
-        .map(|e| format!(r#"<p style="margin:0;font-size:14px;color:#e8e8ed;">{e}</p>"#))
+        .map(|e| format!(r#"<p style="margin:0;font-size:14px;color:#15151a;">{e}</p>"#))
         .unwrap_or_default();
     let person = investor_person
         .filter(|p| !p.is_empty() && *p != investor_name)
-        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;font-weight:600;">{p}</p>"#))
+        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#15151a;font-weight:600;">{p}</p>"#))
         .unwrap_or_default();
     shell_html(
         &format!("You're connected with {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Intro accepted. <strong>{company_name}</strong> and <strong>{investor_name}</strong> are now connected. Here are their details.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">Intro accepted. <strong>{company_name}</strong> and <strong>{investor_name}</strong> are now connected. Here are their details.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Their contact</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">Their contact</p>
   {person}{investor_email}{phone}
   {linkedin}
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View investor matches →</a>
+  <a href="https://kevin.metatron.id/startup/investors?mine=1" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View investor matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1191,21 +1193,21 @@ pub fn intro_accepted_investor_html(
     deck_url: Option<&str>,
 ) -> String {
     let phone = phone
-        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#e8e8ed;">+{p}</p>"#))
+        .map(|p| format!(r#"<p style="margin:2px 0 0 0;font-size:14px;color:#15151a;">+{p}</p>"#))
         .unwrap_or_default();
     let linkedin = linkedin
-        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#6c5ce7;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
+        .map(|u| format!(r#"<p style="margin:6px 0 0 0;font-size:14px;"><a href="{u}" style="color:#5a4ad4;text-decoration:none;font-weight:600;">LinkedIn profile →</a></p>"#))
         .unwrap_or_default();
     let founder_email = founder_email
-        .map(|e| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;">{e}</p>"#))
+        .map(|e| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#15151a;">{e}</p>"#))
         .unwrap_or_default();
     let person = founder_person
         .filter(|p| !p.is_empty() && *p != company_name)
-        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#e8e8ed;font-weight:600;">{p}</p>"#))
+        .map(|p| format!(r#"<p style="margin:0 0 2px 0;font-size:14px;color:#15151a;font-weight:600;">{p}</p>"#))
         .unwrap_or_default();
     let deck_block = match deck_url {
         Some(url) if !url.is_empty() => format!(
-            r#"<p style="margin:10px 0 0 0;"><a href="{url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:8px 16px;border-radius:10px;font-weight:600;font-size:13px;">View pitch deck →</a></p>"#
+            r#"<p style="margin:10px 0 0 0;"><a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:8px 16px;border-radius:999px;font-weight:600;font-size:13px;">View pitch deck →</a></p>"#
         ),
         _ => String::new(),
     };
@@ -1213,20 +1215,20 @@ pub fn intro_accepted_investor_html(
         &format!("You're connected with {}", company_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;">Intro accepted. <strong>{investor_name}</strong> and <strong>{company_name}</strong> are now connected. Here are the founder's details.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">Intro accepted. <strong>{investor_name}</strong> and <strong>{company_name}</strong> are now connected. Here are the founder's details.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:rgba(108,92,231,0.08);border-left:3px solid #6c5ce7;border-radius:0 8px 8px 0;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:ui-monospace,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#8888a0;">Founder contact</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">Founder contact</p>
   {person}{founder_email}{phone}
   {linkedin}
   {deck_block}
 </div>
 
 <p style="margin:0 0 24px 0;">
-  <a href="https://kevin.metatron.id/investor/startups?mine=1" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">View startup matches →</a>
+  <a href="https://kevin.metatron.id/investor/startups?mine=1" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View startup matches →</a>
 </p>
 
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1238,12 +1240,12 @@ pub fn intro_requested_founder_html(investor_name: &str, company_name: &str, rev
         &format!("{} would like an intro", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#e8e8ed;"><strong>{investor_name}</strong> would like an intro to <strong>{company_name}</strong>.</p>
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">If you accept, Kevin shares your contact details with them, and theirs with you.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> would like an intro to <strong>{company_name}</strong>.</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;">If you accept, Kevin shares your contact details with them, and theirs with you.</p>
 <p style="margin:0 0 24px 0;">
-  <a href="{review_url}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">Review the intro →</a>
+  <a href="{review_url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Review the intro →</a>
 </p>
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )
@@ -1261,12 +1263,12 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str, to_investor: b
         &format!("An update from {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;line-height:1.7;">{escaped}</p>
-<p style="margin:0 0 20px 0;font-size:14px;color:#e8e8ed;">{next}</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;line-height:1.7;">{escaped}</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;">{next}</p>
 <p style="margin:0 0 24px 0;">
-  <a href="{link}" style="display:inline-block;background:#6c5ce7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;">{label}</a>
+  <a href="{link}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">{label}</a>
 </p>
-<p style="margin:0;font-size:14px;color:#8888a0;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
 "#
         ),
     )

@@ -491,9 +491,9 @@ async fn send_email_code(
 
     let channel_label = if channel == "whatsapp" { "WhatsApp" } else { "Telegram" };
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Here's your code to finish signing up with Kevin on {channel_label}:</p>
-<p style="margin:0 0 16px 0;font-size:28px;font-weight:700;letter-spacing:6px;color:#e8e8ed;">{code}</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">Reply to Kevin with this code. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Here's your code to finish signing up with Kevin on {channel_label}:</p>
+<p style="margin:0 0 16px 0;font-family:&#39;Geist Mono&#39;,ui-monospace,Menlo,monospace;font-size:32px;font-weight:600;letter-spacing:8px;color:#15151a;">{code}</p>
+<p style="margin:0;font-size:13px;color:#66656e;">Reply to Kevin with this code. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.</p>"#
     );
     crate::email::send_email(
         &state.http_client,
@@ -501,7 +501,7 @@ async fn send_email_code(
         &state.email_from,
         email,
         &format!("Your code: {code}"),
-        &html,
+        &crate::email::shell_html("Finish signing up with Kevin", &html),
     )
     .await;
     Ok(())

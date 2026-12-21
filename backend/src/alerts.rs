@@ -49,9 +49,9 @@ pub async fn free_budget_reached(db: &sqlx::PgPool, spend_usd: f64) {
     tracing::warn!("alert: Free AI budget reached (${spend_usd:.2} this month)");
     let subject = format!("Free users hit the ${:.0} AI budget ({})", crate::cost::FREE_AI_BUDGET_USD, cfg.env_label);
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Free users' AI spend this month is <strong>${spend:.2}</strong> on the <strong>{env}</strong> backend, past the ${budget:.0} budget.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Free users now get 5 Kevin messages a day instead of 20, until the month ends. Paid users aren't affected.</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">You'll get this at most once a month.</p>"#,
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Free users' AI spend this month is <strong>${spend:.2}</strong> on the <strong>{env}</strong> backend, past the ${budget:.0} budget.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Free users now get 5 Kevin messages a day instead of 20, until the month ends. Paid users aren't affected.</p>
+<p style="margin:0;font-size:13px;color:#66656e;">You'll get this at most once a month.</p>"#,
         spend = spend_usd,
         env = cfg.env_label,
         budget = crate::cost::FREE_AI_BUDGET_USD,
@@ -170,11 +170,11 @@ pub fn check_provider_error(provider: &str, status: u16, body: &str) {
     tracing::error!("alert: {name} {subject_problem}");
     let subject = format!("Action needed: {name} {subject_problem} ({})", cfg.env_label);
     let html = format!(
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">{what} Seen on the <strong>{env}</strong> backend.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">Affected: {affects}.</p>
-<p style="margin:0 0 12px 0;font-size:14px;color:#e8e8ed;">{fix}</p>
-<p style="margin:0 0 12px 0;font-size:12px;color:#8888a0;font-family:monospace;">{detail}</p>
-<p style="margin:0;font-size:13px;color:#8888a0;">You'll get at most one of these every 6 hours per problem and backend.</p>"#,
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">{what} Seen on the <strong>{env}</strong> backend.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Affected: {affects}.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">{fix}</p>
+<p style="margin:0 0 12px 0;font-size:12px;color:#66656e;font-family:'Geist Mono',ui-monospace,Menlo,monospace;">{detail}</p>
+<p style="margin:0;font-size:13px;color:#66656e;">You'll get at most one of these every 6 hours per problem and backend.</p>"#,
         env = cfg.env_label
     );
     tokio::spawn(async move {

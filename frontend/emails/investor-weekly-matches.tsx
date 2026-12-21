@@ -64,7 +64,9 @@ export default function InvestorWeeklyMatches({
 
   return (
     <Html>
-      <Head />
+      <Head>
+        <style dangerouslySetInnerHTML={{ __html: "@import url(https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono&family=Instrument+Serif&display=swap);" }} />
+      </Head>
       <Preview>Your weekly founder matches for {weekDate}</Preview>
       <Body style={body}>
         <Container style={container}>
@@ -128,8 +130,8 @@ export default function InvestorWeeklyMatches({
 }
 
 const body: React.CSSProperties = {
-  backgroundColor: "#0a0a0f",
-  fontFamily: "'DM Sans', system-ui, sans-serif",
+  backgroundColor: "#f6f4ef",
+  fontFamily: "'Geist',Arial,Helvetica,sans-serif",
   margin: 0,
   padding: 0,
 };
@@ -146,50 +148,51 @@ const header: React.CSSProperties = {
 };
 
 const heading: React.CSSProperties = {
-  color: "#e8e8ed",
-  fontSize: "24px",
-  fontWeight: 600,
+  color: "#15151a",
+  fontFamily: "'Instrument Serif',Georgia,'Times New Roman',serif",
+  fontSize: "32px",
+  fontWeight: 400,
   textAlign: "center" as const,
   margin: "0 0 4px",
 };
 
 const subheading: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "14px",
   textAlign: "center" as const,
   margin: "0 0 28px",
 };
 
 const card: React.CSSProperties = {
-  backgroundColor: "#16161f",
-  border: "1px solid rgba(255,255,255,0.06)",
-  borderRadius: "12px",
+  backgroundColor: "#ffffff",
+  border: "1px solid #e3dfd6",
+  borderRadius: "16px",
   padding: "20px 24px",
   marginBottom: "12px",
 };
 
 const companyName: React.CSSProperties = {
-  color: "#e8e8ed",
+  color: "#15151a",
   fontSize: "16px",
   fontWeight: 600,
   margin: "0 0 4px",
 };
 
 const metaText: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "13px",
   margin: "0 0 6px",
 };
 
 const scoreText: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "13px",
   margin: "0 0 8px",
-  fontFamily: "'JetBrains Mono', monospace",
+  fontFamily: "'Geist Mono',ui-monospace,Menlo,monospace",
 };
 
 const blurbText: React.CSSProperties = {
-  color: "#c0c0d0",
+  color: "#3d3c45",
   fontSize: "14px",
   lineHeight: "1.5",
   margin: "0 0 14px",
@@ -197,9 +200,9 @@ const blurbText: React.CSSProperties = {
 
 const matchButton: React.CSSProperties = {
   display: "inline-block",
-  backgroundColor: "#6c5ce7",
+  backgroundColor: "#5a4ad4",
   color: "#ffffff",
-  borderRadius: "8px",
+  borderRadius: "999px",
   padding: "10px 20px",
   fontSize: "14px",
   fontWeight: 600,
@@ -212,16 +215,16 @@ const upgradeSection: React.CSSProperties = {
 };
 
 const upgradeText: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "14px",
   marginBottom: "16px",
 };
 
 const upgradeButton: React.CSSProperties = {
   display: "inline-block",
-  backgroundColor: "#6c5ce7",
+  backgroundColor: "#5a4ad4",
   color: "#ffffff",
-  borderRadius: "12px",
+  borderRadius: "999px",
   padding: "14px 28px",
   fontSize: "16px",
   fontWeight: 600,
@@ -234,32 +237,32 @@ const directorySection: React.CSSProperties = {
 };
 
 const directoryText: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "13px",
   marginBottom: "12px",
 };
 
 const divider: React.CSSProperties = {
-  borderColor: "rgba(255,255,255,0.06)",
+  borderColor: "#e3dfd6",
   margin: "28px 0",
 };
 
 const footer: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "12px",
   lineHeight: "1.6",
   textAlign: "center" as const,
 };
 
 const unsubLink: React.CSSProperties = {
-  color: "#6c5ce7",
+  color: "#5a4ad4",
   textDecoration: "underline",
 };
 
 const sectionTitle: React.CSSProperties = {
-  color: "#8888a0",
+  color: "#66656e",
   fontSize: "12px",
-  fontFamily: "'JetBrains Mono', monospace",
+  fontFamily: "'Geist Mono',ui-monospace,Menlo,monospace",
   textTransform: "uppercase" as const,
   letterSpacing: "0.1em",
   margin: "24px 0 12px",

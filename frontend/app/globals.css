@@ -209,6 +209,10 @@ main .mono-num.text-5xl {
 }
 h1 em, h2 em { font-style: italic; color: var(--steel); }
 
+/* Mono labels (eyebrows, score labels, chips) never below 12px (2026-12-21
+   design review): 10-11px uppercase mono was hard to read. */
+.font-mono.text-\[10px\], .font-mono.text-\[11px\] { font-size: 12px; }
+
 /* Buttons are pills */
 /* Only real buttons (they have horizontal padding), not tiles or previews */
 .rounded-xl.bg-metatron-accent[class*="px-"], button.rounded-xl.border[class*="px-"], a.rounded-xl.border[class*="px-"] { border-radius: 9999px; }

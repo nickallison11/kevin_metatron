@@ -246,11 +246,11 @@ export default function LoginPage() {
         <div className="w-full rounded-metatron border border-[var(--border)] bg-[var(--bg-card)] p-6">
           {!twoFaStep ? (
             <>
-              <div className="mb-4">
-                <h1 className="text-xl font-semibold text-[var(--text)]">
+              <div className="mb-5">
+                <h1 className="text-[34px] text-[var(--text)]">
                   Sign in
                 </h1>
-                <p className="text-xs text-[var(--text-muted)] mt-1">
+                <p className="text-sm text-[var(--text-muted)] mt-1.5">
                   Kevin from metatron will pick up where you left off.
                 </p>
               </div>

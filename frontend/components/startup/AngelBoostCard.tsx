@@ -85,9 +85,9 @@ export default function AngelBoostCard({
     <section aria-label="Angel Score" className="flex flex-col gap-3.5 rounded-[16px] border border-[var(--overlay-12)] bg-[var(--bg-card)] p-4 sm:p-5 md:flex-row md:flex-wrap md:items-center md:gap-x-7">
       <div className="flex flex-col gap-2.5 md:flex-[1_1_260px]">
         <div className="flex items-baseline justify-between gap-3 md:justify-start">
-          <span className="text-base font-semibold">Angel Score</span>
+          <span className="font-serif text-[21px] leading-tight md:text-[24px]">Angel Score</span>
           <span className="flex items-baseline gap-2">
-            <span className="text-[28px] font-bold leading-none tracking-tight">{score ?? "—"}</span>
+            <span className="font-serif text-[34px] leading-none">{score ?? "—"}</span>
             {missing.length > 0 && potential != null && score != null && potential > score && (
               <span className="text-[13px] text-[var(--accent-fg)]">↑ {potential}</span>
             )}

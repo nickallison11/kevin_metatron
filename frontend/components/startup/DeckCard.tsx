@@ -152,7 +152,7 @@ export default function DeckCard({
 
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <span className="text-base font-semibold md:text-lg">Pitch deck</span>
+            <span className="font-serif text-[21px] leading-tight md:text-[24px]">Pitch deck</span>
             <span className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${chip.cls}`}>
               <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
               {chip.label}

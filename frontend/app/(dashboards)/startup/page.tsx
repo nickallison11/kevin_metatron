@@ -130,11 +130,6 @@ export default function StartupDashboardPage() {
               {name ? `, ${name}` : ""}
             </h1>
           </div>
-          {me && (
-            <span className="rounded-full border border-[var(--overlay-12)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-              {me.is_pro ? "Pro plan" : me.is_basic ? "Basic plan" : "Free plan"}
-            </span>
-          )}
         </header>
 
         <FirmClaimCard token={token} />

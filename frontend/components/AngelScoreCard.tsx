@@ -98,7 +98,7 @@ export default function AngelScoreCard({ token }: { token: string }) {
           {weakest && (
             <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
               {weakest.label} is holding you back.{" "}
-              <Link href="/startup/profile" className="text-[var(--accent-fg)] hover:underline">
+              <Link href="/startup/profile" className="-my-3 inline-block py-3 text-[var(--accent-fg)] hover:underline">
                 Improve it
               </Link>
             </p>

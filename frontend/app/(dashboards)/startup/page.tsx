@@ -260,7 +260,7 @@ export default function StartupDashboardPage() {
               <h2 className="text-base font-semibold">Top investor matches</h2>
               <span className="text-[13px] text-[var(--text-muted)]">
                 {!me ? "" : paid ? `${newThisWeek} new this week · ` : "1 new match a week on Free · "}
-                <Link href="/startup/investors?mine=1" className="text-[var(--accent-fg)] hover:underline">
+                <Link href="/startup/investors?mine=1" className="-my-3 inline-block py-3 text-[var(--accent-fg)] hover:underline">
                   See all
                 </Link>
               </span>

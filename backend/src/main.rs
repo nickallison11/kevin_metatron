@@ -9,6 +9,7 @@ mod channel;
 mod investor_score;
 mod cleanup;
 mod compliance;
+mod contact_enrich;
 mod cost;
 mod deck_store;
 mod domains;

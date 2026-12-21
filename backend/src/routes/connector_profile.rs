@@ -1279,6 +1279,8 @@ async fn enrich_staged_contacts(
     let pool = state.db.clone();
     let key = gemini_key.clone();
     let model = state.gemini_model.clone();
+    let plan = crate::contact_enrich::plan_of(&state, user_id).await;
+    let app = state.clone();
     let uid_for_notify = user_id;
     let email_for_notify = user_email;
     tokio::spawn(async move {
@@ -1306,25 +1308,15 @@ async fn enrich_staged_contacts(
         let sem = Arc::new(Semaphore::new(3));
         let mut handles = vec![];
         for row in rows {
-            let pool = pool.clone();
+            let app = app.clone();
+            let plan = plan.clone();
             let key = key.clone();
             let model = model.clone();
             let sem = sem.clone();
             let client = client.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await.unwrap();
-                enrich_one_contact(
-                    &client,
-                    &pool,
-                    uid_for_notify,
-                    row.id,
-                    &row.role,
-                    &row.name,
-                    row.raw_notes.as_deref(),
-                    &key,
-                    &model,
-                )
-                .await;
+                enrich_one_contact(&app, &client, uid_for_notify, &plan, &row, &key, &model).await;
             }));
         }
         for h in handles {
@@ -1483,17 +1475,33 @@ async fn import_from_staging(
     Ok(Json(serde_json::json!({ "imported": imported })))
 }
 
+/// Enriches one staged contact: Data Legion first (see contact_enrich.rs),
+/// read by Gemini without web search; Gemini with Google Search only for
+/// contacts with no LinkedIn link or website. Values from the spreadsheet
+/// are never overwritten.
 async fn enrich_one_contact(
+    state: &AppState,
     client: &reqwest::Client,
-    pool: &sqlx::PgPool,
     user_id: Uuid,
-    id: Uuid,
-    role: &str,
-    name: &str,
-    notes: Option<&str>,
+    plan: &str,
+    row: &StagedContactRow,
     gemini_key: &str,
     gemini_model: &str,
 ) {
+    let pool = &state.db;
+    let (id, role, name) = (row.id, row.role.as_str(), row.name.as_str());
+    let who = crate::monid::For { user: Some(user_id), role: Some("INTERMEDIARY"), tier: Some(plan), feature: "connector_enrichment" };
+    if let Some(lookup) = crate::contact_enrich::pick(row.linkedin_url.as_deref(), row.website.as_deref()) {
+        if let Some(m) = crate::contact_enrich::find(state, &lookup, who).await {
+            let mut data = read_record(client, pool, user_id, plan, role, name, &m, gemini_key, gemini_model).await;
+            let (linkedin, site) = crate::contact_enrich::direct_links(&m);
+            data.linkedin_url = data.linkedin_url.or(linkedin);
+            data.website = data.website.or(site);
+            save_enrichment(pool, user_id, id, data).await;
+            return;
+        }
+    }
+    let notes = row.raw_notes.as_deref();
     let context = notes
         .map(|n| format!("\nContext from spreadsheet: {}", n))
         .unwrap_or_default();
@@ -1586,8 +1594,8 @@ async fn enrich_one_contact(
     crate::cost::record_llm_usage(
         pool,
         Some(user_id),
-        None,
-        None,
+        Some("INTERMEDIARY"),
+        Some(plan),
         "connector_enrichment",
         "gemini",
         gemini_model,
@@ -1595,6 +1603,20 @@ async fn enrich_one_contact(
         crate::ai::gemini_usage(&body).output_tokens,
     )
     .await;
+    let searches = body["candidates"][0]["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len());
+    if searches > 0 {
+        crate::cost::record_cost(
+            pool,
+            Some(user_id),
+            Some("INTERMEDIARY"),
+            Some(plan),
+            "connector_enrichment",
+            "gemini",
+            "google_search",
+            searches as f64 * crate::contact_enrich::SEARCH_QUERY_USD,
+        )
+        .await;
+    }
 
     // Gemini response: skip thought parts, use last non-thought text part
     let text = body["candidates"]
@@ -1627,23 +1649,82 @@ async fn enrich_one_contact(
         }
     };
 
+    save_enrichment(pool, user_id, id, enrichment).await;
+}
+
+/// Gemini reads a Data Legion record (no web search) into the contact fields.
+#[allow(clippy::too_many_arguments)]
+async fn read_record(
+    client: &reqwest::Client,
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    plan: &str,
+    role: &str,
+    name: &str,
+    record: &serde_json::Value,
+    gemini_key: &str,
+    gemini_model: &str,
+) -> EnrichmentData {
+    let what = if role == "investor" {
+        "an investor or investment firm. contact_name = the person (or primary partner); sector_focus = sectors they invest in (e.g. \"Fintech, Healthtech\"); stage_focus = stages they invest at (e.g. \"Pre-seed, Seed\"); ticket_size = cheque size only if the record states it; geography = where they invest or are based; one_liner = their investment focus in one sentence"
+    } else {
+        "a startup. contact_name = the founder; sector_focus = the industry; stage_focus = funding stage only if the record states it; ticket_size = total raised only if stated; geography = HQ location; one_liner = what the company does in one sentence"
+    };
+    let system = "You fill in a contact card from a data provider's record. Use ONLY what the record says; use null for anything it does not say. Never guess cheque sizes or stages.";
+    let prompt = format!(
+        "The contact \"{name}\" is {what}.\n\nReturn this JSON object:\n{{\"website\":null,\"contact_name\":null,\"email\":null,\"linkedin_url\":null,\"sector_focus\":null,\"stage_focus\":null,\"ticket_size\":null,\"geography\":null,\"one_liner\":null}}\n\nRecord:\n{}",
+        crate::contact_enrich::for_model(record)
+    );
+    match crate::ai::complete_json_object(client, "gemini", gemini_key, gemini_model, system, &prompt).await {
+        Ok((v, usage)) => {
+            crate::cost::record_llm_usage(
+                pool,
+                Some(user_id),
+                Some("INTERMEDIARY"),
+                Some(plan),
+                "connector_enrichment",
+                "gemini",
+                gemini_model,
+                usage.input_tokens,
+                usage.output_tokens,
+            )
+            .await;
+            serde_json::from_value(v).unwrap_or_default()
+        }
+        Err(e) => {
+            tracing::info!("contact enrichment read failed: {e}");
+            EnrichmentData::default()
+        }
+    }
+}
+
+/// Saves enrichment into a staged contact without overwriting anything the
+/// spreadsheet already had, and uses one enrichment credit.
+async fn save_enrichment(pool: &sqlx::PgPool, user_id: Uuid, id: Uuid, e: EnrichmentData) {
     let _ = sqlx::query(
         r#"UPDATE connector_network_staging SET
                  status='enriched', enriched_at=now(), updated_at=now(),
-                 contact_name=$2, email=$3, linkedin_url=$4, website=$5,
-                 sector_focus=$6, stage_focus=$7, ticket_size=$8, geography=$9, one_liner=$10
+                 contact_name=COALESCE(NULLIF(contact_name,''), $2),
+                 email=COALESCE(NULLIF(email,''), $3),
+                 linkedin_url=COALESCE(NULLIF(linkedin_url,''), $4),
+                 website=COALESCE(NULLIF(website,''), $5),
+                 sector_focus=COALESCE(NULLIF(sector_focus,''), $6),
+                 stage_focus=COALESCE(NULLIF(stage_focus,''), $7),
+                 ticket_size=COALESCE(NULLIF(ticket_size,''), $8),
+                 geography=COALESCE(NULLIF(geography,''), $9),
+                 one_liner=COALESCE(NULLIF(one_liner,''), $10)
              WHERE id=$1"#,
     )
     .bind(id)
-    .bind(enrichment.contact_name)
-    .bind(enrichment.email)
-    .bind(enrichment.linkedin_url)
-    .bind(enrichment.website)
-    .bind(enrichment.sector_focus)
-    .bind(enrichment.stage_focus)
-    .bind(enrichment.ticket_size)
-    .bind(enrichment.geography)
-    .bind(enrichment.one_liner)
+    .bind(e.contact_name)
+    .bind(e.email)
+    .bind(e.linkedin_url)
+    .bind(e.website)
+    .bind(e.sector_focus)
+    .bind(e.stage_focus)
+    .bind(e.ticket_size)
+    .bind(e.geography)
+    .bind(e.one_liner)
     .execute(pool)
     .await;
     let _ = sqlx::query(

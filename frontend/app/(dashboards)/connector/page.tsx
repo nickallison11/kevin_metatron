@@ -10,7 +10,7 @@ import MetatronLoader from "@/components/MetatronLoader";
 type IntroRow = { id: string; person_a_name: string; person_b_name: string; status: string; created_at: string };
 type ReferralInfo = { total_referrals: number; converted: number };
 type Contact = { id: string; role: string; email: string | null; linkedin_url: string | null; sector_focus: string | null; one_liner: string | null; joined_user_id: string | null };
-type ConnectorProfile = { organisation?: string | null; bio?: string | null; speciality?: string | null; country?: string | null };
+type ConnectorProfile = { organisation?: string | null; bio?: string | null; speciality?: string | null; country?: string | null; linkedin_url?: string | null };
 
 const card = "flex flex-col gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-[var(--card-shadow)]";
 const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em]";
@@ -79,6 +79,7 @@ export default function ConnectorDashboardPage() {
     ["Organisation", Boolean(p.organisation?.trim())],
     ["About you", Boolean(p.bio?.trim())],
     ["Where you help", Boolean(p.speciality?.trim())],
+    ["LinkedIn", Boolean(p.linkedin_url?.trim())],
     ["Network imported", (contacts?.length ?? 0) > 0],
   ];
   const done = items.filter((i) => i[1]).length;
@@ -101,7 +102,7 @@ export default function ConnectorDashboardPage() {
 
         {profile && contacts && done < items.length && (
           <section className={`${card} md:flex-row md:flex-wrap md:items-center`}>
-            <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:basis-72">
               <div className="flex justify-between gap-2">
                 <strong>Complete your profile</strong>
                 <span className="text-sm text-[var(--text-muted)]">
@@ -127,7 +128,7 @@ export default function ConnectorDashboardPage() {
 
         {contacts && (
           <section className={`${card} border-transparent bg-[var(--feature)] md:flex-row md:flex-wrap md:items-center`}>
-            <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:basis-80">
               <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
               <span className="text-xl font-semibold">
                 {list.length === 0

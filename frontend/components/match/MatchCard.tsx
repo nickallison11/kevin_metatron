@@ -329,7 +329,7 @@ export function MatchCard({
       {statusLine}
       <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-5">
         {links}
-        {hasActions && <div className="ml-auto flex min-w-0 flex-1 justify-end">{buttons}</div>}
+        {hasActions && <div className="ml-auto flex min-w-0 basis-full justify-end sm:basis-auto sm:flex-1">{buttons}</div>}
       </div>
     </div>
   );

@@ -1032,7 +1032,7 @@ function ConnectorNetworkPageInner() {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" />
             </svg>
-            {enrichmentCredits} enrichment credits
+            {enrichmentCredits} {enrichmentCredits === 1 ? "enrichment" : "enrichments"} left
           </span>
           {isFreeTier && (
             <span className={atFreeLimit ? "text-[var(--danger)]" : "text-[var(--text-muted)]"}>{contactCount} of 50 contacts on Free</span>

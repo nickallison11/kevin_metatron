@@ -169,6 +169,60 @@ pub async fn plan_of(state: &AppState, user_id: Uuid) -> String {
     if pro { "pro" } else if basic { "basic" } else { "free" }.to_string()
 }
 
+/// Contacts an account may keep in its network.
+pub fn contact_limit(plan: &str) -> i64 {
+    match plan {
+        "pro" => env_num("NETWORK_CONTACTS_PRO", 10_000),
+        "basic" => env_num("NETWORK_CONTACTS_BASIC", 3_000),
+        _ => env_num("NETWORK_CONTACTS_FREE", 50),
+    }
+}
+
+/// Contacts an account may enrich each month (UTC) before using bought credits.
+pub fn monthly_enrichments(plan: &str) -> i64 {
+    match plan {
+        "pro" => env_num("ENRICH_MONTHLY_PRO", 600),
+        "basic" => env_num("ENRICH_MONTHLY_BASIC", 200),
+        _ => env_num("ENRICH_MONTHLY_FREE", 50),
+    }
+}
+
+fn env_num(name: &str, default: i64) -> i64 {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+}
+
+/// Contacts enriched this month.
+pub async fn used_this_month(db: &sqlx::PgPool, user_id: Uuid) -> i64 {
+    sqlx::query_scalar::<_, i32>(
+        "SELECT used FROM enrichment_usage WHERE user_id = $1 AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0) as i64
+}
+
+/// Enrichments left now: this month's allowance, then bought credits.
+pub fn left(plan: &str, used: i64, bought: i64) -> i64 {
+    (monthly_enrichments(plan) - used).max(0) + bought.max(0)
+}
+
+/// Counts one enrichment; true when it came out of bought credits.
+pub async fn count_one(db: &sqlx::PgPool, user_id: Uuid, plan: &str) -> bool {
+    let used: i32 = sqlx::query_scalar(
+        "INSERT INTO enrichment_usage (user_id, month, used) VALUES ($1, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 1)
+         ON CONFLICT (user_id, month) DO UPDATE SET used = enrichment_usage.used + 1
+         RETURNING used",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await
+    .unwrap_or(0);
+    used as i64 > monthly_enrichments(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +248,16 @@ mod tests {
         let t = for_model(&m);
         assert!(t.contains("partner at acme") && t.contains("jane"));
         assert!(!t.contains("legion_id") && !t.contains("socials") && !t.contains("company_linkedin_id"));
+    }
+
+    #[test]
+    fn allowance_then_bought_credits() {
+        assert_eq!(left("basic", 0, 0), 200);
+        assert_eq!(left("basic", 150, 10), 60);
+        assert_eq!(left("basic", 250, 10), 10);
+        assert_eq!(left("free", 50, 0), 0);
+        assert_eq!(contact_limit("pro"), 10_000);
+        assert_eq!(contact_limit("anything"), 50);
     }
 
     #[test]

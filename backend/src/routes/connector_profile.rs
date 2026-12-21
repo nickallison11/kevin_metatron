@@ -345,6 +345,8 @@ async fn fetch_dto(
     .await
     .map_err(internal)?;
     let plan = connector_plan(state, user_id).await?;
+    let plan_name = crate::contact_enrich::plan_of(state, user_id).await;
+    let used = crate::contact_enrich::used_this_month(&state.db, user_id).await;
 
     Ok(row
         .map(|r| ConnectorProfileDto {
@@ -354,7 +356,8 @@ async fn fetch_dto(
             country: r.country,
             connector_tier: Some(plan.clone()),
             ipfs_cid: r.ipfs_cid,
-            enrichment_credits: r.enrichment_credits,
+            // Enrichments left now: this month's allowance plus bought credits.
+            enrichment_credits: Some(crate::contact_enrich::left(&plan_name, used, r.enrichment_credits.unwrap_or(0) as i64) as i32),
             website: r.website,
             linkedin_url: r.linkedin_url,
         })
@@ -381,7 +384,7 @@ async fn connector_tier_and_active_count(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<(String, i64), (axum::http::StatusCode, String)> {
-    let tier = connector_plan(state, user_id).await?;
+    let tier = crate::contact_enrich::plan_of(state, user_id).await;
     let active_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM connector_network_contacts WHERE connector_user_id = $1 AND NOT is_archived",
     )
@@ -390,6 +393,12 @@ async fn connector_tier_and_active_count(
     .await
     .map_err(internal)?;
     Ok((tier, active_count))
+}
+
+fn contact_limit_reached(plan: &str) -> (axum::http::StatusCode, String) {
+    let limit = crate::contact_enrich::contact_limit(plan);
+    let next = if plan == "pro" { "" } else { " Upgrade to add more." };
+    (axum::http::StatusCode::PAYMENT_REQUIRED, format!("Contact limit reached: {limit} on your plan.{next}"))
 }
 
 async fn require_connector_paid(
@@ -687,11 +696,8 @@ async fn add_network_contact(
 ) -> Result<Json<NetworkContactRow>, (axum::http::StatusCode, String)> {
     let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
     let (tier, active_count) = connector_tier_and_active_count(&state, user_id).await?;
-    if tier == "free" && active_count >= 50 {
-        return Err((
-            axum::http::StatusCode::PAYMENT_REQUIRED,
-            "Contact limit reached. Upgrade to store unlimited contacts.".to_string(),
-        ));
+    if active_count >= crate::contact_enrich::contact_limit(&tier) {
+        return Err(contact_limit_reached(&tier));
     }
     if body.name.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "name is required".into()));
@@ -860,11 +866,8 @@ async fn import_network_csv(
     let (tier, mut active_count) = connector_tier_and_active_count(&state, user_id).await?;
     let (mut imported, mut skipped) = (0u32, 0u32);
     for line in body.csv.lines().skip(1) {
-        if tier == "free" && active_count >= 50 {
-            return Err((
-                axum::http::StatusCode::PAYMENT_REQUIRED,
-                "Contact limit reached. Upgrade to store unlimited contacts.".to_string(),
-            ));
+        if active_count >= crate::contact_enrich::contact_limit(&tier) {
+            return Err(contact_limit_reached(&tier));
         }
         let cols: Vec<&str> = line.splitn(12, ',').collect();
         if cols.len() < 2 {
@@ -1225,10 +1228,14 @@ async fn enrich_staged_contacts(
     .map_err(internal)?
     .flatten()
     .unwrap_or(0);
-    if credits_remaining <= 0 {
+    let plan_name = crate::contact_enrich::plan_of(&state, user_id).await;
+    let used = crate::contact_enrich::used_this_month(&state.db, user_id).await;
+    let left = crate::contact_enrich::left(&plan_name, used, credits_remaining as i64);
+    if left <= 0 {
+        let allowance = crate::contact_enrich::monthly_enrichments(&plan_name);
         return Err((
             axum::http::StatusCode::PAYMENT_REQUIRED,
-            "No enrichment credits remaining. Purchase a credit pack to continue.".to_string(),
+            format!("You've used this month's {allowance} enrichments. They renew on the 1st."),
         ));
     }
     let gemini_key = std::env::var("GEMINI_API_KEY").map_err(|_| {
@@ -1274,6 +1281,9 @@ async fn enrich_staged_contacts(
         .map_err(internal)?
     };
 
+    // Only as many as are left this month; the rest stay waiting.
+    let mut rows = rows;
+    rows.truncate(left as usize);
     let count = rows.len();
 
     let pool = state.db.clone();
@@ -1405,11 +1415,8 @@ async fn import_from_staging(
 
     let mut imported = 0u32;
     for row in &rows {
-        if tier == "free" && active_count >= 50 {
-            return Err((
-                axum::http::StatusCode::PAYMENT_REQUIRED,
-                "Contact limit reached. Upgrade to store unlimited contacts.".to_string(),
-            ));
+        if active_count >= crate::contact_enrich::contact_limit(&tier) {
+            return Err(contact_limit_reached(&tier));
         }
         let name = row
             .contact_name
@@ -1497,7 +1504,7 @@ async fn enrich_one_contact(
             let (linkedin, site) = crate::contact_enrich::direct_links(&m);
             data.linkedin_url = data.linkedin_url.or(linkedin);
             data.website = data.website.or(site);
-            save_enrichment(pool, user_id, id, data).await;
+            save_enrichment(pool, user_id, plan, id, data).await;
             return;
         }
     }
@@ -1649,7 +1656,7 @@ async fn enrich_one_contact(
         }
     };
 
-    save_enrichment(pool, user_id, id, enrichment).await;
+    save_enrichment(pool, user_id, plan, id, enrichment).await;
 }
 
 /// Gemini reads a Data Legion record (no web search) into the contact fields.
@@ -1699,8 +1706,9 @@ async fn read_record(
 }
 
 /// Saves enrichment into a staged contact without overwriting anything the
-/// spreadsheet already had, and uses one enrichment credit.
-async fn save_enrichment(pool: &sqlx::PgPool, user_id: Uuid, id: Uuid, e: EnrichmentData) {
+/// spreadsheet already had. Counts it toward the month's allowance; bought
+/// credits are used only once that is spent.
+async fn save_enrichment(pool: &sqlx::PgPool, user_id: Uuid, plan: &str, id: Uuid, e: EnrichmentData) {
     let _ = sqlx::query(
         r#"UPDATE connector_network_staging SET
                  status='enriched', enriched_at=now(), updated_at=now(),
@@ -1727,14 +1735,16 @@ async fn save_enrichment(pool: &sqlx::PgPool, user_id: Uuid, id: Uuid, e: Enrich
     .bind(e.one_liner)
     .execute(pool)
     .await;
-    let _ = sqlx::query(
-        "UPDATE connector_profiles
-         SET enrichment_credits = GREATEST(enrichment_credits - 1, 0)
-         WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .execute(pool)
-    .await;
+    if crate::contact_enrich::count_one(pool, user_id, plan).await {
+        let _ = sqlx::query(
+            "UPDATE connector_profiles
+             SET enrichment_credits = GREATEST(enrichment_credits - 1, 0)
+             WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .execute(pool)
+        .await;
+    }
 }
 
 async fn export_network(

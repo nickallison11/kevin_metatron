@@ -137,7 +137,9 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
           <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Browse Investors</span>
           <h1 className="text-[28px] font-semibold tracking-tight text-[var(--text)]">Every investor on metatron</h1>
           <p className="text-sm text-[var(--text-muted)]">
-            Search the full directory, or turn on Your matches for Kevin&apos;s picks.
+            {matches.length > 0
+              ? "Search the full directory, or turn on Your matches for Kevin’s picks."
+              : "Search the full directory."}
           </p>
         </header>
 

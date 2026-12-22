@@ -37,8 +37,14 @@ pub fn localize_links(s: &str) -> String {
 /// and friends actually emit). Keeps links readable as "label (href)" since
 /// plaintext clients can't render the anchor.
 fn html_to_text(html: &str) -> String {
+    // The font import in `<style>` isn't text.
+    let mut html = html.to_string();
+    while let Some(start) = html.find("<style") {
+        let end = html[start..].find("</style>").map_or(html.len(), |i| start + i + "</style>".len());
+        html.replace_range(start..end, "");
+    }
     let mut with_links = String::with_capacity(html.len());
-    let mut rest = html;
+    let mut rest = html.as_str();
     while let Some(a_start) = rest.find("<a ") {
         with_links.push_str(&rest[..a_start]);
         let after_a = &rest[a_start..];
@@ -1384,4 +1390,15 @@ pub fn intro_passed_html(investor_name: &str, pass_message: &str, to_investor: b
     )
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{html_to_text, shell_html};
 
+    #[test]
+    fn plain_text_leaves_out_the_styles() {
+        let text = html_to_text(&shell_html("Hello", r#"<p>Read <a href="https://metatron.id">this</a></p>"#));
+        assert!(text.starts_with("Hello"), "{text}");
+        assert!(text.contains("Read this (https://metatron.id)"), "{text}");
+        assert_eq!(html_to_text("<p>a</p><style>.x{}</style><p>b</p><style>.y{}"), "a\n\nb");
+    }
+}

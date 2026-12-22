@@ -314,14 +314,13 @@ async fn display_name(state: &AppState, user_id: Uuid) -> String {
 
 /// Email plus the user's one messaging channel (WhatsApp or Telegram).
 pub(crate) async fn notify_user(state: &AppState, user_id: Uuid, subject: &str, text: &str) {
-    let r: Option<(String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT email, telegram_id, whatsapp_number FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-    let Some((email, tg, wa)) = r else { return };
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+    let Some(email) = email else { return };
 
     let html = format!(
         "<p>{}</p>",
@@ -337,18 +336,9 @@ pub(crate) async fn notify_user(state: &AppState, user_id: Uuid, subject: &str, 
     )
     .await;
 
-    if let (Some(tg), Some(token)) = (tg.filter(|s| !s.trim().is_empty()), state.telegram_bot_token.as_deref()) {
-        let _ = state
-            .http_client
-            .post(format!("https://api.telegram.org/bot{token}/sendMessage"))
-            .json(&json!({ "chat_id": tg, "text": text }))
-            .send()
-            .await;
-    } else if let Some(wa) = wa.filter(|s| !s.trim().is_empty()) {
-        let link = format!("{}/startup", state.frontend_url);
-        let t = crate::channel::Template { name: "deck_activity", params: vec![subject.to_string(), link] };
-        crate::channel::whatsapp_notify(state, &wa, text, Some(t)).await;
-    }
+    let link = format!("{}/startup", state.frontend_url);
+    let t = crate::channel::Template { name: "deck_activity", params: vec![subject.to_string(), link] };
+    crate::channel::alert(state, user_id, text, Some(t)).await;
 }
 
 fn html_escape(s: &str) -> String {

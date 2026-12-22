@@ -172,8 +172,8 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     let investor_name = firm_name.unwrap_or_else(|| investor_email.clone());
 
     #[allow(clippy::type_complexity)]
-    let investor_notif: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool, Option<String>, bool, bool)> = sqlx::query_as(
-        r#"SELECT telegram_id, whatsapp_number, first_name, last_name, COALESCE(shared_phone, phone_number),
+    let investor_notif: Option<(Option<String>, Option<String>, Option<String>, Option<String>, bool, Option<String>, bool, bool)> = sqlx::query_as(
+        r#"SELECT whatsapp_number, first_name, last_name, COALESCE(shared_phone, phone_number),
                   share_phone_on_intro, CASE WHEN share_linkedin_on_intro THEN linkedin_url END,
                   share_name_on_intro, share_email_on_intro
            FROM users WHERE id = $1"#,
@@ -183,8 +183,8 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     .await
     .ok()
     .flatten();
-    let (inv_tg, inv_wa, inv_first, inv_last, inv_phone, inv_share_phone, inv_linkedin, inv_share_name, inv_share_email) =
-        investor_notif.unwrap_or((None, None, None, None, None, true, None, true, true));
+    let (inv_wa, inv_first, inv_last, inv_phone, inv_share_phone, inv_linkedin, inv_share_name, inv_share_email) =
+        investor_notif.unwrap_or((None, None, None, None, true, None, true, true));
     // Name off: the card uses the firm name (Settings > Intro sharing).
     let (inv_first, inv_last) = if inv_share_name { (inv_first, inv_last) } else { (None, None) };
     let inv_linkedin = linkedin_link(inv_linkedin.as_deref());
@@ -273,19 +273,9 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             inv_vcard.as_bytes(),
         )
         .await;
-        if let (Some(tg), Some(bot)) = (f_tg.as_deref(), state.telegram_bot_token.as_deref()) {
-            let _ = state
-                .http_client
-                .post(format!("https://api.telegram.org/bot{bot}/sendMessage", bot = bot))
-                .json(&serde_json::json!({"chat_id": tg, "text": f_msg}))
-                .send()
-                .await;
-        }
-        if let Some(wa) = f_wa.as_deref() {
-            let link = format!("{}/startup/investors?mine=1", state.frontend_url);
-            let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
-            crate::channel::whatsapp_notify(state, wa, &f_msg, Some(t)).await;
-        }
+        let link = format!("{}/startup/investors?mine=1", state.frontend_url);
+        let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
+        crate::channel::alert(state, founder_user_id, &f_msg, Some(t)).await;
 
         let deck_msg = deck_url
             .as_deref()
@@ -349,17 +339,22 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             vcard.as_bytes(),
         )
         .await;
-        if let (Some(tg), Some(bot)) = (inv_tg.as_deref(), state.telegram_bot_token.as_deref()) {
-            // Native card only Telegram -> Telegram, and only with a phone (sendContact
-            // requires one); otherwise the contact details ride along in the text.
-            let telegram_card_phone = card_phone.as_deref().filter(|_| founder_on_telegram);
-            let text = if telegram_card_phone.is_some() { &inv_msg } else { &inv_msg_with_contact };
-            let _ = state
-                .http_client
-                .post(format!("https://api.telegram.org/bot{bot}/sendMessage", bot = bot))
-                .json(&serde_json::json!({"chat_id": tg, "text": text}))
-                .send()
-                .await;
+        // Native card only on the same app: Telegram -> Telegram with a phone
+        // (sendContact requires one), or WhatsApp -> WhatsApp. Otherwise the
+        // details ride along in the text. The conversation keeps them always.
+        let route = crate::channel::route(state, investor_user_id).await;
+        let telegram_card_phone = card_phone.as_deref().filter(|_| founder_on_telegram);
+        let native_card = match &route {
+            Some(crate::channel::Route::Telegram(_)) => telegram_card_phone.is_some(),
+            Some(crate::channel::Route::WhatsApp(_)) => founder_on_whatsapp,
+            None => false,
+        };
+        let text = if native_card { &inv_msg } else { &inv_msg_with_contact };
+        let link = format!("{}/investor/startups?mine=1", state.frontend_url);
+        let t = crate::channel::Template { name: "intro_update", params: vec![company.clone(), link] };
+        let sent = crate::channel::alert_on(state, investor_user_id, route.clone(), text, &inv_msg_with_contact, Some(t)).await;
+
+        if let (Some(crate::channel::Route::Telegram(tg)), Some(bot)) = (&route, state.telegram_bot_token.as_deref()) {
             if let Some(phone) = telegram_card_phone {
                 match state
                     .http_client
@@ -384,24 +379,14 @@ pub async fn send_kevin_warm_email_for_intro_accept(
                 }
             }
         }
-        // The contact card is a free-form message: only inside the window.
-        let inv_in_window = match inv_wa.as_deref() {
-            Some(wa) => crate::channel::whatsapp_in_window(state, wa).await,
-            None => false,
-        };
-        if let Some(wa) = inv_wa.as_deref() {
-            // Native card only WhatsApp -> WhatsApp; otherwise details go in the text.
-            let text = if founder_on_whatsapp { &inv_msg } else { &inv_msg_with_contact };
-            let link = format!("{}/investor/startups?mine=1", state.frontend_url);
-            let t = crate::channel::Template { name: "intro_update", params: vec![company.clone(), link] };
-            crate::channel::whatsapp_notify(state, wa, text, Some(t)).await;
-        }
-        if let (Some(wa), Some(tok), Some(pid), true, true) = (
-            inv_wa.as_deref(),
+        // The contact card is a free-form message: only when the text went out
+        // as one, so inside the 24-hour window.
+        if let (Some(crate::channel::Route::WhatsApp(wa)), Some(crate::channel::Sent::WhatsApp), Some(tok), Some(pid), true) = (
+            &route,
+            sent,
             state.whatsapp_access_token.as_deref(),
             state.whatsapp_phone_number_id.as_deref(),
             founder_on_whatsapp,
-            inv_in_window,
         ) {
             let url = format!("https://graph.facebook.com/v24.0/{pid}/messages", pid = pid);
             let mut contact = serde_json::json!({

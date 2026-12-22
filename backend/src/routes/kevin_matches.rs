@@ -448,15 +448,15 @@ async fn view_deck(
             .await
             .map_err(internal)?;
 
-        let founder: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT u.email, u.telegram_id, u.whatsapp_number, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+        let founder: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT u.email, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
         )
         .bind(founder_id)
         .fetch_optional(&state.db)
         .await
         .map_err(internal)?;
 
-        if let Some((f_email, f_tg, f_wa, company_name)) = founder {
+        if let Some((f_email, company_name)) = founder {
             let company = company_name.unwrap_or_else(|| "your company".to_string());
             let subject = format!("{} viewed your pitch deck", investor_name);
             let html = email::deck_viewed_html(&investor_name, &company);
@@ -473,22 +473,12 @@ async fn view_deck(
                 &html,
             )
             .await;
-            if let (Some(tg), Some(bot)) = (f_tg.as_deref(), state.telegram_bot_token.as_deref()) {
-                let _ = state
-                    .http_client
-                    .post(format!("https://api.telegram.org/bot{bot}/sendMessage", bot = bot))
-                    .json(&serde_json::json!({"chat_id": tg, "text": msg}))
-                    .send()
-                    .await;
-            }
-            if let Some(wa) = f_wa.as_deref() {
-                let link = format!("{}/startup", state.frontend_url);
-                let t = crate::channel::Template {
-                    name: "deck_activity",
-                    params: vec![format!("{investor_name} viewed your deck for {company}"), link],
-                };
-                crate::channel::whatsapp_notify(&state, wa, &msg, Some(t)).await;
-            }
+            let link = format!("{}/startup", state.frontend_url);
+            let t = crate::channel::Template {
+                name: "deck_activity",
+                params: vec![format!("{investor_name} viewed your deck for {company}"), link],
+            };
+            crate::channel::alert(&state, founder_id, &msg, Some(t)).await;
         }
     }
     Ok(Json(serde_json::json!({"ok": true, "deck_url": deck_url})))
@@ -624,15 +614,15 @@ pub(crate) async fn answer_intro_request(
         let _ = connections::mark_connect_declined_for_pair(&state.db, requester_id, matched_uid).await;
     }
 
-    let founder: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT u.email, u.telegram_id, u.whatsapp_number, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+    let founder: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT u.email, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
     )
     .bind(requester_id)
     .fetch_optional(&state.db)
     .await
     .map_err(internal)?;
 
-    if let Some((f_email, f_tg, f_wa, company_name)) = founder {
+    if let Some((f_email, company_name)) = founder {
         let company = company_name.unwrap_or_else(|| "your company".to_string());
         let template = template_opt.as_deref().unwrap_or(DEFAULT_PASS_TEMPLATE);
         let pass_msg = template
@@ -649,19 +639,9 @@ pub(crate) async fn answer_intro_request(
             &html,
         )
         .await;
-        if let (Some(tg), Some(bot)) = (f_tg.as_deref(), state.telegram_bot_token.as_deref()) {
-            let _ = state
-                .http_client
-                .post(format!("https://api.telegram.org/bot{bot}/sendMessage", bot = bot))
-                .json(&serde_json::json!({"chat_id": tg, "text": pass_msg}))
-                .send()
-                .await;
-        }
-        if let Some(wa) = f_wa.as_deref() {
-            let link = format!("{}/startup/investors?mine=1", state.frontend_url);
-            let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
-            crate::channel::whatsapp_notify(state, wa, &pass_msg, Some(t)).await;
-        }
+        let link = format!("{}/startup/investors?mine=1", state.frontend_url);
+        let t = crate::channel::Template { name: "intro_update", params: vec![investor_name.clone(), link] };
+        crate::channel::alert(state, requester_id, &pass_msg, Some(t)).await;
     }
     Ok(())
 }
@@ -1787,8 +1767,6 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
     #[derive(sqlx::FromRow)]
     struct Recipient {
         email: String,
-        telegram_id: Option<String>,
-        whatsapp_number: Option<String>,
         role: String,
     }
     // Claims this week's alert, so two runs at once can't both send.
@@ -1796,7 +1774,7 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         r#"UPDATE users SET strong_match_alert_at = NOW()
             WHERE id = $1
               AND (strong_match_alert_at IS NULL OR strong_match_alert_at < NOW() - INTERVAL '7 days')
-        RETURNING email, telegram_id, whatsapp_number, role::text"#,
+        RETURNING email, role::text"#,
     )
     .bind(user_id)
     .fetch_optional(&state.db)
@@ -1839,27 +1817,11 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
         m.name, m.score
     );
 
-    let wa = r.whatsapp_number.as_deref().filter(|s| !s.trim().is_empty());
-    let tg = r.telegram_id.as_deref().filter(|s| !s.trim().is_empty());
-    let sent = if let Some(to) = wa {
-        let t = crate::channel::Template {
-            name: "match_alert",
-            params: vec![m.name.clone(), m.score.to_string(), link.clone()],
-        };
-        crate::channel::whatsapp_notify(state, to, &text, Some(t)).await
-    } else if let (Some(chat_id), Some(bot_token)) = (tg, state.telegram_bot_token.as_deref()) {
-        state
-            .http_client
-            .post(format!("https://api.telegram.org/bot{bot_token}/sendMessage"))
-            .json(&serde_json::json!({ "chat_id": chat_id, "text": text }))
-            .send()
-            .await
-            .map(|res| res.status().is_success())
-            .unwrap_or(false)
-    } else {
-        false
+    let t = crate::channel::Template {
+        name: "match_alert",
+        params: vec![m.name.clone(), m.score.to_string(), link.clone()],
     };
-    if sent {
+    if crate::channel::alert(state, user_id, &text, Some(t)).await.is_some() {
         return;
     }
 
@@ -1940,6 +1902,14 @@ async fn intro_outside_founder(
     Ok(serde_json::json!({"ok": true, "goes_out": super::monday_email::next_date(&state.db).await}))
 }
 
+/// "email", or "email and WhatsApp": how an intro request reached them.
+fn channels_used(sent: Option<crate::channel::Sent>) -> String {
+    match sent {
+        Some(s) => format!("email and {}", s.app_name()),
+        None => "email".to_string(),
+    }
+}
+
 /// Test address that takes every investor intro instead of the real investor.
 /// Unset or empty means live: intros go to the investor.
 pub(crate) fn intro_test_email() -> Option<String> {
@@ -2001,15 +1971,15 @@ pub(crate) async fn request_intro_for(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| investor_email.clone());
 
-        let founder: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT u.email, u.telegram_id, u.whatsapp_number, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+        let founder: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT u.email, p.company_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
         )
         .bind(founder_id)
         .fetch_optional(&state.db)
         .await
         .map_err(internal)?;
 
-        if let Some((founder_email, founder_tg, founder_wa, company_name)) = founder {
+        if let Some((founder_email, company_name)) = founder {
             let company = company_name.unwrap_or_else(|| "your company".to_string());
             let review_url = crate::routes::match_page::url(&state, match_id, founder_id);
             let subject = format!("{} would like an intro", investor_name);
@@ -2024,18 +1994,8 @@ pub(crate) async fn request_intro_for(
                 &html,
             )
             .await;
-            if let (Some(tg), Some(bot)) = (founder_tg.as_deref(), state.telegram_bot_token.as_deref()) {
-                let _ = state
-                    .http_client
-                    .post(format!("https://api.telegram.org/bot{bot}/sendMessage", bot = bot))
-                    .json(&serde_json::json!({"chat_id": tg, "text": msg}))
-                    .send()
-                    .await;
-            }
-            if let Some(wa) = founder_wa.as_deref() {
-                let t = crate::channel::Template { name: "intro_request_update", params: vec![investor_name.clone(), review_url.clone()] };
-                crate::channel::whatsapp_notify(&state, wa, &msg, Some(t)).await;
-            }
+            let t = crate::channel::Template { name: "intro_request_update", params: vec![investor_name.clone(), review_url] };
+            crate::channel::alert(&state, founder_id, &msg, Some(t)).await;
         }
 
         sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
@@ -2137,16 +2097,6 @@ pub(crate) async fn request_intro_for(
     let mut goes_out: Option<String> = None;
     let mut investor_display_name = String::from("the investor");
 
-    // Founder channels are fetched once here so branches that self-handle
-    // founder notifications (e.g. registered investor) can reference them.
-    let founder_channels: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT telegram_id, whatsapp_number FROM users WHERE id = $1",
-    )
-    .bind(user.id)
-    .fetch_optional(&state.db)
-    .await
-    .unwrap_or(None);
-
     // When a branch sends the founder-side confirmation + messaging itself,
     // set this flag so the shared tail code doesn't duplicate the sends.
     let mut founder_notified_in_branch = false;
@@ -2196,71 +2146,17 @@ pub(crate) async fn request_intro_for(
             super::monday_email::queue(&state.db, match_id, contact_id, &real_email).await.map_err(internal)?;
             goes_out = Some(super::monday_email::next_date(&state.db).await);
 
-            let mut sent_telegram = false;
-            let mut sent_whatsapp = false;
-
-            // Look up investor's Telegram and WhatsApp via their email
-            let investor_channels_row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                    "SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
-                )
-                // The contact's own address: with INTRO_TEST_EMAIL set this
-                // used to find the test account and message its WhatsApp.
-                .bind(&real_email)
-                .fetch_optional(&state.db)
-                .await
-                .unwrap_or(None);
-
-            let (investor_tg, investor_wa) =
-                investor_channels_row.unwrap_or((None, None));
-
-            // Investor Telegram
-            if let (Some(tg_id), Some(bot_token)) = (
-                investor_tg.as_deref().filter(|s| !s.trim().is_empty()),
-                state.telegram_bot_token.as_deref(),
-            ) {
+            // The contact may have an account too. Looked up by their own
+            // address: with INTRO_TEST_EMAIL set this used to find the test
+            // account and message its WhatsApp.
+            let mut sent = None;
+            if let Some(investor_id) = crate::channel::user_by_email(&state, &real_email).await {
                 let deck_line = founder_deck_url
                     .as_deref()
                     .map(|u| format!("\nDeck: {u}"))
                     .unwrap_or_default();
-                let tg_text = format!(
+                let text = format!(
                     "New intro request via metatron\n\n{} ({}) would like to connect.\nStage: {} · Sector: {}\n\nWhy Kevin matched you:\n{}{}\n\nReply via metatron or email {}.",
-                    company_name,
-                    founder_one_liner,
-                    founder_stage,
-                    founder_sector,
-                    reasoning,
-                    deck_line,
-                    founder_email,
-                );
-                let tg_url = format!("https://api.telegram.org/bot{}/sendMessage", bot_token);
-                let tg_payload = serde_json::json!({
-                    "chat_id": tg_id,
-                    "text": tg_text,
-                });
-                match state.http_client.post(&tg_url).json(&tg_payload).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        sent_telegram = true;
-                    }
-                    Ok(resp) => {
-                        tracing::warn!(
-                            "investor telegram notification failed status={}",
-                            resp.status()
-                        );
-                    }
-                    Err(e) => {
-                        tracing::warn!("investor telegram notification error: {e}");
-                    }
-                }
-            }
-
-            // Investor WhatsApp
-            if let Some(wa_number) = investor_wa.as_deref().filter(|s| !s.trim().is_empty()) {
-                let deck_line = founder_deck_url
-                    .as_deref()
-                    .map(|u| format!("\nDeck: {u}"))
-                    .unwrap_or_default();
-                let wa_text = format!(
-                    "metatron intro request\n\n{} ({}) would like to connect.\nStage: {} · Sector: {}\n\nWhy Kevin matched you:\n{}{}\n\nReply via metatron or email {}.",
                     company_name,
                     founder_one_liner,
                     founder_stage,
@@ -2271,16 +2167,9 @@ pub(crate) async fn request_intro_for(
                 );
                 let link = format!("{}/investor", state.frontend_url);
                 let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
-                sent_whatsapp = crate::channel::whatsapp_notify(&state, wa_number, &wa_text, Some(t)).await;
+                sent = crate::channel::alert(&state, investor_id, &text, Some(t)).await;
             }
-
-            // Build human-readable channels string
-            investor_channels = match (sent_telegram, sent_whatsapp) {
-                (true, true) => "email, Telegram and WhatsApp".to_string(),
-                (true, false) => "email and Telegram".to_string(),
-                (false, true) => "email and WhatsApp".to_string(),
-                (false, false) => "email".to_string(),
-            };
+            investor_channels = channels_used(sent);
         } else {
             // Create connector_introduction record and notify connector
             let _ = sqlx::query(
@@ -2329,15 +2218,13 @@ pub(crate) async fn request_intro_for(
         }
     } else if let Some(investor_user_id) = matched_user_id {
         // Registered platform investor — look up their details directly
-        let investor_row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT email, telegram_id, whatsapp_number FROM users WHERE id = $1",
-        )
-        .bind(investor_user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal)?;
+        let investor_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+            .bind(investor_user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal)?;
 
-        if let Some((investor_email, investor_telegram_id, investor_whatsapp)) = investor_row {
+        if let Some(investor_email) = investor_email {
             // Pull investor display name from investor_profiles
             let investor_name: String = sqlx::query_scalar::<_, Option<String>>(
                 "SELECT firm_name FROM investor_profiles WHERE user_id = $1",
@@ -2351,21 +2238,6 @@ pub(crate) async fn request_intro_for(
             .unwrap_or_else(|| investor_email.clone());
 
             let to_email = intro_test_email().unwrap_or_else(|| investor_email.clone());
-
-            // Build investor_channels string
-            let mut channels: Vec<&str> = vec!["email"];
-            if investor_telegram_id.is_some() {
-                channels.push("Telegram");
-            }
-            if investor_whatsapp.is_some() {
-                channels.push("WhatsApp");
-            }
-            let investor_channels_local = match channels.as_slice() {
-                [a] => a.to_string(),
-                [a, b] => format!("{a} and {b}"),
-                [a, b, c] => format!("{a}, {b} and {c}"),
-                _ => "email".to_string(),
-            };
 
             // Investor email
             let deck_url = founder_deck_url.as_deref();
@@ -2393,74 +2265,29 @@ pub(crate) async fn request_intro_for(
             )
             .await;
 
-            // Investor Telegram — when INTRO_TEST_EMAIL is set, re-resolve to the
-            // test recipient's Telegram instead of the real investor's.
-            let effective_telegram = if intro_test_email().is_some() {
-                sqlx::query_scalar::<_, Option<String>>(
-                    "SELECT telegram_id FROM users WHERE LOWER(email) = LOWER($1)",
-                )
-                .bind(&to_email)
-                .fetch_optional(&state.db)
-                .await
-                .unwrap_or(None)
-                .flatten()
-            } else {
-                investor_telegram_id.clone()
+            // With INTRO_TEST_EMAIL set, the alert goes to the test account too.
+            let alert_to = match intro_test_email() {
+                Some(t) => crate::channel::user_by_email(&state, &t).await,
+                None => Some(investor_user_id),
             };
-
-            if let (Some(tg_id), Some(bot_token)) =
-                (effective_telegram, state.telegram_bot_token.as_deref())
-            {
-                let tg_msg = format!(
-                    "👋 {}, Kevin here.\n\nI've matched you with a founder I think you should meet.\n\nHere's why:\n{}\n\n🏢 {}\n💡 {}\n📍 Stage: {} · Sector: {}{}",
-                    investor_name,
-                    reasoning_str,
-                    company_name,
-                    founder_one_liner,
-                    founder_stage,
-                    founder_sector,
-                    deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
-                let _ = state
-                    .http_client
-                    .post(format!(
-                        "https://api.telegram.org/bot{}/sendMessage",
-                        bot_token
-                    ))
-                    .json(&serde_json::json!({ "chat_id": tg_id, "text": tg_msg }))
-                    .send()
-                    .await;
-            }
-
-            // Investor WhatsApp
-            let effective_whatsapp = if intro_test_email().is_some() {
-                sqlx::query_scalar::<_, Option<String>>(
-                    "SELECT whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
-                )
-                .bind(&to_email)
-                .fetch_optional(&state.db)
-                .await
-                .unwrap_or(None)
-                .flatten()
-            } else {
-                investor_whatsapp
-            };
-
-            if let Some(wa_number) = effective_whatsapp.as_deref() {
-                let wa_msg = format!(
-                    "👋 {}, Kevin here.\n\nI've matched you with a founder I think you should meet.\n\nHere's why:\n{}\n\n🏢 {}\n💡 {}\n📍 Stage: {} · Sector: {}{}",
-                    investor_name,
-                    reasoning_str,
-                    company_name,
-                    founder_one_liner,
-                    founder_stage,
-                    founder_sector,
-                    deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default()
-                ) + &format!("\n\nAccept or decline: {}", crate::routes::match_page::url(&state, match_id, investor_user_id));
+            let mut sent = None;
+            if let Some(alert_to) = alert_to {
                 let link = crate::routes::match_page::url(&state, match_id, investor_user_id);
+                let msg = format!(
+                    "👋 {}, Kevin here.\n\nI've matched you with a founder I think you should meet.\n\nHere's why:\n{}\n\n🏢 {}\n💡 {}\n📍 Stage: {} · Sector: {}{}\n\nAccept or decline: {}",
+                    investor_name,
+                    reasoning_str,
+                    company_name,
+                    founder_one_liner,
+                    founder_stage,
+                    founder_sector,
+                    deck_url.map(|u| format!("\n📄 Deck: {}", u)).unwrap_or_default(),
+                    link
+                );
                 let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
-                crate::channel::whatsapp_notify(&state, wa_number, &wa_msg, Some(t)).await;
+                sent = crate::channel::alert(&state, alert_to, &msg, Some(t)).await;
             }
+            let investor_channels_local = channels_used(sent);
 
             // Founder confirmation — same as metatron connect path
             email::send_email(
@@ -2479,26 +2306,12 @@ pub(crate) async fn request_intro_for(
             )
             .await;
 
-            // Founder Telegram
-            if let Some((founder_tg, _)) = founder_channels.as_ref() {
-                if let (Some(tg_id), Some(bot_token)) =
-                    (founder_tg.as_deref(), state.telegram_bot_token.as_deref())
-                {
-                    let msg = format!(
-                        "✅ Done! I've asked {} for an intro.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and can accept or pass. I'll tell you as soon as they answer.",
-                        investor_name, reasoning_str, investor_channels_local
-                    );
-                    let _ = state
-                        .http_client
-                        .post(format!(
-                            "https://api.telegram.org/bot{}/sendMessage",
-                            bot_token
-                        ))
-                        .json(&serde_json::json!({ "chat_id": tg_id, "text": msg }))
-                        .send()
-                        .await;
-                }
-            }
+            // A confirmation only, so no template outside WhatsApp's window.
+            let msg = format!(
+                "✅ Done! I've asked {} for an intro.\n\nHere's what I told them:\n{}\n\nThey've been notified via {} and can accept or pass. I'll tell you as soon as they answer.",
+                investor_name, reasoning_str, investor_channels_local
+            );
+            crate::channel::alert(&state, user.id, &msg, None).await;
 
             // Propagate for completeness (so subsequent reads reflect reality),
             // then mark the founder-side as handled so tail code skips duplicates.
@@ -2548,32 +2361,8 @@ pub(crate) async fn request_intro_for(
             founder_reasoning
         );
 
-        if let Some((telegram_id, whatsapp_number)) = founder_channels {
-            // Telegram notification
-            if let (Some(tg_id), Some(bot_token)) =
-                (telegram_id, state.telegram_bot_token.as_deref())
-            {
-                let tg_url = format!("https://api.telegram.org/bot{}/sendMessage", bot_token);
-                let tg_payload = serde_json::json!({
-                    "chat_id": tg_id,
-                    "text": kevin_msg,
-                });
-                if let Err(e) = state
-                    .http_client
-                    .post(&tg_url)
-                    .json(&tg_payload)
-                    .send()
-                    .await
-                {
-                    tracing::warn!("founder telegram notification failed: {e}");
-                }
-            }
-
-            // WhatsApp: a confirmation only, so no template outside the window.
-            if let Some(wa_number) = whatsapp_number.as_deref() {
-                crate::channel::whatsapp_notify(&state, wa_number, &kevin_msg, None).await;
-            }
-        }
+        // A confirmation only, so no template outside WhatsApp's window.
+        crate::channel::alert(&state, user.id, &kevin_msg, None).await;
     }
 
     Ok(serde_json::json!({"ok": true, "goes_out": goes_out}))

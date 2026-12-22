@@ -483,11 +483,11 @@ async fn messaging_session(state: &AppState, user_id: Uuid) -> Option<(Uuid, boo
     Some((session_id, is_new))
 }
 
-/// Kevin's last message in a conversation.
+/// Kevin's last reply in a conversation; alerts he sent in between don't count.
 async fn last_reply_in_session(state: &AppState, session_id: Uuid) -> Option<String> {
     sqlx::query_scalar(
         r#"SELECT content FROM kevin_chat_turns
-            WHERE session_id = $1 AND role = 'assistant'
+            WHERE session_id = $1 AND role = 'assistant' AND kind = 'chat'
             ORDER BY created_at DESC LIMIT 1"#,
     )
     .bind(session_id)
@@ -645,7 +645,8 @@ pub(crate) async fn kevin_reply_for_linked_user(
     };
 
     let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(state, user.id).await;
-    let context = format!("{}{follow_ups}", build_context(state, user.id, &user.role).await);
+    let alerts = crate::channel::recent_alerts_section(state, user.id).await;
+    let context = format!("{}{follow_ups}{alerts}", build_context(state, user.id, &user.role).await);
     let memory_section = memory_section_from_recalled(recalled);
     let system = email::localize_links(&kevin_system_prompt(&format!("{context}{memory_section}"), MESSAGING_NOTE));
 
@@ -730,9 +731,14 @@ pub(crate) async fn kevin_reply_for_linked_user(
     let assistant_msg = reply.clone();
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
-               VALUES ($1, 'user', $2, $3, NOW()),
-                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, channel, created_at)
+               SELECT $1, t.role, t.content, $3,
+                      CASE WHEN NULLIF(u.telegram_id, '') IS NOT NULL THEN 'telegram'
+                           WHEN NULLIF(u.whatsapp_number, '') IS NOT NULL THEN 'whatsapp' END,
+                      NOW() + t.after
+                 FROM users u,
+                      (VALUES ('user', $2::text, INTERVAL '0'), ('assistant', $4::text, INTERVAL '1 millisecond')) AS t(role, content, after)
+                WHERE u.id = $1"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -1118,7 +1124,8 @@ async fn chat(
     };
 
     let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(&state, user.id).await;
-    let context = format!("{}{follow_ups}", build_context(&state, user.id, &user.role).await);
+    let alerts = crate::channel::recent_alerts_section(&state, user.id).await;
+    let context = format!("{}{follow_ups}{alerts}", build_context(&state, user.id, &user.role).await);
     let memory_section = memory_section_from_recalled(recalled);
 
     let role_extra = body
@@ -1244,9 +1251,9 @@ async fn chat(
     let session_id = body.session_id;
     tokio::spawn(async move {
         let _ = sqlx::query(
-            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, created_at)
-               VALUES ($1, 'user', $2, $3, NOW()),
-                      ($1, 'assistant', $4, $3, NOW() + INTERVAL '1 millisecond')"#,
+            r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, channel, created_at)
+               VALUES ($1, 'user', $2, $3, 'app', NOW()),
+                      ($1, 'assistant', $4, $3, 'app', NOW() + INTERVAL '1 millisecond')"#,
         )
         .bind(uid2)
         .bind(&user_msg)
@@ -2413,10 +2420,9 @@ async fn run_kevin_tool(
             #[derive(sqlx::FromRow)]
             struct FounderRow {
                 email: String,
-                telegram_id: Option<String>,
             }
             let founder: Option<FounderRow> = sqlx::query_as(
-                "SELECT email, telegram_id FROM users WHERE id = $1",
+                "SELECT email FROM users WHERE id = $1",
             )
             .bind(intro.startup_user_id)
             .fetch_optional(&state.db)
@@ -2436,25 +2442,14 @@ async fn run_kevin_tool(
             .unwrap_or_else(|| user_email.to_string());
 
             if let Some(f) = &founder {
-                if let (Some(bot_token), Some(chat_id)) = (
-                    state.telegram_bot_token.as_deref(),
-                    f.telegram_id.as_deref().filter(|t| !t.is_empty()),
-                ) {
-                    let text = if new_status == "accepted" {
-                        format!(
-                            "Good news — {investor_name} accepted your intro request on metatron. Their contact: {user_email}. Reach out directly.",
-                        )
-                    } else {
-                        format!("{investor_name} passed on your intro request on metatron this time.")
-                    };
-                    let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
-                    let _ = state
-                        .http_client
-                        .post(&url)
-                        .json(&serde_json::json!({ "chat_id": chat_id, "text": text }))
-                        .send()
-                        .await;
-                }
+                let text = if new_status == "accepted" {
+                    format!(
+                        "Good news — {investor_name} accepted your intro request on metatron. Their contact: {user_email}. Reach out directly.",
+                    )
+                } else {
+                    format!("{investor_name} passed on your intro request on metatron this time.")
+                };
+                crate::channel::alert(state, intro.startup_user_id, &text, None).await;
 
                 let subject = if new_status == "accepted" {
                     format!("{investor_name} accepted your intro request")

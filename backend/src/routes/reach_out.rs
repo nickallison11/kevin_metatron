@@ -688,29 +688,14 @@ async fn notify(state: &Arc<AppState>, r: &Ready, member: Uuid, match_id: Uuid, 
         return false;
     }
 
-    {
-        let channels: Option<(Option<String>, Option<String>)> = match &test {
-            Some(t) => sqlx::query_as("SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)").bind(t),
-            None => sqlx::query_as("SELECT telegram_id, whatsapp_number FROM users WHERE id = $1").bind(member),
-        }
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-        let (tg, wa) = channels.unwrap_or_default();
+    let to_user = match &test {
+        Some(t) => crate::channel::user_by_email(state, t).await,
+        None => Some(member),
+    };
+    if let Some(to_user) = to_user {
         let text = format!("{} asked me to pass this on:\n\n{message}\n\nAccept or decline: {url}", s.name);
-        if let (Some(chat), Some(bot)) = (clean(tg), state.telegram_bot_token.as_deref()) {
-            let _ = state
-                .http_client
-                .post(format!("https://api.telegram.org/bot{bot}/sendMessage"))
-                .json(&json!({ "chat_id": chat, "text": text }))
-                .send()
-                .await;
-        }
-        if let Some(wa) = clean(wa) {
-            let t = crate::channel::Template { name: "intro_request_update", params: vec![s.name.clone(), url] };
-            crate::channel::whatsapp_notify(state, &wa, &text, Some(t)).await;
-        }
+        let t = crate::channel::Template { name: "intro_request_update", params: vec![s.name.clone(), url] };
+        crate::channel::alert(state, to_user, &text, Some(t)).await;
     }
     true
 }

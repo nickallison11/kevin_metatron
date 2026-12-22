@@ -477,7 +477,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
         let upgrade = !was_paid || (old_plan.as_deref() == Some("basic") && plan == "pro");
         let text = plan_started_chat(name, &plan_includes(state, &role, plan), &role, upgrade);
         let template = crate::channel::Template { name: "plan_started", params: vec![name.to_string()] };
-        crate::channel::kevin_says(state, user_id, &text, Some(template)).await;
+        crate::channel::alert(state, user_id, &text, Some(template)).await;
     } else if status == "inactive" && was_paid {
         let name = plan_name(old_plan.as_deref().unwrap_or(plan));
         let base = match role.as_str() {
@@ -500,7 +500,7 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             "Your {name} plan has ended, so you're on Free now. You can pick a plan again any time: {}{base}/settings/subscription",
             crate::email::frontend_url()
         );
-        crate::channel::kevin_says(state, user_id, &text, None).await;
+        crate::channel::alert(state, user_id, &text, None).await;
     } else if status == "active" && was_paid && cancel_at_period_end != was_cancelling {
         let name = plan_name(plan);
         let date = chrono::DateTime::from_timestamp(ends_at, 0)
@@ -518,10 +518,10 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
             let text = format!(
                 "You've cancelled {name}. You keep it until {date}, then you're on Free. Changed your mind? You can keep it here: {settings}"
             );
-            crate::channel::kevin_says(state, user_id, &text, None).await;
+            crate::channel::alert(state, user_id, &text, None).await;
         } else {
             let text = format!("Good to have you staying. {name} carries on and renews on {date}.");
-            crate::channel::kevin_says(state, user_id, &text, None).await;
+            crate::channel::alert(state, user_id, &text, None).await;
         }
     }
     Ok(())
@@ -560,7 +560,7 @@ async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String>
         .map(str::to_string)
         .unwrap_or_else(|| format!("{}{}/settings/subscription", crate::email::frontend_url(), role_path(&role)));
     tracing::info!("stripe: renewal payment failed for user {user_id}");
-    // Always by email: Kevin's chat message below only reaches Telegram, or
+    // Always by email: Kevin's alert below only reaches Telegram, or
     // WhatsApp within 23 hours of the user's last message.
     let email_to: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
@@ -577,7 +577,7 @@ async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String>
         .await;
     }
     let text = format!("Your card was declined when renewing {name}. Pay with another card here to keep it: {link}");
-    crate::channel::kevin_says(state, user_id, &text, None).await;
+    crate::channel::alert(state, user_id, &text, None).await;
     Ok(())
 }
 

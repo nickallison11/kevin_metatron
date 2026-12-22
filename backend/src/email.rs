@@ -543,24 +543,31 @@ pub fn founder_invite_signup_notification_html(
 pub const WAITLIST_CONFIRMATION_SUBJECT: &str = "You're on the metatron waitlist";
 pub const WAITLIST_ADMIN_SUBJECT: &str = "New metatron waitlist signup";
 
-pub fn waitlist_confirmation_html(name: &str, startup_name: &str, tier: &str) -> String {
-    let esc = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-    };
+/// `org` is a startup or a fund: the form doesn't ask which.
+pub fn waitlist_confirmation_html(name: &str, org: &str) -> String {
+    let step = |n: u8, text: &str| format!(
+        r#"<tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#5a4ad4;vertical-align:top;line-height:1.6;">{n}. </td><td style="padding:6px 0;"><p style="margin:0;font-size:14px;color:#15151a;line-height:1.5;">{text}</p></td></tr>"#
+    );
+    let steps = [
+        step(1, "I email you when it's your turn to join."),
+        step(2, "You add your pitch, or what you invest in."),
+        step(3, "I start finding your matches."),
+    ]
+    .concat();
     shell_html(
         "You're on the list",
         &format!(
-            r#"<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Hi {},</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">Thanks for joining the metatron waitlist for <strong>{}</strong>.</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">We've recorded your interest in <strong>{}</strong>. We'll email you when it's your turn to get access.</p>
-<p style="margin:0 0 14px 0;font-size:14px;color:#15151a;">In the meantime, you can explore <a href="https://metatron.id" style="color:#5a4ad4;text-decoration:none;">metatron.id</a> and follow updates from the team.</p>
-<p style="margin:0 0 0 0;font-size:14px;color:#15151a;">— metatron</p>"#,
-            esc(name),
-            esc(startup_name),
-            esc(tier),
+            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Hi {name},</p>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;line-height:1.6;">Thanks for signing up <strong>{org}</strong>. I'm Kevin, metatron's AI dealmaker. I match founders with investors, and introduce them when both sides say yes.</p>
+<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">What happens next</p>
+  <table style="border-collapse:collapse;">{steps}</table>
+</div>
+<p style="margin:0 0 20px 0;font-size:14px;color:#15151a;line-height:1.6;">Want a head start? Reply and tell us what you're raising, or what you like to invest in.</p>
+<p style="margin:0;"><a href="https://metatron.id" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">See how Kevin works →</a></p>
+<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>"#,
+            name = html_escape(name),
+            org = html_escape(org),
         ),
     )
 }

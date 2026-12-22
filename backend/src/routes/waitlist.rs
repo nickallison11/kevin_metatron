@@ -86,7 +86,7 @@ async fn submit_waitlist(
         )
     })?;
 
-    let user_html = email::waitlist_confirmation_html(name, startup_name, tier);
+    let user_html = email::waitlist_confirmation_html(name, startup_name);
     email::send_email(
         &state.http_client,
         state.resend_api_key.as_deref(),

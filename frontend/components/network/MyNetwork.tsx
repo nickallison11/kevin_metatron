@@ -17,6 +17,9 @@ import * as XLSX from "xlsx";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import MetatronLoader from "@/components/MetatronLoader";
+import { readSheets, type SheetContact } from "@/lib/networkSheet";
+
+type TypeCheck = "investor" | "founder" | "both" | "neither" | "unclear";
 
 type Contact = {
   id: string;
@@ -35,6 +38,9 @@ type Contact = {
   invited_at: string | null;
   joined_user_id: string | null;
   created_at: string;
+  type_check: TypeCheck | null;
+  type_reason: string | null;
+  type_confirmed: boolean;
 };
 
 type StagedContact = {
@@ -56,13 +62,8 @@ type StagedContact = {
   enrichment_error: string | null;
   created_at: string;
   enriched_at: string | null;
-};
-
-type SheetPreviewRow = {
-  role: string;
-  name: string;
-  firm_or_company: string;
-  notes: string;
+  type_check: TypeCheck | null;
+  type_reason: string | null;
 };
 
 type AdminUserOption = {
@@ -117,6 +118,20 @@ function initials(name: string) {
 type NetworkRole = "INTERMEDIARY" | "STARTUP" | "INVESTOR";
 const BASE: Record<NetworkRole, string> = { INTERMEDIARY: "/connector", STARTUP: "/startup", INVESTOR: "/investor" };
 
+/** The one type each role keeps; connectors keep both. */
+const ONLY: Record<NetworkRole, "investor" | "founder" | null> = { INTERMEDIARY: null, STARTUP: "investor", INVESTOR: "founder" };
+
+const TYPE_LABEL: Record<TypeCheck, string> = {
+  investor: "Investor",
+  founder: "Founder",
+  both: "Founder and investor",
+  neither: "Neither",
+  unclear: "Unclear",
+};
+
+/** Same rule as the backend's contact_type::fits. */
+const fits = (only: string, check: TypeCheck | null, confirmed = false) => confirmed || !check || check === only || check === "both";
+
 type NetworkLimits = {
   plan: string;
   contacts: number;
@@ -131,6 +146,8 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const { token, loading } = useAuth(role);
   const base = BASE[role];
   const isConnector = role === "INTERMEDIARY";
+  const only = ONLY[role];
+  const people = only ? `${only}s` : "investors and founders";
   const [limits, setLimits] = useState<NetworkLimits | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [actingAsUserId, setActingAsUserId] = useState("");
@@ -175,18 +192,20 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [ipfsLoading, setIpfsLoading] = useState(false);
   const [ipfsResult, setIpfsResult] = useState<{ cid: string; url: string; count: number } | null>(null);
   const [sheetPreview, setSheetPreview] = useState<{
-    investors: SheetPreviewRow[];
-    founders: SheetPreviewRow[];
+    investors: SheetContact[];
+    founders: SheetContact[];
+    skipped: number;
   } | null>(null);
+  const [checkingIds, setCheckingIds] = useState<Set<string>>(() => new Set());
   const [sheetMsg, setSheetMsg] = useState<string | null>(null);
 
   const [staged, setStaged] = useState<StagedContact[]>([]);
   const [stagingLoading, setStagingLoading] = useState(false);
   const [stagingMsg, setStagingMsg] = useState<string | null>(null);
-  const [stagingTab, setStagingTab] = useState<"investor" | "founder" | "all">("investor");
+  const [stagingTab, setStagingTab] = useState<"investor" | "founder" | "all">(only ? "all" : "investor");
   const [stagingPage, setStagingPage] = useState(0);
   const [stagingTotal, setStagingTotal] = useState(0);
-  const [stagingCounts, setStagingCounts] = useState({ pending: 0, enriching: 0, enriched: 0, failed: 0 });
+  const [stagingCounts, setStagingCounts] = useState({ pending: 0, enriching: 0, enriched: 0, failed: 0, held: 0 });
   const [selectedStaged, setSelectedStaged] = useState<Set<string>>(new Set());
   const [importingStaged, setImportingStaged] = useState(false);
   const [editingStagedId, setEditingStagedId] = useState<string | null>(null);
@@ -197,7 +216,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const prevRecentFeedIdsRef = useRef<Set<string>>(new Set());
 
   const [form, setForm] = useState({
-    role: "investor" as "investor" | "founder",
+    role: (only ?? "investor") as "investor" | "founder",
     name: "",
     email: "",
     firm_or_company: "",
@@ -222,7 +241,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       fetch(connectorApiUrl("/connector-profile/network"), { headers: authHeaders(token) }),
       fetch(connectorApiUrl("/connector-profile/network/limits"), { headers: authHeaders(token) }),
     ]);
-    if (networkRes.ok) setContacts(await networkRes.json());
+    if (networkRes.ok) {
+      const rows = (await networkRes.json()) as Contact[];
+      setContacts(rows);
+      // Keep an open contact in step, e.g. when its check has just finished.
+      setViewingContact((v) => (v ? (rows.find((r) => r.id === v.id) ?? v) : v));
+    }
     if (limitsRes.ok) {
       const l = (await limitsRes.json()) as NetworkLimits;
       setLimits(l);
@@ -243,7 +267,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
 
       let next: StagedContact[];
       let total: number;
-      let counts = { pending: 0, enriching: 0, enriched: 0, failed: 0 };
+      let counts = { pending: 0, enriching: 0, enriched: 0, failed: 0, held: 0 };
 
       if (Array.isArray(data)) {
         next = (data as StagedContact[]).slice(stagingPage * 50, (stagingPage + 1) * 50);
@@ -254,7 +278,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       } else {
         next = data.contacts ?? [];
         total = data.total ?? 0;
-        counts = data.counts ?? { pending: 0, enriching: 0, enriched: 0, failed: 0 };
+        counts = { held: 0, ...(data.counts ?? { pending: 0, enriching: 0, enriched: 0, failed: 0 }) };
       }
 
       const recentRaw = Array.isArray(data) ? [] : ((data as { recent?: unknown }).recent ?? []);
@@ -387,7 +411,9 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const founderCount = contacts.filter((c) => c.role === "founder").length;
   const stagedInvestorCount = staged.filter((s) => s.role === "investor").length;
   const stagedFounderCount = staged.filter((s) => s.role === "founder").length;
-  const stagedEnrichedCount = stagingCounts.enriched;
+  const stagedHeldCount = stagingCounts.held;
+  // Ready to import: enriched, and not held back by the type check.
+  const stagedEnrichedCount = stagingCounts.enriched - stagedHeldCount;
   const stagedPendingCount = stagingCounts.pending;
   const stagedFailedCount = stagingCounts.failed;
   const plan = limits?.plan ?? "free";
@@ -406,8 +432,10 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       body: JSON.stringify(form),
     });
     if (res.ok) {
+      const added = (await res.json()) as Contact;
       setMsg("Contact added.");
-      setForm({ role: "investor", name: "", email: "", firm_or_company: "", linkedin_url: "", notes: "" });
+      if (only) void onCheckContact(added.id);
+      setForm({ role: only ?? "investor", name: "", email: "", firm_or_company: "", linkedin_url: "", notes: "" });
       setShowForm(false);
       load();
     } else {
@@ -415,6 +443,41 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     }
     setAdding(false);
     setTimeout(() => setMsg(null), 3000);
+  }
+
+  /** Kevin looks the contact up: right type? Uses one enrichment. */
+  async function onCheckContact(id: string) {
+    if (!token || checkingIds.has(id)) return;
+    setCheckingIds((prev) => new Set(prev).add(id));
+    try {
+      const res = await fetch(connectorApiUrl(`/connector-profile/network/${id}/check`), { method: "POST", headers: authHeaders(token) });
+      if (res.ok) {
+        const c = (await res.json()) as Contact;
+        setViewingContact((v) => (v?.id === id ? c : v));
+      } else {
+        setMsg(res.status === 402 ? "No enrichments left this month." : "Kevin couldn't check this contact.");
+        setTimeout(() => setMsg(null), 4000);
+      }
+    } catch {
+      setMsg("Kevin couldn't check this contact.");
+      setTimeout(() => setMsg(null), 4000);
+    }
+    setCheckingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    await load();
+  }
+
+  async function onConfirmContactType(id: string) {
+    if (!token) return;
+    const res = await fetch(connectorApiUrl(`/connector-profile/network/${id}/confirm-type`), { method: "POST", headers: authHeaders(token) });
+    if (res.ok) {
+      const c = (await res.json()) as Contact;
+      setViewingContact((v) => (v?.id === id ? c : v));
+    }
+    load();
   }
 
   async function onDelete(id: string) {
@@ -522,107 +585,23 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       try {
         const data = new Uint8Array(ev.target!.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: "array" });
-        const allContacts: SheetPreviewRow[] = [];
-        const seen = new Set<string>();
-        const lc = (s: unknown) => String(s ?? "").toLowerCase().trim();
-        const cell = (row: unknown[], idx: number) => (idx >= 0 ? String(row[idx] ?? "").trim() : "");
-
-        for (const sheetName of workbook.SheetNames) {
-          const sheet = workbook.Sheets[sheetName];
-          const raw = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
-          if (raw.length < 2) continue;
-
-          // Find the real header row (first row with 3+ non-empty cells, within first 5 rows)
-          let headerIdx = -1;
-          let headers: string[] = [];
-          for (let i = 0; i < Math.min(raw.length, 5); i++) {
-            const r = raw[i] as unknown[];
-            if (r.filter((c) => String(c ?? "").trim() !== "").length >= 3) {
-              headerIdx = i;
-              headers = r.map((c) => String(c ?? "").trim());
-              break;
-            }
-          }
-          if (headerIdx === -1) continue;
-
-          const hl = headers.map(lc);
-          const hasContact = hl.some(
-            (h) =>
-              h.includes("name") ||
-              h.includes("email") ||
-              h.includes("firm") ||
-              h.includes("company") ||
-              h.includes("investor"),
+        const sheets = workbook.SheetNames.map((n) =>
+          XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[n], { header: 1, defval: "" }),
+        );
+        const { contacts: found, skipped } = readSheets(sheets, only);
+        if (found.length === 0) {
+          setSheetPreview(null);
+          setSheetMsg(
+            skipped > 0
+              ? `No ${people} found: all ${skipped} rows are marked as ${only === "investor" ? "founders" : "investors"}.`
+              : "No contacts found. Check that your spreadsheet has name, email, or firm columns.",
           );
-          if (!hasContact) continue;
-
-          const fi = (...terms: string[]) => hl.findIndex((h) => terms.some((t) => h.includes(t)));
-          const col = {
-            investorList: fi("investor", "funder", "vc", "backer"),
-            name: fi("name", "contact"),
-            firm: fi("firm", "fund", "company", "organisation", "organization", "startup"),
-            email: fi("email", "e-mail", "mail"),
-            linkedin: fi("linkedin"),
-            website: fi("website", "url", "site"),
-            sector: fi("sector", "industry", "focus", "vertical", "thesis"),
-            stage: fi("stage", "round", "series"),
-            ticket: fi("ticket", "check", "cheque", "size", "raised"),
-            geo: fi("geo", "location", "country", "city", "region"),
-            role: fi("role", "type"),
-          };
-
-          for (let i = headerIdx + 1; i < raw.length; i++) {
-            const row = raw[i] as unknown[];
-            if (col.investorList >= 0) {
-              const val = cell(row, col.investorList);
-              if (val) {
-                val
-                  .split(/,|;|\/| and /)
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 1)
-                  .forEach((inv) => {
-                    const norm = inv.toLowerCase();
-                    if (!seen.has(norm) && !norm.includes("unnamed") && !norm.includes("undisclosed")) {
-                      seen.add(norm);
-                      allContacts.push({ role: "investor", name: inv, firm_or_company: inv, notes: "" });
-                    }
-                  });
-              }
-            } else {
-              const name = cell(row, col.name) || cell(row, col.firm);
-              const firm = cell(row, col.firm) || cell(row, col.name);
-              if (!name) continue;
-              const norm = name.toLowerCase();
-              if (seen.has(norm)) continue;
-              seen.add(norm);
-              const roleVal = cell(row, col.role).toLowerCase();
-              const isFounder = roleVal.includes("founder") || roleVal.includes("startup");
-              const notesParts = [
-                cell(row, col.email) && `Email: ${cell(row, col.email)}`,
-                cell(row, col.linkedin) && `LinkedIn: ${cell(row, col.linkedin)}`,
-                cell(row, col.website) && `Website: ${cell(row, col.website)}`,
-                cell(row, col.sector) && `Sector: ${cell(row, col.sector)}`,
-                cell(row, col.stage) && `Stage: ${cell(row, col.stage)}`,
-                cell(row, col.ticket) && `Ticket: ${cell(row, col.ticket)}`,
-                cell(row, col.geo) && `Location: ${cell(row, col.geo)}`,
-              ].filter(Boolean);
-              allContacts.push({
-                role: isFounder ? "founder" : "investor",
-                name,
-                firm_or_company: firm,
-                notes: notesParts.join(" | "),
-              });
-            }
-          }
-        }
-
-        if (allContacts.length === 0) {
-          setSheetMsg("No contacts found. Check that your spreadsheet has name, email, or firm columns.");
           return;
         }
         setSheetPreview({
-          investors: allContacts.filter((c) => c.role === "investor"),
-          founders: allContacts.filter((c) => c.role === "founder"),
+          investors: found.filter((c) => c.role === "investor"),
+          founders: found.filter((c) => c.role === "founder"),
+          skipped,
         });
       } catch (err) {
         console.error("Sheet parse error:", err);
@@ -651,6 +630,13 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
         name: r.name,
         firm_or_company: r.firm_or_company || null,
         raw_notes: r.notes || null,
+        email: r.email || null,
+        linkedin_url: r.linkedin_url || null,
+        website: r.website || null,
+        sector_focus: r.sector_focus || null,
+        stage_focus: r.stage_focus || null,
+        ticket_size: r.ticket_size || null,
+        geography: r.geography || null,
       }));
       const res = await fetch(connectorApiUrl("/connector-profile/network/stage"), {
         method: "POST",
@@ -696,17 +682,19 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     }
   }
 
-  async function onImportEnriched(ids?: string[]) {
+  async function onImportEnriched(ids?: string[], opts: { confirm_type?: boolean; unchecked?: boolean } = {}) {
     if (!token) return;
     setImportingStaged(true);
     const res = await fetch(connectorApiUrl("/connector-profile/network/staging/import"), {
       method: "POST",
       headers: authJsonHeaders(token),
-      body: JSON.stringify({ ids: ids ?? null }),
+      body: JSON.stringify({ ids: ids ?? null, ...opts }),
     });
     if (res.ok) {
       const data = await res.json();
-      setStagingMsg(`Imported ${data.imported} contacts to your network.`);
+      setStagingMsg(
+        `Imported ${data.imported} contacts to your network.${data.held > 0 && ids ? ` ${data.held} left out: check their type below.` : ""}`,
+      );
       loadStaging();
       load();
     }
@@ -831,6 +819,17 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${map[status]}`}>{label[status]}</span>;
   };
 
+  const pill = "whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold";
+  /** Founders and investors: is this contact the type they can keep? */
+  const typeBadge = (check: TypeCheck | null, confirmed = false) => {
+    if (!only) return null;
+    if (confirmed) return <span className={`${pill} bg-[var(--good-bg)] text-[var(--good)]`}>Confirmed</span>;
+    if (!check) return <span className={`${pill} bg-[var(--overlay-6)] text-[var(--text-muted)]`}>Not checked</span>;
+    return (
+      <span className={`${pill} ${fits(only, check) ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--overlay-6)] text-[var(--warn)]"}`}>{TYPE_LABEL[check]}</span>
+    );
+  };
+
   const introduceHref = (c: Contact) => {
     const p = new URLSearchParams({ a_name: c.name });
     if (c.email) p.set("a_email", c.email);
@@ -851,7 +850,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               {contactCount} {contactCount === 1 ? "contact" : "contacts"}
             </h1>
             <p className="text-sm text-[var(--text-muted)]">
-              Investors and founders you know. Kevin enriches them and finds who to introduce.
+              {only ? `${only === "investor" ? "Investors" : "Founders"} you know.` : "Investors and founders you know. Kevin enriches them and finds who to introduce."}
             </p>
             {isSuperAdmin && (
               <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
@@ -898,19 +897,21 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
 
         {showForm && (
           <form onSubmit={onAdd} className={`${card} flex flex-col gap-4 border-metatron-accent/40 p-5`}>
-            <h2 className="text-base font-semibold">Add a contact</h2>
+            <h2 className="text-base font-semibold">{only ? `Add ${only === "investor" ? "an investor" : "a founder"}` : "Add a contact"}</h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className={field}>
-                <span>Type</span>
-                <select
-                  value={form.role}
-                  onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as "investor" | "founder" }))}
-                  className={input}
-                >
-                  <option value="investor">Investor</option>
-                  <option value="founder">Founder</option>
-                </select>
-              </label>
+              {!only && (
+                <label className={field}>
+                  <span>Type</span>
+                  <select
+                    value={form.role}
+                    onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as "investor" | "founder" }))}
+                    className={input}
+                  >
+                    <option value="investor">Investor</option>
+                    <option value="founder">Founder</option>
+                  </select>
+                </label>
+              )}
               <label className={field}>
                 <span>Name *</span>
                 <input required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className={input} placeholder="Full name" />
@@ -960,7 +961,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                       ["Investors", sheetPreview.investors],
                       ["Founders", sheetPreview.founders],
                     ] as const
-                  ).map(([label, rows]) => (
+                  ).filter(([, rows]) => !only || rows.length > 0).map(([label, rows]) => (
                     <div key={label} className="flex flex-col gap-1 rounded-[10px] bg-[var(--overlay-3)] p-4">
                       <span className="text-[13px] text-[var(--text-muted)]">{label}</span>
                       <b className="text-2xl font-semibold">{rows.length}</b>
@@ -971,6 +972,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                     </div>
                   ))}
                 </div>
+                {sheetPreview.skipped > 0 && (
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    {sheetPreview.skipped} skipped: marked as {only === "investor" ? "founders" : "investors"}.
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void onStageContacts("all")} className={btnPrimary}>
                     Enrich all {sheetPreview.investors.length + sheetPreview.founders.length}
@@ -1081,14 +1087,14 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text)] outline-none"
             />
           </label>
-          <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-1">
+          {!only && <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-1">
             {(["all", "investor", "founder"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={seg(tab === t)}>
                 {t === "all" ? "All" : t === "investor" ? "Investors" : "Founders"}
                 <span className="text-xs text-[var(--text-muted)]">{tabCount[t]}</span>
               </button>
             ))}
-          </div>
+          </div>}
         </div>
 
         <section className={`${card} flex flex-col px-5 py-1`}>
@@ -1097,7 +1103,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               {contactCount === 0 ? (
                 <>
                   <p className="text-sm text-[var(--text-muted)]">
-                    No contacts yet. Upload a spreadsheet of the investors and founders you know, or add them one at a time.
+                    No contacts yet. Upload a spreadsheet of the {people} you know, or add them one at a time.
                   </p>
                   <button type="button" onClick={() => sheetInputRef.current?.click()} className={btnPrimary}>
                     Upload spreadsheet
@@ -1128,6 +1134,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                     </span>
                   </button>
                   <span className="hidden min-w-0 flex-1 basis-48 truncate text-[13px] text-[var(--text-muted)] md:block">{focus || "Not enriched yet"}</span>
+                  {checkingIds.has(c.id) ? (
+                    <span className={`${pill} animate-pulse bg-metatron-accent/15 text-[var(--accent-fg)]`}>Checking</span>
+                  ) : (
+                    typeBadge(c.type_check, c.type_confirmed)
+                  )}
                   {c.joined_user_id && (
                     <span className="rounded-full bg-[var(--good-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--good)]">On metatron</span>
                   )}
@@ -1213,6 +1224,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                     Retry failed ({stagedFailedCount})
                   </button>
                 )}
+                {only && stagedPendingCount > 0 && enrichmentCredits === 0 && (
+                  <button type="button" onClick={() => void onImportEnriched(undefined, { unchecked: true })} disabled={importingStaged} className={btn}>
+                    Add without checking
+                  </button>
+                )}
                 {stagedEnrichedCount > 0 && (
                   <button type="button" onClick={() => void onImportEnriched()} disabled={importingStaged} className={stagedPendingCount > 0 ? btn : btnPrimary}>
                     {importingStaged ? "Importing…" : `Import enriched (${stagedEnrichedCount})`}
@@ -1235,7 +1251,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
           {stagingTotal === 0 && !stagingLoading && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-[var(--overlay-12)] p-4">
               <p className="min-w-0 flex-1 basis-64 text-[13px] text-[var(--text-muted)]">
-                Nothing waiting. Upload an .xlsx, .xls or .csv file; Kevin detects the columns and picks out investors and founders.
+                Nothing waiting. Upload an .xlsx, .xls or .csv file; Kevin detects the columns and picks out {people}.
               </p>
               <button type="button" onClick={() => sheetInputRef.current?.click()} className={btn}>
                 Upload spreadsheet
@@ -1250,6 +1266,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                   <span>
                     {stagingCounts.enriched} of {stagingTotal} enriched
                     {stagingCounts.enriching > 0 && <span className="ml-2 animate-pulse text-[var(--accent-fg)]">· {stagingCounts.enriching} in progress</span>}
+                    {stagedHeldCount > 0 && <span className="ml-2 text-[var(--warn)]">· {stagedHeldCount} to review</span>}
                     {stagingCounts.failed > 0 && <span className="ml-2 text-[var(--danger)]">· {stagingCounts.failed} failed</span>}
                   </span>
                   <span>{Math.round((stagingCounts.enriched / stagingTotal) * 100)}%</span>
@@ -1260,7 +1277,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] p-1">
+                {!only && <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] p-1">
                   {(["all", "investor", "founder"] as const).map((t) => (
                     <button key={t} type="button" aria-pressed={stagingTab === t} onClick={() => setStagingTab(t)} className={seg(stagingTab === t)}>
                       {t === "all" ? "All" : t === "investor" ? "Investors" : "Founders"}
@@ -1269,7 +1286,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                       </span>
                     </button>
                   ))}
-                </div>
+                </div>}
                 {selectedStaged.size > 0 && (
                   <div className="flex gap-2">
                     <button type="button" onClick={() => void onEnrichSelected()} className={btnSm}>
@@ -1363,16 +1380,26 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                           </td>
                           <td className="py-2.5 pr-3 text-[var(--text-muted)]">{s.ticket_size ?? "—"}</td>
                           <td className="py-2.5 pr-3">
-                            {statusBadge(s.status)}
+                            {only && s.status === "enriched" ? typeBadge(s.type_check) : statusBadge(s.status)}
+                            {only && s.type_reason && <p className="mt-1 max-w-[220px] text-xs text-[var(--text-muted)]">{s.type_reason}</p>}
                             {s.enrichment_error && <p className="mt-1 max-w-[180px] text-xs text-[var(--danger)]">{s.enrichment_error}</p>}
                           </td>
                           <td className="py-2.5">
                             <div className="flex justify-end gap-3 whitespace-nowrap text-[13px] font-medium">
-                              {s.status === "enriched" && (
-                                <button type="button" onClick={() => void onImportEnriched([s.id])} className="text-[var(--accent-fg)] hover:underline">
-                                  Import
-                                </button>
-                              )}
+                              {s.status === "enriched" &&
+                                (only && !fits(only, s.type_check) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onImportEnriched([s.id], { confirm_type: true })}
+                                    className="text-[var(--accent-fg)] hover:underline"
+                                  >
+                                    {only === "investor" ? "Is an investor" : "Is a founder"}
+                                  </button>
+                                ) : (
+                                  <button type="button" onClick={() => void onImportEnriched([s.id])} className="text-[var(--accent-fg)] hover:underline">
+                                    Import
+                                  </button>
+                                ))}
                               {s.status === "failed" && (
                                 <button type="button" onClick={() => void onRetryContact(s.id)} className="text-[var(--warn)] hover:underline">
                                   Retry
@@ -1502,6 +1529,27 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                 {contactModalMode === "view" ? (
                   <div className="flex flex-col gap-4">
+                    {only && (
+                      <div className="flex flex-wrap items-center gap-3">
+                        {typeBadge(viewingContact.type_check, viewingContact.type_confirmed)}
+                        {viewingContact.type_reason && <span className="min-w-0 flex-1 text-[13px] text-[var(--text-muted)]">{viewingContact.type_reason}</span>}
+                        {!viewingContact.type_check && !viewingContact.type_confirmed && (
+                          <button
+                            type="button"
+                            onClick={() => void onCheckContact(viewingContact.id)}
+                            disabled={checkingIds.has(viewingContact.id) || enrichmentCredits === 0}
+                            className={btnSm}
+                          >
+                            {checkingIds.has(viewingContact.id) ? "Checking…" : "Check"}
+                          </button>
+                        )}
+                        {!fits(only, viewingContact.type_check, viewingContact.type_confirmed) && (
+                          <button type="button" onClick={() => void onConfirmContactType(viewingContact.id)} className={btnSm}>
+                            {only === "investor" ? "Is an investor" : "Is a founder"}
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {viewingContact.one_liner && <p className="text-sm leading-relaxed text-[var(--text-muted)]">{viewingContact.one_liner}</p>}
                     <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
                       {(

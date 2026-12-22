@@ -1392,10 +1392,10 @@ async fn enrich_staged_contacts(
     let byok = authed.custom_ai_api_key;
 
     let role = account_role(&state, user_id).await?;
-    let network_path = match role.as_str() {
-        "STARTUP" => "/startup/network",
-        "INVESTOR" => "/investor/network",
-        _ => "/connector/network",
+    let (network_path, network_name) = match role.as_str() {
+        "STARTUP" => ("/startup/network", "My Investors"),
+        "INVESTOR" => ("/investor/network", "My Founders"),
+        _ => ("/connector/network", "My Network"),
     };
     let user_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
         .bind(user_id)
@@ -1556,7 +1556,7 @@ async fn enrich_staged_contacts(
                         "to": to_email,
                         "subject": format!("{} contacts checked and ready to review — metatron", enriched_count),
                         "html": crate::email::localize_links(&format!(
-                            r#"<div style="background:#f6f4ef;color:#15151a;font-family:'Geist',Arial,Helvetica,sans-serif;padding:40px;max-width:560px;margin:0 auto;border-radius:12px;"><img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="margin-bottom:32px;" /><h1 style="font-size:22px;font-weight:600;margin-bottom:16px;">Your contacts are ready.</h1><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:16px;">Kevin has finished checking <strong style="color:#15151a;">{}</strong> contacts.</p><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:32px;">Open <a href="https://kevin.metatron.id{network_path}" style="color:#5a4ad4;text-decoration:none;">My Network</a> to review and add them.</p><hr style="border:none;border-top:1px solid #e3dfd6;margin:32px 0;" /><p style="color:#66656e;font-size:13px;">metatron — Eliminating information asymmetry between founders and capital, globally.</p></div>"#,
+                            r#"<div style="background:#f6f4ef;color:#15151a;font-family:'Geist',Arial,Helvetica,sans-serif;padding:40px;max-width:560px;margin:0 auto;border-radius:12px;"><img src="https://metatron.id/metatron-logo.png" alt="metatron" height="42" style="margin-bottom:32px;" /><h1 style="font-size:22px;font-weight:600;margin-bottom:16px;">Your contacts are ready.</h1><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:16px;">Kevin has finished checking <strong style="color:#15151a;">{}</strong> contacts.</p><p style="color:#66656e;font-size:15px;line-height:1.6;margin-bottom:32px;">Open <a href="https://kevin.metatron.id{network_path}" style="color:#5a4ad4;text-decoration:none;">{network_name}</a> to review and add them.</p><hr style="border:none;border-top:1px solid #e3dfd6;margin:32px 0;" /><p style="color:#66656e;font-size:13px;">metatron — Eliminating information asymmetry between founders and capital, globally.</p></div>"#,
                             enriched_count
                         )),
                     }))

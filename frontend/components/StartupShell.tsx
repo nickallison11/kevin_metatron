@@ -39,7 +39,7 @@ export default function StartupShell({ children }: { children: ReactNode }) {
       items: [
         { key: "/startup", href: "/startup", label: "Dashboard", icon: IconLayoutDashboard, kind: "link" },
         { key: "/startup/investors", href: "/startup/investors", label: "Browse Investors", icon: IconUsers, kind: "link", matchPrefix: true },
-        { key: "/startup/network", href: "/startup/network", label: "My Network", icon: IconNetwork, kind: "link" },
+        { key: "/startup/network", href: "/startup/network", label: "My Investors", icon: IconNetwork, kind: "link" },
         { key: "/startup/profile", href: "/startup/profile", label: "Startup Profile", icon: IconUserCircle, kind: "link" },
         { key: "/startup/kevin", href: "/startup/kevin", label: "Connect Kevin", icon: IconRobot, kind: "link" },
       ],

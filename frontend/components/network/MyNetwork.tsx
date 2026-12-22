@@ -191,6 +191,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const base = BASE[role];
   const isConnector = role === "INTERMEDIARY";
   const only = ONLY[role];
+  const title = only === "investor" ? "My Investors" : only === "founder" ? "My Founders" : "My Network";
   const people = only ? `${only}s` : "investors and founders";
   const [limits, setLimits] = useState<NetworkLimits | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
@@ -932,7 +933,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       <div className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-[28px] font-semibold tracking-tight">My Network</h1>
+            <h1 className="text-[28px] font-semibold tracking-tight">{title}</h1>
             {contactCount > 0 && (
               <p className="flex gap-3 text-sm text-[var(--text-muted)]">
                 <span className={atLimit ? "text-[var(--danger)]" : ""}>
@@ -1633,7 +1634,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   );
 }
 
-/** My Network: contacts, spreadsheet import and enrichment, for every role. */
+/** My Investors, My Founders or (connectors) My Network: contacts, spreadsheet import and enrichment, for every role. */
 export default function MyNetwork({ role }: { role: NetworkRole }) {
   return (
     <Suspense fallback={null}>

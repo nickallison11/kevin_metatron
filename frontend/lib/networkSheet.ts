@@ -16,6 +16,9 @@ export type SheetContact = {
   geography: string;
 };
 
+/** A sheet's cells, and where the clickable ones lead (same positions). */
+export type Sheet = { rows: unknown[][]; links?: string[][] };
+
 export type SheetResult = {
   contacts: SheetContact[];
   /** Rows the sheet marks as the type this account doesn't keep. */
@@ -50,12 +53,12 @@ export function typeOf(value: string): ContactType | null {
  * `only` is the one type the account keeps (founders keep investors,
  * investors keep founders); null keeps both, for connectors.
  */
-export function readSheets(sheets: unknown[][][], only: ContactType | null): SheetResult {
+export function readSheets(sheets: Sheet[], only: ContactType | null): SheetResult {
   const contacts: SheetContact[] = [];
   const seen = new Set<string>();
   let skipped = 0;
 
-  for (const raw of sheets) {
+  for (const { rows: raw, links = [] } of sheets) {
     if (raw.length < 2) continue;
     // The header is the first row with 3+ filled cells, within the first 5.
     const headerIdx = raw.slice(0, 5).findIndex((r) => r.filter((c) => String(c ?? "").trim() !== "").length >= 3);
@@ -91,7 +94,10 @@ export function readSheets(sheets: unknown[][][], only: ContactType | null): She
       listCol = -1;
     }
 
-    for (const row of raw.slice(headerIdx + 1)) {
+    for (let r = headerIdx + 1; r < raw.length; r++) {
+      const row = raw[r];
+      // A cell can show "Profile" or a name and hide the address behind it.
+      const url = (idx: number) => toUrl(cell(row, idx)) || toUrl(links[r]?.[idx] ?? "");
       if (listCol >= 0) {
         for (const inv of cell(row, listCol).split(/,|;|\/| and /).map((s) => s.trim())) {
           const norm = inv.toLowerCase();
@@ -116,8 +122,9 @@ export function readSheets(sheets: unknown[][][], only: ContactType | null): She
         continue;
       }
       // LinkedIn's own export puts the profile link under "URL".
-      const site = toUrl(cell(row, col.website));
-      const siteIsLinkedin = /(^|\.)linkedin\.com\//i.test(site.replace(/^https?:\/\//i, ""));
+      const site = url(col.website);
+      const isLinkedin = (u: string) => /^https?:\/\/([\w-]+\.)*linkedin\.com\//i.test(u);
+      const nameLink = toUrl(links[r]?.[col.name] ?? "");
       const title = col.title >= 0 && col.title !== col.type ? cell(row, col.title) : "";
       contacts.push({
         role: only ?? (/founder|startup/.test(lc(cell(row, col.type))) ? "founder" : "investor"),
@@ -125,8 +132,8 @@ export function readSheets(sheets: unknown[][][], only: ContactType | null): She
         firm_or_company: cell(row, col.firm) || name,
         notes: title ? `Title: ${title}` : "",
         email: cell(row, col.email),
-        linkedin_url: toUrl(cell(row, col.linkedin)) || (siteIsLinkedin ? site : ""),
-        website: siteIsLinkedin ? "" : site,
+        linkedin_url: url(col.linkedin) || [site, nameLink].find(isLinkedin) || "",
+        website: isLinkedin(site) ? "" : site,
         sector_focus: cell(row, col.sector),
         stage_focus: cell(row, col.stage),
         ticket_size: cell(row, col.ticket),

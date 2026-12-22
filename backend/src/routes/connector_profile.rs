@@ -1616,7 +1616,8 @@ async fn import_from_staging(
 
     // Only contacts picked one by one can be confirmed over the check.
     let confirmed = body.confirm_type && body.ids.is_some();
-    let (mut imported, mut held) = (0u32, 0u32);
+    let limit = crate::contact_enrich::contact_limit(&tier);
+    let (mut imported, mut held, mut over_limit) = (0u32, 0u32, 0u32);
     for row in &rows {
         if let Some(own) = own {
             if row.role != own || !crate::contact_type::fits(own, row.type_check.as_deref(), confirmed) {
@@ -1624,8 +1625,10 @@ async fn import_from_staging(
                 continue;
             }
         }
-        if active_count >= crate::contact_enrich::contact_limit(&tier) {
-            return Err(contact_limit_reached(&tier));
+        // Full: say how many didn't fit; they stay waiting.
+        if active_count >= limit {
+            over_limit += 1;
+            continue;
         }
         let name = row
             .contact_name
@@ -1696,7 +1699,7 @@ async fn import_from_staging(
         }
     }
 
-    Ok(Json(serde_json::json!({ "imported": imported, "held": held })))
+    Ok(Json(serde_json::json!({ "imported": imported, "held": held, "over_limit": over_limit, "contact_limit": limit })))
 }
 
 async fn one_contact(state: &AppState, user_id: Uuid, id: Uuid) -> Result<NetworkContactRow, (axum::http::StatusCode, String)> {

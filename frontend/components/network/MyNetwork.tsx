@@ -213,6 +213,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [savingStagedEdit, setSavingStagedEdit] = useState(false);
   const [recentlyEnriched, setRecentlyEnriched] = useState<Set<string>>(() => new Set());
   const [recentFeed, setRecentFeed] = useState<StagedContact[]>([]);
+  const wasEnriching = useRef(false);
   const prevRecentFeedIdsRef = useRef<Set<string>>(new Set());
 
   const [form, setForm] = useState({
@@ -330,11 +331,18 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   }, [stagingTotal, stagingPage]);
 
   useEffect(() => {
-    const isActive = stagingCounts.enriching > 0 || stagingCounts.pending > 0;
-    if (!isActive) return;
-    const timer = setInterval(() => loadStaging(), 2000);
-    return () => clearInterval(timer);
-  }, [stagingCounts, loadStaging]);
+    if (stagingCounts.enriching > 0) {
+      wasEnriching.current = true;
+      const timer = setInterval(() => loadStaging(), 2000);
+      return () => clearInterval(timer);
+    }
+    if (wasEnriching.current) {
+      // Just finished: refresh enrichments left and drop "Enriching…".
+      wasEnriching.current = false;
+      setStagingMsg(null);
+      void load();
+    }
+  }, [stagingCounts, loadStaging, load]);
 
   useEffect(() => {
     if (!token) return;
@@ -585,9 +593,18 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       try {
         const data = new Uint8Array(ev.target!.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: "array" });
-        const sheets = workbook.SheetNames.map((n) =>
-          XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[n], { header: 1, defval: "" }),
-        );
+        const sheets = workbook.SheetNames.map((n) => {
+          const ws = workbook.Sheets[n];
+          const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: "", blankrows: true });
+          const start = XLSX.utils.decode_range(ws["!ref"] ?? "A1").s;
+          const links = rows.map((row, r) =>
+            Array.from(row, (_, c) => {
+              const at = ws[XLSX.utils.encode_cell({ r: r + start.r, c: c + start.c })] as XLSX.CellObject | undefined;
+              return at?.l?.Target ?? "";
+            }),
+          );
+          return { rows, links };
+        });
         const { contacts: found, skipped } = readSheets(sheets, only);
         if (found.length === 0) {
           setSheetPreview(null);
@@ -654,6 +671,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     stagingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  /** The server marks contacts as enriching just after it answers. */
+  function watchEnriching() {
+    wasEnriching.current = true;
+    window.setTimeout(() => void loadStaging(), 800);
+  }
+
   async function onEnrichSelected() {
     if (!token || selectedStaged.size === 0) return;
     const res = await fetch(connectorApiUrl("/connector-profile/network/staging/enrich"), {
@@ -664,7 +687,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     if (res.ok) {
       setStagingMsg(`Enriching ${selectedStaged.size} contacts with Kevin...`);
       setSelectedStaged(new Set());
-      loadStaging();
+      watchEnriching();
     }
   }
 
@@ -678,7 +701,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     if (res.ok) {
       const data = await res.json();
       setStagingMsg(`Enriching ${data.enriching} contacts... this runs in the background.`);
-      loadStaging();
+      watchEnriching();
     }
   }
 
@@ -693,10 +716,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     if (res.ok) {
       const data = await res.json();
       setStagingMsg(
-        `Imported ${data.imported} contacts to your network.${data.held > 0 && ids ? ` ${data.held} left out: check their type below.` : ""}`,
+        `Imported ${data.imported} contacts to your network.${data.over_limit > 0 ? ` ${data.over_limit} didn't fit: your plan holds ${data.contact_limit.toLocaleString()}.` : ""}${data.held > 0 && ids ? ` ${data.held} left out: check their type below.` : ""}`,
       );
       loadStaging();
       load();
+    } else {
+      setStagingMsg("Import didn't work. Try again.");
     }
     setImportingStaged(false);
   }
@@ -708,7 +733,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       headers: authJsonHeaders(token),
       body: JSON.stringify({ ids: [id] }),
     });
-    loadStaging();
+    watchEnriching();
   }
 
   async function onClearStaging() {
@@ -837,7 +862,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   };
 
   const tabCount = { all: contactCount, investor: investorCount, founder: founderCount };
-  const enrichingNow = stagingCounts.enriching + stagingCounts.pending;
+  const enrichingNow = stagingCounts.enriching;
   const scrollToStaging = () => stagingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (

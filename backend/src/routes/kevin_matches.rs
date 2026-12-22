@@ -67,6 +67,9 @@ pub struct KevinMatch {
     /// only when the viewer is on Basic/Pro).
     #[sqlx(skip)]
     pub investor_score: Option<crate::investor_score::InvestorScore>,
+    /// An intro still waiting for Kevin's Monday email: when it goes out.
+    #[sqlx(skip)]
+    pub goes_out: Option<String>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -117,6 +120,8 @@ pub struct Deal {
     pub outcome_reason: Option<String>,
     /// From the user's own list (reach_out.rs), not one of Kevin's matches.
     pub own_contact: bool,
+    /// Waiting for Kevin's Monday email: when it goes out.
+    pub goes_out: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
@@ -208,6 +213,19 @@ pub(crate) async fn fetch_kevin_matches_for_user(
     }
     .map_err(internal)?;
     let mut rows = rows;
+    let waiting: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT q.match_id FROM outside_queue q JOIN kevin_matches km ON km.id = q.match_id WHERE km.for_user_id = $1 AND q.sent_at IS NULL",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal)?;
+    if !waiting.is_empty() {
+        let day = super::monday_email::next_date(&state.db).await;
+        for r in rows.iter_mut().filter(|r| waiting.contains(&r.id)) {
+            r.goes_out = Some(day.clone());
+        }
+    }
     let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.matched_user_id).collect();
     let mut scores = crate::investor_score::for_users(&state.db, &ids).await;
     if !scores.is_empty() {
@@ -254,11 +272,12 @@ async fn get_deals(
                       CASE WHEN km.intro_passed_at IS NOT NULL THEN 'declined'
                            WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
                            ELSE 'requested' END,
-                      km.intro_requested_at,
-                      COALESCE(km.intro_passed_at, km.intro_accepted_at, km.intro_requested_at),
+                      COALESCE(q.sent_at, km.intro_requested_at),
+                      COALESCE(km.intro_passed_at, km.intro_accepted_at, q.sent_at, km.intro_requested_at),
                       NULLIF(TRIM(COALESCE(km.display_name, cnc.firm_or_company, cnc.name)), '')
                  FROM kevin_matches km
                  LEFT JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
+                 LEFT JOIN outside_queue q ON q.match_id = km.id
                 WHERE km.for_user_id = $1 AND km.matched_user_id IS NULL AND km.contact_id IS NOT NULL
                   AND km.intro_requested_at IS NOT NULL
                UNION ALL
@@ -284,7 +303,8 @@ async fn get_deals(
                   p.one_liner, p.stage, p.sector, p.country,
                   a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
                   f.outcome, f.reason AS outcome_reason,
-                  d.direction = 'sent' AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = d.id) AS own_contact
+                  d.direction = 'sent' AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = d.id) AS own_contact,
+                  CASE WHEN d.status = 'requested' AND EXISTS (SELECT 1 FROM outside_queue q WHERE q.match_id = d.id AND q.sent_at IS NULL) THEN next_outside_slot() END AS goes_out
              FROM one d
              LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
@@ -1887,7 +1907,6 @@ async fn contact_email_bad(state: &AppState, contact_id: Uuid) -> bool {
 /// emails the startup's company address on the investor's behalf.
 async fn intro_outside_founder(
     state: &Arc<AppState>,
-    investor_id: Uuid,
     match_id: Uuid,
     contact_id: Uuid,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
@@ -1897,7 +1916,7 @@ async fn intro_outside_founder(
             .fetch_optional(&state.db)
             .await
             .map_err(internal)?;
-    let (company, email) = contact.ok_or((StatusCode::NOT_FOUND, "contact not found".to_string()))?;
+    let (_, email) = contact.ok_or((StatusCode::NOT_FOUND, "contact not found".to_string()))?;
     let email = email
         .map(|e| e.trim().to_lowercase())
         .filter(|e| !e.is_empty())
@@ -1908,60 +1927,17 @@ async fn intro_outside_founder(
     if contact_email_bad(state, contact_id).await {
         return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
-    if super::reach_out::written_this_week(&state.db, &email).await.map_err(internal)? {
-        return Err((StatusCode::CONFLICT, super::reach_out::WRITTEN_THIS_WEEK.to_string()));
-    }
 
-    let (_investor_email, firm, investor_about, investor_website): (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT u.email, NULLIF(TRIM(ip.firm_name), ''), COALESCE(NULLIF(TRIM(ip.investment_thesis), ''), NULLIF(TRIM(ip.bio), '')), NULLIF(TRIM(ip.website), '')
-           FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id WHERE u.id = $1",
-    )
-    .bind(investor_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(internal)?;
-    let investor_name = firm.unwrap_or_else(|| "An investor".to_string());
-    let reasoning: Option<String> = sqlx::query_scalar(
-        "SELECT COALESCE(NULLIF(TRIM(intro_reasoning), ''), reasoning) FROM kevin_matches WHERE id = $1",
-    )
-    .bind(match_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(internal)?;
-
-    let block_url = crate::routes::unsubscribe::contact_block_url(state, &email)
-        .await
-        .ok_or_else(|| internal("opt-out link not saved"))?;
-    let intro_url = super::outside_intro::create_link(state, match_id, contact_id)
-        .await
-        .ok_or_else(|| internal("intro link not saved"))?;
-    let privacy_url = format!("{}/privacy", state.frontend_url);
-    let investor_about = investor_about.map(|a| crate::outside_founders::short_description(&a, 300));
-    let html = email::intro_outside_founder_html(
-        &company,
-        &investor_name,
-        investor_about.as_deref(),
-        investor_website.as_deref(),
-        reasoning.as_deref().unwrap_or_default(),
-        &email::OutsideContact { intro_url: &intro_url, privacy_url: &privacy_url, block_url: &block_url },
-    );
-    let to = intro_test_email().unwrap_or_else(|| email.clone());
-    email::send_email(
-        &state.http_client,
-        state.resend_api_key.as_deref(),
-        &state.email_from,
-        &to,
-        &format!("{investor_name} would like to meet {company}"),
-        &html,
-    )
-    .await;
-
+    // Waits for Kevin's Monday email to them.
+    let mut tx = state.db.begin().await.map_err(internal)?;
+    super::monday_email::queue(&mut *tx, match_id, contact_id, &email).await.map_err(internal)?;
     sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
         .bind(match_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    Ok(serde_json::json!({"ok": true}))
+    tx.commit().await.map_err(internal)?;
+    Ok(serde_json::json!({"ok": true, "goes_out": super::monday_email::next_date(&state.db).await}))
 }
 
 /// Test address that takes every investor intro instead of the real investor.
@@ -2006,7 +1982,7 @@ pub(crate) async fn request_intro_for(
             let Some(contact_id) = contact_id else {
                 return Err((StatusCode::BAD_REQUEST, "This match has no one to introduce.".to_string()));
             };
-            return intro_outside_founder(&state, user.id, match_id, contact_id).await;
+            return intro_outside_founder(&state, match_id, contact_id).await;
         };
 
         let investor_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
@@ -2157,6 +2133,8 @@ pub(crate) async fn request_intro_for(
     // Default investor_channels reflects what we dispatched to the investor.
     // For external-connector intros, the investor is reached via their connector (email).
     let mut investor_channels = String::from("email");
+    // Set when the email waits for Monday.
+    let mut goes_out: Option<String> = None;
     let mut investor_display_name = String::from("the investor");
 
     // Founder channels are fetched once here so branches that self-handle
@@ -2214,21 +2192,15 @@ pub(crate) async fn request_intro_for(
             if real_email.trim().is_empty() || contact_email_bad(&state, contact_id).await {
                 return Err((StatusCode::CONFLICT, "We don't have a working email for this investor yet.".to_string()));
             }
-            if super::reach_out::written_this_week(&state.db, &real_email).await.map_err(internal)? {
-                return Err((StatusCode::CONFLICT, super::reach_out::WRITTEN_THIS_WEEK.to_string()));
-            }
-            let to_email = intro_test_email().unwrap_or_else(|| real_email.clone());
+            // The email waits for Kevin's Monday email to them.
+            super::monday_email::queue(&state.db, match_id, contact_id, &real_email).await.map_err(internal)?;
+            goes_out = Some(super::monday_email::next_date(&state.db).await);
 
-            let mut sent_email = false;
             let mut sent_telegram = false;
             let mut sent_whatsapp = false;
 
             // Look up investor's Telegram and WhatsApp via their email
-            let investor_channels_row: Option<(Option<String>, Option<String>)> = if !to_email
-                .trim()
-                .is_empty()
-            {
-                sqlx::query_as(
+            let investor_channels_row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
                     "SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)",
                 )
                 // The contact's own address: with INTRO_TEST_EMAIL set this
@@ -2236,50 +2208,10 @@ pub(crate) async fn request_intro_for(
                 .bind(&real_email)
                 .fetch_optional(&state.db)
                 .await
-                .unwrap_or(None)
-            } else {
-                None
-            };
+                .unwrap_or(None);
 
             let (investor_tg, investor_wa) =
                 investor_channels_row.unwrap_or((None, None));
-
-            // Send investor email using the new template — always include deck URL
-            if !to_email.trim().is_empty() {
-                // Links go to the real address, so a test send shows them as sent.
-                let block_url = crate::routes::unsubscribe::contact_block_url(&state, &real_email)
-                    .await
-                    .ok_or_else(|| internal("opt-out link not saved"))?;
-                let intro_url = super::outside_intro::create_link(&state, match_id, contact_id)
-                    .await
-                    .ok_or_else(|| internal("intro link not saved"))?;
-                let privacy_url = format!("{}/privacy", state.frontend_url);
-                let html = email::intro_investor_email_html(
-                    &investor_name,
-                    &company_name,
-                    &founder_one_liner,
-                    &founder_stage,
-                    &founder_sector,
-                    &reasoning,
-                    founder_deck_url.as_deref(),
-                    Some(email::OutsideContact {
-                        intro_url: &intro_url,
-                        privacy_url: &privacy_url,
-                        block_url: &block_url,
-                    }),
-                    None,
-                );
-                email::send_email(
-                    &state.http_client,
-                    state.resend_api_key.as_deref(),
-                    &state.email_from,
-                    &to_email,
-                    &format!("Introduction request: {} → {}", company_name, investor_name),
-                    &html,
-                )
-                .await;
-                sent_email = true;
-            }
 
             // Investor Telegram
             if let (Some(tg_id), Some(bot_token)) = (
@@ -2343,15 +2275,11 @@ pub(crate) async fn request_intro_for(
             }
 
             // Build human-readable channels string
-            investor_channels = match (sent_email, sent_telegram, sent_whatsapp) {
-                (true, true, true) => "email, Telegram and WhatsApp".to_string(),
-                (true, true, false) => "email and Telegram".to_string(),
-                (true, false, true) => "email and WhatsApp".to_string(),
-                (false, true, true) => "Telegram and WhatsApp".to_string(),
-                (true, false, false) => "email".to_string(),
-                (false, true, false) => "Telegram".to_string(),
-                (false, false, true) => "WhatsApp".to_string(),
-                (false, false, false) => "metatron".to_string(),
+            investor_channels = match (sent_telegram, sent_whatsapp) {
+                (true, true) => "email, Telegram and WhatsApp".to_string(),
+                (true, false) => "email and Telegram".to_string(),
+                (false, true) => "email and WhatsApp".to_string(),
+                (false, false) => "email".to_string(),
             };
         } else {
             // Create connector_introduction record and notify connector
@@ -2460,7 +2388,6 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     reasoning_str,
                     deck_url,
-                    None,
                     Some(&crate::routes::match_page::url(&state, match_id, investor_user_id)),
                 ),
             )
@@ -2547,6 +2474,7 @@ pub(crate) async fn request_intro_for(
                     &company_name,
                     reasoning_str,
                     &investor_channels_local,
+                    None,
                 ),
             )
             .await;
@@ -2598,6 +2526,7 @@ pub(crate) async fn request_intro_for(
             &company_name,
             &reasoning,
             &investor_channels,
+            goes_out.as_deref(),
         );
         email::send_email(
             &state.http_client,
@@ -2610,8 +2539,13 @@ pub(crate) async fn request_intro_for(
         .await;
 
         let kevin_msg = format!(
-            "Your intro request for {} has been submitted via {}.\n\nWhy Kevin matched you:\n{}\n\nI'll let you know when they respond. Keep building!",
-            company_name, investor_channels, founder_reasoning
+            "Your intro request for {} {}.\n\nWhy Kevin matched you:\n{}\n\nI'll let you know when they respond. Keep building!",
+            company_name,
+            match &goes_out {
+                Some(day) => format!("goes out on {day}, in my weekly email to them"),
+                None => format!("has been submitted via {investor_channels}"),
+            },
+            founder_reasoning
         );
 
         if let Some((telegram_id, whatsapp_number)) = founder_channels {
@@ -2642,7 +2576,7 @@ pub(crate) async fn request_intro_for(
         }
     }
 
-    Ok(serde_json::json!({"ok": true}))
+    Ok(serde_json::json!({"ok": true, "goes_out": goes_out}))
 }
 
 
@@ -2786,7 +2720,7 @@ async fn approve_suggestion(
             &state.email_from,
             &inv_email,
             &format!("{company} wants to connect via Kevin"),
-            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None, None),
+            &crate::email::intro_investor_email_html("Investor", &company, &one_liner, &stage, &sector, &draft_note, fp_deck.as_deref(), None),
         )
         .await;
     }

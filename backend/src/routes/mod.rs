@@ -16,6 +16,7 @@ pub mod introductions;
 pub mod kevin;
 pub mod kevin_feedback;
 pub mod profile_tools;
+pub mod monday_email;
 pub mod reach_out;
 pub mod readiness;
 pub mod kevin_learning;

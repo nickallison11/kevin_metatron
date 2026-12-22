@@ -33,6 +33,8 @@ export type Deal = {
   outcome_reason: string | null;
   /** From the user's own list (My Investors, My Founders). */
   own_contact?: boolean;
+  /** Waiting for Kevin's Monday email to someone outside metatron. */
+  goes_out?: string | null;
 };
 
 // What the investor told Kevin that closes a deal, and how each reads.
@@ -55,10 +57,11 @@ export function column(d: Deal): "requested" | "connected" | "closed" {
 }
 
 /** A cold message left unanswered for two weeks. */
-const noReply = (d: Deal) => Boolean(d.own_contact) && Date.now() - new Date(d.requested_at).getTime() > 14 * 86400000;
+const noReply = (d: Deal) => Boolean(d.own_contact) && !d.goes_out && Date.now() - new Date(d.requested_at).getTime() > 14 * 86400000;
 
 function dealNote(d: Deal, otherSide: string): string {
   const col = column(d);
+  if (d.goes_out) return `Goes out ${new Date(d.goes_out).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}`;
   if (col === "requested") return `${noReply(d) ? "No reply · requested" : "Requested"} ${ago(d.requested_at)}`;
   if (col === "connected") return d.outcome && OPEN_OUTCOME[d.outcome] ? OPEN_OUTCOME[d.outcome] : `Connected ${ago(d.updated_at)}`;
   const label = d.outcome && CLOSING[d.outcome] ? CLOSING[d.outcome] : d.status === "declined" ? `${otherSide} declined` : "You passed";

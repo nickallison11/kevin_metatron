@@ -978,6 +978,17 @@ async fn delete_network_contact(
     Path(contact_id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, (axum::http::StatusCode, String)> {
     let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
+    // A message to them still waiting for Monday goes too, unsent, so it
+    // doesn't count as written.
+    sqlx::query(
+        "DELETE FROM contact_reach_outs r USING outside_queue q
+          WHERE q.match_id = r.match_id AND q.sent_at IS NULL AND r.contact_id = $1 AND r.user_id = $2",
+    )
+    .bind(contact_id)
+    .bind(user_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal)?;
     sqlx::query("DELETE FROM connector_network_contacts WHERE id=$1 AND connector_user_id=$2")
         .bind(contact_id)
         .bind(user_id)

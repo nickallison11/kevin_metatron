@@ -7,17 +7,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import MetatronLoader from "@/components/MetatronLoader";
 
-export type ReachStatus = { contact_id: string; status: "waiting" | "connected" | "passed" | "no_reply"; sent_at: string };
+export type ReachStatus = { contact_id: string; status: "scheduled" | "waiting" | "connected" | "passed" | "no_reply"; sent_at: string };
 export type ReachOuts = { sent: ReachStatus[]; used: number; limit: number };
 
 export const REACH_LABEL: Record<ReachStatus["status"], string> = {
+  scheduled: "Goes out Monday",
   waiting: "Waiting",
   connected: "Connected",
   passed: "Passed",
   no_reply: "No reply",
 };
 
-type Draft = { message: string; has_deck: boolean; email: string; on_metatron: boolean; replies_to: string | null };
+type Draft = { message: string; has_deck: boolean; email: string; on_metatron: boolean; replies_to: string | null; /** Outside metatron: the day it goes out. */ goes_out: string | null };
 type Block = { code: string; text: string };
 
 const MAX = 1500;
@@ -54,7 +55,8 @@ export function ReachOut({
   /** False when it couldn't be saved. */
   saveEmail: (email: string) => Promise<boolean>;
   onBack: () => void;
-  onSent: () => void;
+  /** With the day it goes out, or null when it went straight away. */
+  onSent: (goesOut: string | null) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [block, setBlock] = useState<Block | null>(null);
@@ -119,7 +121,7 @@ export function ReachOut({
       body: JSON.stringify({ message, share_deck: shareDeck && Boolean(draft?.has_deck), confirmed }),
     }).catch(() => null);
     setBusy(false);
-    if (r?.ok) onSent();
+    if (r?.ok) onSent(draft?.goes_out ?? null);
     else setError((await r?.text()) || "The message couldn't be sent. Try again.");
   }
 
@@ -208,7 +210,7 @@ export function ReachOut({
         </label>
       </div>
       <p className="text-[13px] text-[var(--text-muted)]">
-        {draft.replies_to ? `Replies go to ${draft.replies_to}. ` : ""}One message per person. {left} left this week.
+        {draft.goes_out ? `Goes out ${draft.goes_out}, in Kevin's weekly email to them. ` : draft.replies_to ? `Replies go to ${draft.replies_to}. ` : ""}One message per person. {left} left this week.
       </p>
       {problem}
       <div className="flex flex-wrap gap-2">

@@ -3,8 +3,8 @@
 //! the user approves it, and Kevin sends it on their behalf.
 //!
 //! These people usually don't know the user, so: one message per person, a
-//! weekly limit by plan, nothing to anyone who opted out, and at most one
-//! message a week to the same address across all users. The recipient answers
+//! weekly limit by plan, and nothing to anyone who opted out. Members hear
+//! straight away; everyone else gets Kevin's Monday email (`monday_email.rs`). The recipient answers
 //! like any other intro (`outside_intro.rs`, or the match page for members):
 //! what was sent is a `kevin_matches` row of type `own_contact`, which never
 //! counts as one of Kevin's own matches.
@@ -92,18 +92,18 @@ struct Contact {
 }
 
 /// The person asking, as the recipient sees them.
-struct Sender {
+pub struct Sender {
     id: Uuid,
     role: String,
     /// Company or firm.
-    name: String,
-    person: Option<String>,
+    pub name: String,
+    pub person: Option<String>,
     email: String,
     share_email: bool,
-    about: Option<String>,
-    website: Option<String>,
-    facts: Vec<(&'static str, String)>,
-    deck_url: Option<String>,
+    pub about: Option<String>,
+    pub website: Option<String>,
+    pub facts: Vec<(&'static str, String)>,
+    pub deck_url: Option<String>,
     raising: Option<String>,
 }
 
@@ -203,30 +203,34 @@ async fn load_sender(state: &AppState, user_id: Uuid, role: &str) -> Result<Send
     })
 }
 
+/// For the Monday email: an incomplete profile still gets an entry. None
+/// when it couldn't be read.
+pub async fn sender_for_email(state: &AppState, user_id: Uuid, role: &str) -> Option<Sender> {
+    match load_sender(state, user_id, role).await {
+        Ok(s) => Some(s),
+        Err(b) if b.code == "profile" => Some(Sender {
+            id: user_id,
+            role: role.to_string(),
+            name: if role == "INVESTOR" { "An investor" } else { "A founder" }.to_string(),
+            person: None,
+            email: String::new(),
+            share_email: false,
+            about: None,
+            website: None,
+            facts: Vec::new(),
+            deck_url: None,
+            raising: None,
+        }),
+        Err(_) => None,
+    }
+}
+
 async fn used_this_week(db: &sqlx::PgPool, user_id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT COUNT(*) FROM contact_reach_outs WHERE user_id = $1 AND sent_at > NOW() - INTERVAL '7 days'")
         .bind(user_id)
         .fetch_one(db)
         .await
 }
-
-/// Whether Kevin wrote to this address (someone outside metatron) in the last
-/// 7 days, for any user: an intro to a match, or a reach-out.
-pub async fn written_this_week<'e>(db: impl sqlx::PgExecutor<'e>, email: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        r#"SELECT EXISTS (SELECT 1 FROM contact_reach_outs
-                           WHERE email = LOWER(TRIM($1)) AND sent_at > NOW() - INTERVAL '7 days')
-               OR EXISTS (SELECT 1 FROM outside_intro_links l
-                            JOIN connector_network_contacts c ON c.id = l.contact_id
-                           WHERE LOWER(TRIM(c.email)) = LOWER(TRIM($1)) AND l.created_at > NOW() - INTERVAL '7 days')"#,
-    )
-    .bind(email)
-    .fetch_one(db)
-    .await
-}
-
-/// Someone outside metatron already heard from Kevin this week.
-pub const WRITTEN_THIS_WEEK: &str = "Kevin already wrote to them this week for someone else. Try again in a few days.";
 
 /// Who the contact is and where to write, or why not.
 struct Ready {
@@ -294,7 +298,7 @@ async fn prepare(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid) 
     .await?;
     match asked {
         Some((_, true)) => return block("already", "You're already connected."),
-        Some((true, _)) => return block("already", "Kevin already wrote to them for you."),
+        Some((true, _)) => return block("already", "You've already asked Kevin to write to them."),
         Some((false, _)) => return block("already", "They've already asked to meet you. Answer on your dashboard."),
         None => {}
     }
@@ -307,7 +311,7 @@ async fn prepare(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid) 
     .fetch_one(&state.db)
     .await?;
     if sent {
-        return block("already", "Kevin already wrote to them for you.");
+        return block("already", "You've already asked Kevin to write to them.");
     }
 
     if member.is_none() {
@@ -315,9 +319,6 @@ async fn prepare(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid) 
             Some("ok") => {}
             Some(_) => return block("bad_email", "That email address doesn't work. Add another one."),
             None => return block("error", "Couldn't check their email address. Try again in a moment."),
-        }
-        if written_this_week(&state.db, &email).await? {
-            return block("recent", WRITTEN_THIS_WEEK);
         }
     }
     let plan = crate::contact_enrich::plan_of(state, user_id).await;
@@ -349,9 +350,11 @@ async fn list(
         r#"SELECT r.contact_id, r.sent_at,
                   CASE WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
                        WHEN km.intro_passed_at IS NOT NULL THEN 'passed'
-                       WHEN r.sent_at < NOW() - INTERVAL '14 days' THEN 'no_reply'
+                       WHEN q.match_id IS NOT NULL AND q.sent_at IS NULL THEN 'scheduled'
+                       WHEN COALESCE(q.sent_at, r.sent_at) < NOW() - INTERVAL '14 days' THEN 'no_reply'
                        ELSE 'waiting' END AS status
              FROM contact_reach_outs r LEFT JOIN kevin_matches km ON km.id = r.match_id
+             LEFT JOIN outside_queue q ON q.match_id = r.match_id
             WHERE r.user_id = $1 AND r.sent_at IS NOT NULL AND r.contact_id IS NOT NULL"#,
     )
     .bind(user.id)
@@ -413,12 +416,15 @@ async fn draft_for(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid
             m
         }
     };
+    // Outside metatron it waits for the Monday email; members get it now.
+    let goes_out = if ready.member.is_none() { Some(super::monday_email::next_date(&state.db).await) } else { None };
     Ok(json!({
         "message": message,
         "has_deck": ready.sender.deck_url.is_some(),
         "email": ready.email,
         "on_metatron": ready.member.is_some(),
-        "replies_to": reply_to(&ready.sender),
+        "replies_to": reply_to(&ready.sender).filter(|_| ready.member.is_some()),
+        "goes_out": goes_out,
     }))
 }
 
@@ -543,17 +549,16 @@ async fn send(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Saves it, sends it, and undoes the save when it couldn't be sent.
+/// Saves it, then sends it to a member (undoing the save when that fails) or
+/// puts it in the Monday email for anyone else.
 async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: bool) -> Result<(), Fail> {
     let (user_id, contact) = (r.sender.id, &r.contact);
     let plan = crate::contact_enrich::plan_of(state, user_id).await;
     let limit = weekly_limit(&plan);
 
-    // Two clicks, or two users writing to the same person, take turns here.
+    // Two clicks take turns here.
     let mut tx = state.db.begin().await.map_err(internal)?;
-    for key in [format!("reach-user:{user_id}"), format!("reach-to:{}", r.email)] {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(key).execute(&mut *tx).await.map_err(internal)?;
-    }
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(format!("reach-user:{user_id}")).execute(&mut *tx).await.map_err(internal)?;
     let (used, sent): (i64, bool) = sqlx::query_as(
         r#"SELECT COUNT(*) FILTER (WHERE sent_at > NOW() - INTERVAL '7 days'),
                   COALESCE(bool_or(email = $2 OR contact_id = $3), false)
@@ -566,13 +571,10 @@ async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: b
     .await
     .map_err(internal)?;
     if sent {
-        return Err((StatusCode::CONFLICT, "Kevin already wrote to them for you.".into()));
+        return Err((StatusCode::CONFLICT, "You've already asked Kevin to write to them.".into()));
     }
     if used >= limit {
         return Err((StatusCode::CONFLICT, limit_text(limit)));
-    }
-    if r.member.is_none() && written_this_week(&mut *tx, &r.email).await.map_err(internal)? {
-        return Err((StatusCode::CONFLICT, WRITTEN_THIS_WEEK.into()));
     }
 
     // One of Kevin's matches with this member, not asked yet: that match is
@@ -635,13 +637,17 @@ async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: b
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
+    let Some(member) = r.member else {
+        super::monday_email::queue(&mut *tx, match_id, contact.id, &r.email).await.map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        tracing::info!("reach out {id} waits for the Monday email");
+        return Ok(());
+    };
     tx.commit().await.map_err(internal)?;
 
-    if notify(state, &r, match_id, &message, share_deck).await {
-        if let Some(m) = r.member {
-            let _ = super::connections::upsert_connect_request(&state.db, user_id, m).await;
-        }
-        tracing::info!("reach out {id} sent (member={})", r.member.is_some());
+    if notify(state, &r, member, match_id, &message, share_deck).await {
+        let _ = super::connections::upsert_connect_request(&state.db, user_id, member).await;
+        tracing::info!("reach out {id} sent");
         return Ok(());
     }
 
@@ -654,32 +660,25 @@ async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: b
     Err((StatusCode::BAD_GATEWAY, "The message couldn't be sent. Nothing went out; try again.".into()))
 }
 
-/// The email, plus WhatsApp or Telegram for members. True when the email went.
-async fn notify(state: &Arc<AppState>, r: &Ready, match_id: Uuid, message: &str, share_deck: bool) -> bool {
+/// To a member: the email, plus WhatsApp or Telegram. True when the email went.
+async fn notify(state: &Arc<AppState>, r: &Ready, member: Uuid, match_id: Uuid, message: &str, share_deck: bool) -> bool {
     let s = &r.sender;
     let deck = s
         .deck_url
         .as_deref()
         .filter(|_| share_deck)
         .map(|u| crate::deck_store::signed_url(state, u, chrono::Duration::days(30)));
-    let privacy_url = format!("{}/privacy", state.frontend_url);
-    let mut links = None;
-    if r.member.is_none() {
-        let Some(block_url) = super::unsubscribe::contact_block_url(state, &r.email).await else { return false };
-        let Some(intro_url) = super::outside_intro::create_link(state, match_id, r.contact.id).await else { return false };
-        links = Some((intro_url, block_url));
-    }
-    let review_url = r.member.map(|m| super::match_page::url(state, match_id, m));
+    let url = super::match_page::url(state, match_id, member);
     let html = email::reach_out_html(&email::ReachOut {
         from_name: &s.name,
         from_person: s.person.as_deref(),
         message,
+        by_kevin: false,
         about: s.about.as_deref(),
         facts: &s.facts,
         website: s.website.as_deref(),
         deck_url: deck.as_deref(),
-        outside: links.as_ref().map(|(i, b)| email::OutsideContact { intro_url: i, privacy_url: &privacy_url, block_url: b }),
-        review_url: review_url.as_deref(),
+        answer: email::Answer::Member(&url),
     });
     // With the test inbox set, nothing reaches the real person.
     let test = intro_test_email();
@@ -689,7 +688,7 @@ async fn notify(state: &Arc<AppState>, r: &Ready, match_id: Uuid, message: &str,
         return false;
     }
 
-    if let (Some(member), Some(url)) = (r.member, review_url) {
+    {
         let channels: Option<(Option<String>, Option<String>)> = match &test {
             Some(t) => sqlx::query_as("SELECT telegram_id, whatsapp_number FROM users WHERE LOWER(email) = LOWER($1)").bind(t),
             None => sqlx::query_as("SELECT telegram_id, whatsapp_number FROM users WHERE id = $1").bind(member),
@@ -801,7 +800,8 @@ pub async fn execute(state: &AppState, user_id: Uuid, role: &str, input: &Value)
             }
         }
         Ok(v) => format!(
-            "Draft ready for {who}. NOT sent. Show the user this draft, then give them the link to edit, approve and send it: {link}\n\nDraft:\n{}",
+            "Draft ready for {who}. NOT sent. Show the user this draft, then give them the link to edit, approve and send it: {link}{}\n\nDraft:\n{}",
+            v["goes_out"].as_str().map(|d| format!("\nOnce approved, it goes out on {d} in Kevin's weekly email to them.")).unwrap_or_default(),
             v["message"].as_str().unwrap_or_default()
         ),
         Err((_, e)) => format!("Not done: {e}"),

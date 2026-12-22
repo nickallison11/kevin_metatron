@@ -922,23 +922,14 @@ pub async fn send_review_verification_email(
     .await;
 }
 
-/// Links for an intro email to someone who isn't on metatron.
-pub struct OutsideContact<'a> {
-    /// The intro page: answer, then claim the profile.
-    pub intro_url: &'a str,
-    pub privacy_url: &'a str,
-    pub block_url: &'a str,
-}
-
 /// "I'd like to meet" / "Not for us": both open the intro page, which asks
 /// once more before saving (mail scanners open links).
-pub fn outside_buttons(o: &OutsideContact<'_>) -> String {
+fn outside_buttons(url: &str) -> String {
     format!(
         r#"<p style="margin:20px 0 0 0;">
   <a href="{url}?answer=meet" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">I'd like to meet</a>
   <a href="{url}?answer=pass" style="display:inline-block;margin-left:8px;color:#4b3cc4;text-decoration:none;padding:10px 12px;font-weight:600;font-size:14px;">Not for us</a>
 </p>"#,
-        url = o.intro_url,
     )
 }
 
@@ -954,83 +945,39 @@ pub fn outside_answer_html(name: &str, accepted: bool, email: Option<&str>) -> S
     shell_html(&format!("{name} answered your intro"), &format!("{body}\n<p style=\"margin:16px 0 0 0;font-size:14px;color:#66656e;\">— Kevin</p>"))
 }
 
-/// Footer for an email to someone not on metatron: a way in, why they got
-/// it and where their details came from (GDPR Art. 14), and a way to stop
-/// for good.
-pub fn outside_footer(requester: &str, o: &OutsideContact<'_>) -> String {
-    format!(
-        r#"<p style="margin:16px 0 0 0;font-size:14px;color:#15151a;"><a href="{join}" style="color:#4b3cc4;">Claim your profile on metatron →</a></p>
-<p style="margin:20px 0 0 0;font-size:12px;color:#66656e;line-height:1.6;">You're getting this because {requester} asked Kevin, metatron's AI assistant, to introduce them to you. We found your contact details in public sources such as websites and business listings. metatron only uses them to pass on introductions people ask for. <a href="{privacy}" style="color:#66656e;">Privacy policy</a> · <a href="{block}" style="color:#66656e;">Don't contact me again</a></p>"#,
-        join = o.intro_url,
-        privacy = o.privacy_url,
-        block = o.block_url,
-    )
-}
-
-/// An investor on metatron asked Kevin to introduce them to a startup that
-/// isn't on metatron. Sent to the startup's public company address.
-pub fn intro_outside_founder_html(
-    company_name: &str,
-    investor_name: &str,
-    investor_about: Option<&str>,
-    investor_website: Option<&str>,
-    reasoning: &str,
-    outside: &OutsideContact<'_>,
-) -> String {
-    let buttons = outside_buttons(outside);
-    // Who the investor is, so the startup can judge the request.
-    let about = investor_about.map(str::trim).filter(|s| !s.is_empty()).map(|a| {
-        format!(r#"<p style="margin:0 0 12px 0;font-size:14px;color:#66656e;line-height:1.6;">{}</p>"#, html_escape(a))
-    }).unwrap_or_default();
-    let site = investor_website.map(str::trim).filter(|s| s.starts_with("http")).map(|w| {
-        format!(r#"<p style="margin:0 0 16px 0;font-size:14px;"><a href="{w}" style="color:#5a4ad4;text-decoration:none;">{investor_name} website →</a></p>"#)
-    }).unwrap_or_default();
-    let footer = outside_footer(investor_name, outside);
-    shell_html(
-        &format!("{investor_name} would like to meet {company_name}"),
-        &format!(
-            r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Hi {company_name} team,</p>
-<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> found you through metatron and would like to meet.</p>
-{about}
-{site}
-<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">Why I made this match</p>
-  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
-</div>
-
-{buttons}
-<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
-{footer}
-"#
-        ),
-    )
-}
-
 /// A message one user asked Kevin to pass on to someone in their own list
 /// (reach_out.rs).
 pub struct ReachOut<'a> {
     /// Company or firm.
     pub from_name: &'a str,
     pub from_person: Option<&'a str>,
-    /// What the user approved, plain text.
+    /// Plain text.
     pub message: &'a str,
+    /// Kevin's reason for a match, not the user's own words.
+    pub by_kevin: bool,
     pub about: Option<&'a str>,
     pub facts: &'a [(&'static str, String)],
     pub website: Option<&'a str>,
     pub deck_url: Option<&'a str>,
-    /// Links for someone outside metatron.
-    pub outside: Option<OutsideContact<'a>>,
-    /// Where a member accepts or declines.
-    pub review_url: Option<&'a str>,
+    pub answer: Answer<'a>,
 }
 
-pub fn reach_out_html(r: &ReachOut<'_>) -> String {
+/// Where the recipient answers.
+pub enum Answer<'a> {
+    /// The match page, for a member.
+    Member(&'a str),
+    /// The intro page, for someone outside metatron.
+    Outside(&'a str),
+}
+
+/// Who it's from, their message, who they are, and the answer buttons.
+fn person_block(r: &ReachOut<'_>) -> String {
     let name = html_escape(r.from_name);
     let sender = match r.from_person {
         Some(p) => format!("{} from {name}", html_escape(p)),
         None => name.clone(),
     };
+    let intro = if r.by_kevin { format!("{sender} would like to meet. Why I made this match:") } else { format!("{sender} asked me to pass this on:") };
     let message = html_escape(r.message)
         .split("\n")
         .map(str::trim)
@@ -1050,33 +997,71 @@ pub fn reach_out_html(r: &ReachOut<'_>) -> String {
     if let Some(w) = r.website.map(str::trim).filter(|w| w.starts_with("https://") || w.starts_with("http://")) {
         links.push_str(&link(w, "Website"));
     }
-    let buttons = match (&r.outside, r.review_url) {
-        (Some(o), _) => outside_buttons(o),
-        (None, Some(url)) => format!(
+    let buttons = match r.answer {
+        Answer::Outside(url) => outside_buttons(url),
+        Answer::Member(url) => format!(
             r#"<p style="margin:20px 0 0 0;"><a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Accept or decline</a></p>"#
         ),
-        (None, None) => String::new(),
     };
-    // Why they got it, where their details came from (GDPR Art. 14), how to stop.
-    let footer = r.outside.as_ref().map(|o| format!(
-        r#"<p style="margin:20px 0 0 0;font-size:12px;color:#66656e;line-height:1.6;">You're getting this because {name} asked metatron to contact you and gave us your details. We only use them to pass on this message and your answer. <a href="{}" style="color:#66656e;">Privacy policy</a> · <a href="{}" style="color:#66656e;">Don't contact me again</a></p>"#,
-        o.privacy_url, o.block_url
-    )).unwrap_or_default();
-    shell_html(
-        &format!("{name} would like to meet you"),
-        &format!(
-            r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#66656e;">{sender} asked me to pass this on:</p>
+    format!(
+        r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#66656e;">{intro}</p>
 <div style="margin:0 0 20px 0;padding:14px 18px 6px 18px;background:#f3f1fb;border-radius:12px;">{message}</div>
 <table style="width:100%;border-collapse:collapse;margin:0 0 12px 0;">{facts}</table>
 <p style="margin:0;font-size:14px;">{links}</p>
 {buttons}
-<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin, metatron's AI assistant</p>
-{footer}
 "#
-        ),
     )
-    .replace("Questions? Reply to this email. - The metatron team", &format!("Sent by metatron on behalf of {name}."))
+}
+
+const SHELL_QUESTIONS: &str = "Questions? Reply to this email. - The metatron team";
+const KEVIN_SIGN_OFF: &str = r#"<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin, metatron's AI assistant</p>"#;
+
+/// To a member, from someone's own list.
+pub fn reach_out_html(r: &ReachOut<'_>) -> String {
+    let name = html_escape(r.from_name);
+    shell_html(&format!("{name} would like to meet you"), &format!("{}{KEVIN_SIGN_OFF}", person_block(r)))
+        .replace(SHELL_QUESTIONS, &format!("Sent by metatron on behalf of {name}."))
+}
+
+/// The weekly email to someone outside metatron: everyone who wants to meet
+/// them, each with their own answer buttons.
+pub fn monday_email_html(title: &str, people: &[ReachOut<'_>], privacy_url: &str, block_url: &str) -> String {
+    let names: Vec<String> = people.iter().map(|p| html_escape(p.from_name)).collect();
+    let names = match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let blocks = people
+        .iter()
+        .map(person_block)
+        .collect::<Vec<_>>()
+        .join(r#"<hr style="margin:28px 0;border:0;border-top:1px solid #e3dfd6;">"#);
+    // Why they got it, where their details came from (GDPR Art. 14), how to stop.
+    let given = people.iter().any(|p| !p.by_kevin);
+    let found = people.iter().any(|p| p.by_kevin);
+    let source = match (given, found) {
+        (true, false) => "They gave us your details.",
+        (false, _) => "We found your details in public sources such as websites and business listings.",
+        (true, true) => "Your details came from them, and from public sources such as websites and business listings.",
+    };
+    let body = format!(
+        r#"{blocks}
+{KEVIN_SIGN_OFF}
+<p style="margin:20px 0 0 0;font-size:12px;color:#66656e;line-height:1.6;">You're getting this because {names} asked metatron to contact you. {source} We only use them to pass on these messages and your answers. <a href="{privacy_url}" style="color:#66656e;">Privacy policy</a> · <a href="{block_url}" style="color:#66656e;">Don't contact me again</a></p>"#
+    );
+    shell_html(&html_escape(title), &body).replace(SHELL_QUESTIONS, &format!("Sent by metatron on behalf of {names}."))
+}
+
+/// A message that waited for Monday, to an address that stopped working.
+pub fn not_delivered_html(name: &str) -> String {
+    let name = html_escape(name);
+    shell_html(
+        &format!("Your message to {name} wasn't sent"),
+        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Their email address doesn't work any more. Add another one to try again; this one didn't count towards your week.</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin</p>"#,
+    )
 }
 
 /// Sends one email for a user; replies go to `reply_to` when it's set. True
@@ -1146,27 +1131,16 @@ pub fn intro_investor_email_html(
     sector: &str,
     reasoning: &str,
     deck_url: Option<&str>,
-    outside: Option<OutsideContact<'_>>,
     review_url: Option<&str>,
 ) -> String {
-    // Someone not on metatron: say why they got this and where their details
-    // came from (GDPR Art. 14), offer a way in, and a way to stop for good.
-    // Outside metatron: buttons instead of "reply", plus the footer.
-    let (reply_line, outside_block) = match (&outside, review_url) {
-        (Some(o), _) => (outside_buttons(o), outside_footer(company_name, o)),
+    let reply_line = match review_url {
         // On metatron: answer on the match page (accept shares contact
         // details both ways), like a founder answering an investor.
-        (None, Some(url)) => (
-            format!(
+        Some(url) => format!(
                 r#"<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;">{company_name} would like an intro. If you accept, Kevin shares your contact details with them, and theirs with you.</p>
 <p style="margin:0;"><a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Accept or decline →</a></p>"#
-            ),
-            String::new(),
         ),
-        (None, None) => (
-            r#"<p style="margin:0;font-size:14px;color:#15151a;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
-            String::new(),
-        ),
+        None => r#"<p style="margin:0;font-size:14px;color:#15151a;">Reply directly to this email to connect — I've already vetted this match.</p>"#.to_string(),
     };
     // The deck is a fact row, so the only buttons are the answer.
     let deck_row = match deck_url {
@@ -1199,7 +1173,6 @@ pub fn intro_investor_email_html(
 
 {reply_line}
 <p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
-{outside_block}
 "#
         ),
     )
@@ -1210,20 +1183,25 @@ pub fn intro_founder_confirmation_html(
     company_name: &str,
     reasoning: &str,
     investor_channels: &str,
+    goes_out: Option<&str>,
 ) -> String {
     let _ = company_name;
+    let (sent, next) = match goes_out {
+        Some(day) => ("is on its way", format!("It goes out on {day}, in my weekly email to them. They can accept or pass.")),
+        None => ("has been sent", format!("They've been notified via {investor_channels} and can accept or pass.")),
+    };
     shell_html(
         &format!("Intro requested: {}", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your intro request to <strong>{investor_name}</strong> has been sent.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your intro request to <strong>{investor_name}</strong> {sent}.</p>
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
   <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">What Kevin told them</p>
   <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
 </div>
 
-<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">They've been notified via {investor_channels} and can accept or pass. I'll tell you as soon as they answer.</p>
+<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">{next} I'll tell you as soon as they answer.</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#15151a;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>
 
 <p style="margin:0 0 24px 0;">

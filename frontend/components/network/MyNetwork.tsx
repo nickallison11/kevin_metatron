@@ -1530,9 +1530,9 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                     confirmType={() => onConfirmContactType(viewingContact.id)}
                     saveEmail={(email) => onSaveContactEmail(viewingContact, email)}
                     onBack={() => setContactModalMode("view")}
-                    onSent={() => {
+                    onSent={(goesOut) => {
                       closeContactModal();
-                      setNotice(`Sent to ${viewingContact.name}. Kevin will tell you when they answer.`);
+                      setNotice(`${goesOut ? `Your message to ${viewingContact.name} goes out ${goesOut}.` : `Sent to ${viewingContact.name}.`} Kevin will tell you when they answer.`);
                       void load();
                     }}
                   />

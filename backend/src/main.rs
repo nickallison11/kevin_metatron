@@ -63,6 +63,7 @@ async fn main() {
     routes::uploads::start_deck_text_backfill(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
     spend_console::start_task(shared_state.clone());
+    routes::monday_email::start_task(shared_state.clone());
 
     let port = settings.port;
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));

@@ -317,7 +317,14 @@ async fn inbound_email_process(state: Arc<AppState>, body: InboundEmailRequest) 
     };
 
     let base = email::frontend_url();
+    // Someone outside metatron answering Kevin's Monday email.
+    let answer = if role.is_none() {
+        crate::routes::monday_email::answer_reply(&state, &from_addr, &extract_plain_text_from_raw_email(&body.raw)).await
+    } else {
+        None
+    };
     let reply = match role.as_deref() {
+        None if answer.is_some() => answer.unwrap_or_default().to_string(),
         None => format!(
             "Hi, I'm Kevin from metatron. To talk to me, sign up and connect me on WhatsApp, Telegram or your own AI app: {base}"
         ),
@@ -940,6 +947,9 @@ fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> 
         return Some("they passed on the intro".into());
     }
     let at = m.intro_requested_at?;
+    if let Some(day) = &m.goes_out {
+        return Some(format!("intro requested; it goes out on {day}, in Kevin's weekly email to them, so they haven't seen it yet"));
+    }
     let days = (chrono::Utc::now() - at).num_days();
     let when = match days {
         0 => "today".to_string(),
@@ -2318,6 +2328,10 @@ async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: 
     }
     let shared = std::sync::Arc::new(state.clone());
     match crate::routes::kevin_matches::request_intro_for(&shared, user_id, role, m.id).await {
+        Ok(v) if v["goes_out"].is_string() => format!(
+            "Done: intro to {name} requested. Not sent yet: it goes out on {}, in my weekly email to them. You'll hear back here and by email when they answer.",
+            v["goes_out"].as_str().unwrap_or("Monday")
+        ),
         Ok(_) => format!("Done: intro to {name} requested. I've emailed them, and you'll hear back here and by email when they answer."),
         Err((_, msg)) => format!("Not done: {msg}"),
     }

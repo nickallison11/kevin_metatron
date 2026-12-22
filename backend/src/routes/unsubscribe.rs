@@ -62,6 +62,22 @@ pub async fn is_suppressed(db: &sqlx::PgPool, email: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Never contact this address again, for anyone. Whoever is waiting for
+/// their answer gets a pass.
+pub async fn opt_out(db: &sqlx::PgPool, email: &str) -> Result<(), sqlx::Error> {
+    let email = email.trim().to_lowercase();
+    sqlx::query("INSERT INTO contact_suppressions (email) VALUES ($1) ON CONFLICT DO NOTHING").bind(&email).execute(db).await?;
+    sqlx::query(
+        r#"UPDATE kevin_matches km SET intro_passed_at = NOW() FROM connector_network_contacts c
+            WHERE c.id = km.contact_id AND LOWER(TRIM(c.email)) = $1 AND km.intro_requested_at IS NOT NULL
+              AND km.intro_accepted_at IS NULL AND km.intro_passed_at IS NULL"#,
+    )
+    .bind(&email)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// GET only shows a button: mail scanners open links, and that must not
 /// block anyone.
 async fn contact_get(
@@ -78,23 +94,10 @@ async fn contact_post(
     Query(q): Query<UnsubscribeQuery>,
 ) -> Result<Html<String>, StatusCode> {
     let email = contact_for_token(&state.db, &q.token).await.ok_or(StatusCode::BAD_REQUEST)?;
-    sqlx::query("INSERT INTO contact_suppressions (email) VALUES ($1) ON CONFLICT DO NOTHING")
-        .bind(&email)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!("contact suppression db error: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    // Whoever is waiting for their answer shouldn't keep waiting.
-    let _ = sqlx::query(
-        r#"UPDATE kevin_matches km SET intro_passed_at = NOW() FROM connector_network_contacts c
-            WHERE c.id = km.contact_id AND LOWER(TRIM(c.email)) = $1 AND km.intro_requested_at IS NOT NULL
-              AND km.intro_accepted_at IS NULL AND km.intro_passed_at IS NULL"#,
-    )
-    .bind(&email)
-    .execute(&state.db)
-    .await;
+    opt_out(&state.db, &email).await.map_err(|e| {
+        tracing::error!("contact suppression db error: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Html(CONTACT_DONE_HTML.to_string()))
 }
 

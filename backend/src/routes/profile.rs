@@ -270,7 +270,7 @@ async fn put_profile(
     .bind(&body.stage)
     .bind(&body.sector)
     .bind(&country)
-    .bind(&body.website)
+    .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(&deck_url)
     .bind(body.legal_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .execute(&state.db)

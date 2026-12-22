@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/auth";
 import MetatronLoader from "@/components/MetatronLoader";
 import { readSheets, type SheetContact } from "@/lib/networkSheet";
 import { REACH_LABEL, ReachOut, type ReachOuts, type ReachStatus } from "@/components/network/ReachOut";
+import { webHref } from "@/lib/webAddress";
 
 type TypeCheck = "investor" | "founder" | "both" | "neither" | "unclear";
 
@@ -1370,7 +1371,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                               .join(" · ")}
                           </span>
                           {link && (
-                            <a href={link} target="_blank" rel="noreferrer" className="truncate text-xs text-[var(--accent-fg)] hover:underline">
+                            <a href={webHref(link)} target="_blank" rel="noreferrer" className="truncate text-xs text-[var(--accent-fg)] hover:underline">
                               {link.replace(/^https?:\/\/(www\.)?/, "")}
                             </a>
                           )}
@@ -1578,11 +1579,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                             {!val ? (
                               <span className="text-[var(--text-muted)]">—</span>
                             ) : label === "Website" ? (
-                              <a href={val} target="_blank" rel="noreferrer" className="break-all text-[var(--accent-fg)] hover:underline">
+                              <a href={webHref(val)} target="_blank" rel="noreferrer" className="break-all text-[var(--accent-fg)] hover:underline">
                                 {val.replace(/^https?:\/\//, "")}
                               </a>
                             ) : label === "LinkedIn" ? (
-                              <a href={val} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
+                              <a href={webHref(val)} target="_blank" rel="noreferrer" className="text-[var(--accent-fg)] hover:underline">
                                 View profile
                               </a>
                             ) : label === "Email" ? (

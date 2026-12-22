@@ -78,6 +78,17 @@ pub fn base_address(email: &str) -> String {
     }
 }
 
+/// A web address as people type it, ready to be a link: "acme.com" becomes
+/// "https://acme.com". Text that isn't an address stays as typed; empty = None.
+pub fn web_address(raw: Option<&str>) -> Option<String> {
+    let v = raw?.trim();
+    if v.is_empty() {
+        return None;
+    }
+    let bare = v.contains('.') && !v.contains("://") && !v.contains('@') && !v.contains(char::is_whitespace);
+    Some(if bare { format!("https://{}", v.trim_start_matches('/')) } else { v.to_string() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +106,18 @@ mod tests {
         assert!(!email_at("x@floodgate.com.evil.io", "floodgate.com"));
         assert!(!email_at("x@notfloodgate.com", "floodgate.com"));
         assert_eq!(base_address("a.b+x@gmail.com"), "a.b@gmail.com");
+    }
+
+    #[test]
+    fn web_address_adds_https_only_when_missing() {
+        let w = |v: &str| web_address(Some(v));
+        assert_eq!(w(" metatron.id ").as_deref(), Some("https://metatron.id"));
+        assert_eq!(w("www.acme.com/about?x=1").as_deref(), Some("https://www.acme.com/about?x=1"));
+        assert_eq!(w("https://acme.com").as_deref(), Some("https://acme.com"));
+        assert_eq!(w("http://acme.com").as_deref(), Some("http://acme.com"));
+        assert_eq!(w("HTTPS://acme.com").as_deref(), Some("HTTPS://acme.com"));
+        assert_eq!(w("not yet").as_deref(), Some("not yet"));
+        assert_eq!(w("  "), None);
+        assert_eq!(web_address(None), None);
     }
 }

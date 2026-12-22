@@ -165,7 +165,8 @@ async fn update_startup_profile(state: &AppState, user_id: Uuid, input: &Value) 
             None => return format!("Not saved: '{c}' isn't a country I know. Use its name or 2-letter code."),
         },
     };
-    let fields = ["company_name", "one_liner", "sector", "website", "legal_name"].map(|f| text(input, f));
+    let mut fields = ["company_name", "one_liner", "sector", "website", "legal_name"].map(|f| text(input, f));
+    fields[3] = crate::domains::web_address(fields[3].as_deref());
     let given: Vec<&str> = ["company_name", "one_liner", "stage", "sector", "country", "website", "legal_name"]
         .into_iter()
         .zip([&fields[0], &fields[1], &stage, &fields[2], &country, &fields[3], &fields[4]])
@@ -347,7 +348,7 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     let stages = list("stages");
     let (min, max) = (amount("ticket_size_min"), amount("ticket_size_max"));
     let country = text(input, "country");
-    let website = text(input, "website");
+    let website = crate::domains::web_address(text(input, "website").as_deref());
     let given: Vec<&str> = [
         ("firm_name", firm_name.is_some()),
         ("bio", bio.is_some()),

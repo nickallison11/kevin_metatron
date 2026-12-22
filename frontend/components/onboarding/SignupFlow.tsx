@@ -401,8 +401,11 @@ export default function SignupFlow({
                   </span>
                   <input
                     className={field}
-                    type="url"
+                    type="text"
                     inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoComplete="url"
                     placeholder="linkedin.com/in/you"
                     value={linkedin}

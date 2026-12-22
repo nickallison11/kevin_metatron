@@ -597,8 +597,8 @@ async fn put_own(
     .bind(&body.bio)
     .bind(&body.speciality)
     .bind(&country)
-    .bind(body.website.as_deref().map(str::trim).filter(|w| !w.is_empty()))
-    .bind(body.linkedin_url.as_deref().map(str::trim).filter(|w| !w.is_empty()))
+    .bind(crate::domains::web_address(body.website.as_deref()))
+    .bind(crate::domains::web_address(body.linkedin_url.as_deref()))
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -894,10 +894,10 @@ async fn add_network_contact(
     .bind(&repaired_name)
     .bind(&body.email)
     .bind(&repaired_firm)
-    .bind(&body.linkedin_url)
+    .bind(crate::domains::web_address(body.linkedin_url.as_deref()))
     .bind(&repaired_notes)
     .bind(joined_user_id)
-    .bind(&body.website)
+    .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(&repaired_sector)
     .bind(&repaired_stage)
     .bind(&repaired_ticket)
@@ -938,8 +938,9 @@ async fn update_network_contact(
     let repaired_geo = repair_opt(body.geography.as_deref());
     let repaired_one_liner = repair_opt(body.one_liner.as_deref());
     let repaired_notes = repair_opt(body.notes.as_deref());
-    // A new name, link or website may be someone else: check them again.
-    let same = "(type_confirmed OR (name = $2 AND COALESCE(linkedin_url,'') = COALESCE($5,'') AND COALESCE(website,'') = COALESCE($8,'')))";
+    // A new name, link or website may be someone else: check them again
+    // (adding https:// isn't a change).
+    let same = "(type_confirmed OR (name = $2 AND regexp_replace(COALESCE(linkedin_url,''),'^https?://','','i') = regexp_replace(COALESCE($5,''),'^https?://','','i') AND regexp_replace(COALESCE(website,''),'^https?://','','i') = regexp_replace(COALESCE($8,''),'^https?://','','i')))";
     let row = sqlx::query_as::<_, NetworkContactRow>(&format!(
         r#"UPDATE connector_network_contacts
              SET role=$1, name=$2, email=$3, firm_or_company=$4, linkedin_url=$5, notes=$6, joined_user_id=$7,
@@ -953,10 +954,10 @@ async fn update_network_contact(
     .bind(&repaired_name)
     .bind(&body.email)
     .bind(&repaired_firm)
-    .bind(&body.linkedin_url)
+    .bind(crate::domains::web_address(body.linkedin_url.as_deref()))
     .bind(&repaired_notes)
     .bind(joined_user_id)
-    .bind(&body.website)
+    .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(&repaired_sector)
     .bind(&repaired_stage)
     .bind(&repaired_ticket)
@@ -1361,8 +1362,8 @@ async fn update_staged_contact(
     )
     .bind(&body.contact_name)
     .bind(&body.email)
-    .bind(&body.linkedin_url)
-    .bind(&body.website)
+    .bind(crate::domains::web_address(body.linkedin_url.as_deref()))
+    .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(&body.sector_focus)
     .bind(&body.stage_focus)
     .bind(&body.ticket_size)

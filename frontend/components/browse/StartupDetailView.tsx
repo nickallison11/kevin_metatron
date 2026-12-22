@@ -5,6 +5,7 @@ import { RatingForm } from "@/components/RatingForm";
 import { TrackedDeckLink } from "@/components/TrackedDeckLink";
 import { LogoTile } from "@/components/LogoTile";
 import { MatchHeader } from "@/components/match/MatchHeader";
+import { webHref } from "@/lib/webAddress";
 
 type AngelScore = {
   score: number;
@@ -125,7 +126,7 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
               <div className="flex flex-wrap gap-2.5">
                 {profile.website && (
                   <a
-                    href={profile.website}
+                    href={webHref(profile.website)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"

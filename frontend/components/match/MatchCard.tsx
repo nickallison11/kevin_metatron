@@ -7,6 +7,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { LogoTile } from "@/components/LogoTile";
+import { webHref } from "@/lib/webAddress";
 
 type Card = {
   kind: "startup" | "investor";
@@ -169,7 +170,7 @@ export function MatchCard({
         </a>
       )}
       {card.linkedin_url && (
-        <a href={card.linkedin_url} target="_blank" rel="noreferrer" className={link}>
+        <a href={webHref(card.linkedin_url)} target="_blank" rel="noreferrer" className={link}>
           LinkedIn
         </a>
       )}

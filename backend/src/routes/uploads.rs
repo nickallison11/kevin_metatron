@@ -824,7 +824,7 @@ async fn apply_deck_extraction(
         .bind(&stage)
         .bind(&sectors)
         .bind(deck_country_code(extracted))
-        .bind(ev_str(extracted, "website"))
+        .bind(crate::domains::web_address(ev_str(extracted, "website").as_deref()))
         .bind(&deck_text)
         .execute(db)
         .await?;

@@ -10,6 +10,7 @@ import { API_BASE } from "@/lib/api";
 import { countryName, stageName } from "@/components/browse/BrowseViews";
 import { CLAIM_ERROR_KEY, CLAIM_KEY } from "@/lib/claim";
 import MetatronLoader from "@/components/MetatronLoader";
+import { webHref } from "@/lib/webAddress";
 
 type Intro = {
   status: "open" | "accepted" | "declined";
@@ -88,7 +89,7 @@ function IntroPage({ token }: { token: string }) {
         {f.about && <p className="mt-3 text-[15px] leading-relaxed text-[var(--text-muted)]">{f.about}</p>}
         <div className="mt-3 flex flex-wrap gap-3 text-sm">
           {f.website && (
-            <a href={f.website} target="_blank" rel="noreferrer" className="text-metatron-accent hover:underline">
+            <a href={webHref(f.website)} target="_blank" rel="noreferrer" className="text-metatron-accent hover:underline">
               Website
             </a>
           )}

@@ -229,15 +229,18 @@ export default function ConnectorProfilePage() {
               <Field label="LinkedIn">
                 <input
                   className={input}
-                  type="url"
+                  type="text"
                   inputMode="url"
-                  placeholder="https://linkedin.com/in/you"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="linkedin.com/in/you"
                   value={p.linkedin_url ?? ""}
                   onChange={(e) => setP((x) => ({ ...x, linkedin_url: e.target.value }))}
                 />
               </Field>
               <Field label="Website" hint="We look for your logo here.">
-                <input className={input} type="url" inputMode="url" placeholder="https://yourorg.com" value={p.website ?? ""} onChange={(e) => setP((x) => ({ ...x, website: e.target.value }))} />
+                <input className={input} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="yourorg.com" value={p.website ?? ""} onChange={(e) => setP((x) => ({ ...x, website: e.target.value }))} />
               </Field>
             </div>
           </section>

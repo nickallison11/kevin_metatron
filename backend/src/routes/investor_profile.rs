@@ -239,7 +239,7 @@ async fn put_own(
     .bind(&country)
     .bind(body.is_accredited)
     .bind(&body.pass_message_template)
-    .bind(body.website.as_deref().map(str::trim).filter(|w| !w.is_empty()))
+    .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(body.team_members.as_deref().map(|t| serde_json::json!(clean_team(t))))
     .execute(&state.db)
     .await

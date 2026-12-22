@@ -994,8 +994,8 @@ fn person_block(r: &ReachOut<'_>) -> String {
     }
     let link = |url: &str, label: &str| format!(r#"<a href="{}" style="color:#4b3cc4;margin-right:16px;">{label}</a>"#, html_escape(url));
     let mut links = r.deck_url.map(|u| link(u, "Pitch deck")).unwrap_or_default();
-    if let Some(w) = r.website.map(str::trim).filter(|w| w.starts_with("https://") || w.starts_with("http://")) {
-        links.push_str(&link(w, "Website"));
+    if let Some(w) = crate::domains::web_address(r.website).filter(|w| w.to_ascii_lowercase().starts_with("http")) {
+        links.push_str(&link(&w, "Website"));
     }
     let buttons = match r.answer {
         Answer::Outside(url) => outside_buttons(url),

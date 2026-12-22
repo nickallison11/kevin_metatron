@@ -195,7 +195,7 @@ export default function StartupDashboardPage() {
                   : "Kevin reads it and starts matching you with investors."}
             </span>
             <div>
-              <Link href="/startup/profile" className={btnPrimary}>
+              <Link href={pitch ? `/startup/profile?edit=${missing[0]!.k}` : "/startup/profile"} className={btnPrimary}>
                 Open Startup Profile
               </Link>
             </div>
@@ -231,8 +231,17 @@ export default function StartupDashboardPage() {
             </div>
             {missing.length > 0 ? (
               <span className="text-[13px] text-[var(--text-muted)]">
-                Missing: <strong className="text-[var(--warn)]">{missing.map((s) => s.label).join(", ")}</strong>.{" "}
-                <Link href="/startup/profile" className="text-[var(--accent-fg)] hover:underline">
+                Missing:{" "}
+                {missing.map((s, i) => (
+                  <span key={s.k}>
+                    {i > 0 && ", "}
+                    <Link href={`/startup/profile?edit=${s.k}`} className="font-bold text-[var(--warn)] hover:underline">
+                      {s.label}
+                    </Link>
+                  </span>
+                ))}
+                .{" "}
+                <Link href={`/startup/profile?edit=${missing[0]!.k}`} className="text-[var(--accent-fg)] hover:underline">
                   Add it
                 </Link>
               </span>

@@ -493,7 +493,7 @@ pub fn high_value_match_html(
             r#"<p style="margin:0 0 10px 0;font-size:16px;color:#15151a;">{}</p>
 <p style="margin:0 0 16px 0;"><span style="display:inline-block;background:rgba(90,74,212,0.10);color:#5a4ad4;font-family:'Geist Mono',ui-monospace,Menlo,monospace;font-size:13px;padding:4px 10px;border-radius:6px;">{}% fit</span></p>
 {}
-<p style="margin:0;"><a href="{}" style="color:#5a4ad4;">View it on metatron &rarr;</a></p>"#,
+<p style="margin:0;"><a href="{}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View it on metatron →</a></p>"#,
             esc(match_label),
             score,
             reasoning_html,
@@ -1047,11 +1047,11 @@ pub fn intro_investor_email_html(
             String::new(),
         ),
     };
-    let deck_block = match deck_url {
+    // The deck is a fact row, so the only buttons are the answer.
+    let deck_row = match deck_url {
         Some(url) if !url.is_empty() => format!(
-            r#"<p style="margin:16px 0 0 0;">
-              <a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View pitch deck →</a>
-            </p>"#
+            r#"
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Deck</td><td style="font-size:14px;padding:6px 0;"><a href="{url}" style="color:#5a4ad4;text-decoration:none;font-weight:600;">View pitch deck →</a></td></tr>"#
         ),
         _ => String::new(),
     };
@@ -1073,16 +1073,12 @@ pub fn intro_investor_email_html(
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Company</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{company_name}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">About</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{one_liner}</td></tr>
   <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Stage</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{stage_shown}</td></tr>
-  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{sector}</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">Sector</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{sector}</td></tr>{deck_row}
 </table>
 
-{deck_block}
-
-<div style="margin:24px 0 0 0;border-top:1px solid #e3dfd6;padding-top:16px;">
-  {reply_line}
-  <p style="margin:12px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
-  {outside_block}
-</div>
+{reply_line}
+<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin<br/>The AI memory layer between founders and investors.</p>
+{outside_block}
 "#
         ),
     )

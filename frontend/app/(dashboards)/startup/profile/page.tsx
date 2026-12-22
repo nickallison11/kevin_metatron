@@ -110,6 +110,7 @@ export default function StartupProfilePage() {
   const [views30, setViews30] = useState<number | null>(null);
   const coverTried = useRef(false);
   const deckInput = useRef<HTMLInputElement | null>(null);
+  const startEditRef = useRef<((s: Section) => void) | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -151,6 +152,18 @@ export default function StartupProfilePage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // `?edit=market` (the dashboard's "Your pitch" card) opens that section.
+  useEffect(() => {
+    if (!loaded) return;
+    const url = new URL(window.location.href);
+    const section = SECTIONS.find((s) => s.k === url.searchParams.get("edit"));
+    if (!section) return;
+    // Drop it, so a refresh doesn't open the editor again.
+    url.searchParams.delete("edit");
+    window.history.replaceState(null, "", url);
+    startEditRef.current?.(section);
+  }, [loaded]);
 
   if (authLoading || !token) return null;
   if (!loaded) {
@@ -382,8 +395,13 @@ export default function StartupProfilePage() {
       setDraft(d);
     }
     setEditing(s.k);
-    window.setTimeout(() => document.getElementById(`sec-${s.k}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+    window.setTimeout(() => {
+      const el = document.getElementById(`sec-${s.k}`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true });
+    }, 50);
   }
+  startEditRef.current = startEdit;
 
   async function saveSection(s: Section) {
     if (!token) return;

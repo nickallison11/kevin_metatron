@@ -4,7 +4,6 @@ import { UpgradeButton } from "@/components/upgrade/UpgradeProvider";
 import {
   type ChangeEvent,
   FormEvent,
-  Fragment,
   Suspense,
   useCallback,
   useEffect,
@@ -140,6 +139,51 @@ type NetworkLimits = {
   enrichments_monthly: number;
 };
 
+/** A button that opens a short list of actions. */
+function Menu({ label, className, items }: { label: string; className: string; items: { label: string; onClick: () => void }[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={className}>
+        {label}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M6 9l6 6l6 -6" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-20 mt-1.5 flex min-w-48 flex-col rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-1 shadow-[var(--card-shadow)]">
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                item.onClick();
+              }}
+              className="min-h-10 rounded-[8px] px-3 text-left text-[13px] font-medium hover:bg-[var(--overlay-4)]"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MyNetworkInner({ role }: { role: NetworkRole }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -155,10 +199,14 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [tab, setTab] = useState<"all" | "investor" | "founder">("all");
   const [query, setQuery] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<"contacts" | "review" | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [networkLoaded, setNetworkLoaded] = useState(false);
+  const [stagingLoaded, setStagingLoaded] = useState(false);
+  const loaded = networkLoaded && stagingLoaded;
   const [adding, setAdding] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const stagingRef = useRef<HTMLElement>(null);
   const [page, setPageRaw] = useState(() => {
     const p = Number(searchParams.get("page"));
     return p > 0 ? p : 1;
@@ -194,15 +242,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [sheetPreview, setSheetPreview] = useState<{
     investors: SheetContact[];
     founders: SheetContact[];
-    skipped: number;
   } | null>(null);
   const [checkingIds, setCheckingIds] = useState<Set<string>>(() => new Set());
-  const [sheetMsg, setSheetMsg] = useState<string | null>(null);
 
   const [staged, setStaged] = useState<StagedContact[]>([]);
-  const [stagingLoading, setStagingLoading] = useState(false);
-  const [stagingMsg, setStagingMsg] = useState<string | null>(null);
-  const [stagingTab, setStagingTab] = useState<"investor" | "founder" | "all">(only ? "all" : "investor");
+  const [stagingTab, setStagingTab] = useState<"investor" | "founder" | "all">("all");
   const [stagingPage, setStagingPage] = useState(0);
   const [stagingTotal, setStagingTotal] = useState(0);
   const [stagingCounts, setStagingCounts] = useState({ pending: 0, enriching: 0, enriched: 0, failed: 0, held: 0 });
@@ -212,7 +256,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [editStagedForm, setEditStagedForm] = useState<Partial<StagedContact>>({});
   const [savingStagedEdit, setSavingStagedEdit] = useState(false);
   const [recentlyEnriched, setRecentlyEnriched] = useState<Set<string>>(() => new Set());
-  const [recentFeed, setRecentFeed] = useState<StagedContact[]>([]);
   const wasEnriching = useRef(false);
   const prevRecentFeedIdsRef = useRef<Set<string>>(new Set());
 
@@ -253,18 +296,19 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       setLimits(l);
       setEnrichmentCredits(l.enrichments_left ?? 0);
     }
+    if (networkRes.ok) setNetworkLoaded(true);
+    else if (networkRes.status !== 401) setNotice("Couldn't load your contacts. Refresh the page.");
   }, [token, connectorApiUrl]);
 
   const loadStaging = useCallback(async () => {
     if (!token) return;
-    setStagingLoading(true);
     try {
       const res = await fetch(
         connectorApiUrl(`/connector-profile/network/staging?page=${stagingPage}&per_page=50`),
         { headers: authHeaders(token) },
       );
-      const data = await res.json();
       if (!res.ok) return;
+      const data = await res.json();
 
       let next: StagedContact[];
       let total: number;
@@ -284,7 +328,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
 
       const recentRaw = Array.isArray(data) ? [] : ((data as { recent?: unknown }).recent ?? []);
       const recentList = parseRecentStagingFromApi(recentRaw);
-      setRecentFeed(recentList);
 
       const prevFeedIds = prevRecentFeedIdsRef.current;
       const seedRecentFeed = prevFeedIds.size === 0 && recentList.length > 0;
@@ -313,7 +356,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       setStagingTotal(total);
       setStagingCounts(counts);
     } finally {
-      setStagingLoading(false);
+      setStagingLoaded(true);
     }
   }, [token, stagingPage, connectorApiUrl]);
 
@@ -337,9 +380,9 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       return () => clearInterval(timer);
     }
     if (wasEnriching.current) {
-      // Just finished: refresh enrichments left and drop "Enriching…".
+      // Just finished: refresh enrichments left and clear old messages.
       wasEnriching.current = false;
-      setStagingMsg(null);
+      setNotice(null);
       void load();
     }
   }, [stagingCounts, loadStaging, load]);
@@ -422,6 +465,9 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const stagedHeldCount = stagingCounts.held;
   // Ready to import: enriched, and not held back by the type check.
   const stagedEnrichedCount = stagingCounts.enriched - stagedHeldCount;
+  const selectedRows = staged.filter((s) => selectedStaged.has(s.id));
+  const selectedCheckable = selectedRows.filter((s) => s.status === "pending" || s.status === "failed").length;
+  const selectedReady = selectedRows.filter((s) => s.status === "enriched" && (!only || fits(only, s.type_check))).length;
   const stagedPendingCount = stagingCounts.pending;
   const stagedFailedCount = stagingCounts.failed;
   const plan = limits?.plan ?? "free";
@@ -441,16 +487,16 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     });
     if (res.ok) {
       const added = (await res.json()) as Contact;
-      setMsg("Contact added.");
+      setNotice("Contact added.");
       if (only) void onCheckContact(added.id);
       setForm({ role: only ?? "investor", name: "", email: "", firm_or_company: "", linkedin_url: "", notes: "" });
       setShowForm(false);
       load();
     } else {
-      setMsg("Error adding contact.");
+      setNotice("Error adding contact.");
     }
     setAdding(false);
-    setTimeout(() => setMsg(null), 3000);
+    setTimeout(() => setNotice(null), 3000);
   }
 
   /** Kevin looks the contact up: right type? Uses one enrichment. */
@@ -463,12 +509,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
         const c = (await res.json()) as Contact;
         setViewingContact((v) => (v?.id === id ? c : v));
       } else {
-        setMsg(res.status === 402 ? "No enrichments left this month." : "Kevin couldn't check this contact.");
-        setTimeout(() => setMsg(null), 4000);
+        setNotice(res.status === 402 ? "No enrichments left this month." : "Kevin couldn't check this contact.");
+        setTimeout(() => setNotice(null), 4000);
       }
     } catch {
-      setMsg("Kevin couldn't check this contact.");
-      setTimeout(() => setMsg(null), 4000);
+      setNotice("Kevin couldn't check this contact.");
+      setTimeout(() => setNotice(null), 4000);
     }
     setCheckingIds((prev) => {
       const next = new Set(prev);
@@ -587,7 +633,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   function onSheetFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setSheetMsg(null);
+    setNotice(null);
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
@@ -608,37 +654,30 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
         const { contacts: found, skipped } = readSheets(sheets, only);
         if (found.length === 0) {
           setSheetPreview(null);
-          setSheetMsg(
+          setNotice(
             skipped > 0
               ? `No ${people} found: all ${skipped} rows are marked as ${only === "investor" ? "founders" : "investors"}.`
               : "No contacts found. Check that your spreadsheet has name, email, or firm columns.",
           );
           return;
         }
-        setSheetPreview({
-          investors: found.filter((c) => c.role === "investor"),
-          founders: found.filter((c) => c.role === "founder"),
-          skipped,
-        });
+        const investors = found.filter((c) => c.role === "investor");
+        const founders = found.filter((c) => c.role === "founder");
+        if (investors.length > 0 && founders.length > 0) setSheetPreview({ investors, founders });
+        else void onStageContacts(found, skipped);
       } catch (err) {
         console.error("Sheet parse error:", err);
-        setSheetMsg("Could not parse spreadsheet. Try saving as CSV first.");
+        setNotice("Couldn't read that file. Save it as CSV and try again.");
       }
     };
     reader.readAsArrayBuffer(file);
     e.target.value = "";
   }
 
-  async function onStageContacts(which: "all" | "investors" | "founders") {
-    if (!token || !sheetPreview) return;
-    const toStage =
-      which === "all"
-        ? [...sheetPreview.investors, ...sheetPreview.founders]
-        : which === "investors"
-          ? sheetPreview.investors
-          : sheetPreview.founders;
-
-    setSheetMsg("Staging contacts...");
+  async function onStageContacts(toStage: SheetContact[], skipped = 0) {
+    if (!token) return;
+    setSheetPreview(null);
+    setNotice("Uploading…");
     const CHUNK = 200;
     let totalStaged = 0;
     for (let i = 0; i < toStage.length; i += CHUNK) {
@@ -665,16 +704,22 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
         totalStaged += data.staged ?? 0;
       }
     }
-    setSheetMsg(`${totalStaged} contacts added to Import and enrich below. Press "Enrich waiting" to have Kevin look them up.`);
-    setSheetPreview(null);
-    loadStaging();
-    stagingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const lost = toStage.length - totalStaged;
+    setNotice(
+      [lost > 0 && `${lost} couldn't be uploaded. Try them again.`, skipped > 0 && `${skipped} skipped: marked as ${only === "investor" ? "founders" : "investors"}.`]
+        .filter(Boolean)
+        .join(" ") || null,
+    );
+    setStagingPage(0);
+    setView("review");
+    await loadStaging();
   }
 
   /** The server marks contacts as enriching just after it answers. */
   function watchEnriching() {
     wasEnriching.current = true;
-    window.setTimeout(() => void loadStaging(), 800);
+    setStarting(true);
+    window.setTimeout(() => void loadStaging().finally(() => setStarting(false)), 800);
   }
 
   async function onEnrichSelected() {
@@ -685,7 +730,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       body: JSON.stringify({ ids: Array.from(selectedStaged) }),
     });
     if (res.ok) {
-      setStagingMsg(`Enriching ${selectedStaged.size} contacts with Kevin...`);
       setSelectedStaged(new Set());
       watchEnriching();
     }
@@ -699,8 +743,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       body: JSON.stringify({ role: role ?? null }),
     });
     if (res.ok) {
-      const data = await res.json();
-      setStagingMsg(`Enriching ${data.enriching} contacts... this runs in the background.`);
       watchEnriching();
     }
   }
@@ -715,13 +757,14 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     });
     if (res.ok) {
       const data = await res.json();
-      setStagingMsg(
-        `Imported ${data.imported} contacts to your network.${data.over_limit > 0 ? ` ${data.over_limit} didn't fit: your plan holds ${data.contact_limit.toLocaleString()}.` : ""}${data.held > 0 && ids ? ` ${data.held} left out: check their type below.` : ""}`,
+      setNotice(
+        `Added ${data.imported} ${only ?? "contact"}${data.imported === 1 ? "" : "s"}.${data.over_limit > 0 ? ` ${data.over_limit} didn't fit: your plan holds ${data.contact_limit.toLocaleString()}.` : ""}`,
       );
+      setSelectedStaged(new Set());
       loadStaging();
       load();
     } else {
-      setStagingMsg("Import didn't work. Try again.");
+      setNotice("That didn't work. Try again.");
     }
     setImportingStaged(false);
   }
@@ -737,14 +780,15 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   }
 
   async function onClearStaging() {
-    if (!token || !confirm("Clear all staged contacts?")) return;
+    if (!token || !confirm("Remove everyone waiting for review?")) return;
     const res = await fetch(connectorApiUrl("/connector-profile/network/staging"), {
       method: "DELETE",
       headers: authHeaders(token),
     });
     if (res.ok) {
       setStagingPage(0);
-      setStagingMsg("Staging cleared.");
+      setNotice(null);
+      setSelectedStaged(new Set());
       loadStaging();
     }
   }
@@ -818,7 +862,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   if (loading) return null;
 
   const card = "rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--card-shadow)]";
-  const eyebrow = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]";
   const btn =
     "inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-[10px] border border-[var(--overlay-12)] px-4 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--overlay-4)] disabled:opacity-50";
   const btnSm =
@@ -840,10 +883,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       enriched: "bg-[var(--good-bg)] text-[var(--good)]",
       failed: "bg-[var(--overlay-6)] text-[var(--danger)]",
     };
-    const label = { pending: "Waiting", enriching: "Enriching", enriched: "Enriched", failed: "Failed" };
+    const label = { pending: "Not checked", enriching: "Checking", enriched: "Ready", failed: "Failed" };
     return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${map[status]}`}>{label[status]}</span>;
   };
 
+  const misfit = (check: TypeCheck) =>
+    check === "unclear" ? "Not sure" : check === "neither" ? `Not ${only === "investor" ? "an investor" : "a founder"}` : `Looks like ${check === "investor" ? "an investor" : "a founder"}`;
   const pill = "whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold";
   /** Founders and investors: is this contact the type they can keep? */
   const typeBadge = (check: TypeCheck | null, confirmed = false) => {
@@ -851,7 +896,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     if (confirmed) return <span className={`${pill} bg-[var(--good-bg)] text-[var(--good)]`}>Confirmed</span>;
     if (!check) return <span className={`${pill} bg-[var(--overlay-6)] text-[var(--text-muted)]`}>Not checked</span>;
     return (
-      <span className={`${pill} ${fits(only, check) ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--overlay-6)] text-[var(--warn)]"}`}>{TYPE_LABEL[check]}</span>
+      <span className={`${pill} ${fits(only, check) ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--overlay-6)] text-[var(--warn)]"}`}>{fits(only, check) ? TYPE_LABEL[check] : misfit(check)}</span>
     );
   };
 
@@ -863,20 +908,41 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
 
   const tabCount = { all: contactCount, investor: investorCount, founder: founderCount };
   const enrichingNow = stagingCounts.enriching;
-  const scrollToStaging = () => stagingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const busy = starting || enrichingNow > 0;
+  // Contacts Kevin would look up now; the rest wait for next month.
+  const checkable = Math.min(stagedPendingCount + stagedFailedCount, enrichmentCredits);
+  const reviewing = stagingTotal > 0 && (view === "review" || contactCount === 0 || (view === null && (busy || stagedEnrichedCount > 0)));
+  const empty = contactCount === 0 && stagingTotal === 0;
+  const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+  const noun = only ?? "contact";
+  const pickSheet = () => sheetInputRef.current?.click();
+  const typeSeg = (value: typeof tab, set: (t: typeof tab) => void, counts: Record<typeof tab, number>) => (
+    <div role="group" aria-label="Show" className="flex gap-1 self-start rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-1">
+      {(["all", "investor", "founder"] as const).map((t) => (
+        <button key={t} type="button" aria-pressed={value === t} onClick={() => set(t)} className={seg(value === t)}>
+          {t === "all" ? "All" : t === "investor" ? "Investors" : "Founders"}
+          <span className="text-xs text-[var(--text-muted)]">{counts[t]}</span>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <main className="min-w-0 flex-1 text-[var(--text)]">
       <div className="mx-auto flex max-w-5xl flex-col gap-5 p-6 md:p-10">
-        <header className="flex flex-wrap items-end justify-between gap-4">
+        <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-col gap-1.5">
-            <span className={eyebrow}>My Network</span>
-            <h1 className="text-[28px] font-semibold tracking-tight">
-              {contactCount} {contactCount === 1 ? "contact" : "contacts"}
-            </h1>
-            <p className="text-sm text-[var(--text-muted)]">
-              {only ? `${only === "investor" ? "Investors" : "Founders"} you know.` : "Investors and founders you know. Kevin enriches them and finds who to introduce."}
-            </p>
+            <h1 className="text-[28px] font-semibold tracking-tight">My Network</h1>
+            {contactCount > 0 && (
+              <p className="flex gap-3 text-sm text-[var(--text-muted)]">
+                <span className={atLimit ? "text-[var(--danger)]" : ""}>
+                  {contactCount.toLocaleString()} of {contactLimit.toLocaleString()} contacts
+                </span>
+                {atLimit && plan !== "pro" && (
+                  <UpgradeButton className="font-medium text-[var(--accent-fg)] hover:underline">Upgrade</UpgradeButton>
+                )}
+              </p>
+            )}
             {isSuperAdmin && (
               <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                 Acting as
@@ -898,26 +964,40 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               </label>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => sheetInputRef.current?.click()} className={btn}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
-                <path d="M7 9l5 -5l5 5" />
-                <path d="M12 4l0 12" />
-              </svg>
-              Upload spreadsheet
-            </button>
-            <button type="button" onClick={() => setShowForm((v) => !v)} className={btnPrimary} aria-expanded={showForm}>
-              {showForm ? "Close" : "+ Add contact"}
-            </button>
-            <input ref={sheetInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={onSheetFile} />
-          </div>
+          <input ref={sheetInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={onSheetFile} />
+          {loaded && !empty && (
+            <div className="flex gap-2">
+              {contactCount > 0 && (
+                <Menu
+                  label="More"
+                  className={btn}
+                  items={[
+                    { label: "Export to Excel", onClick: () => void onExportNetwork() },
+                    ...(isConnector && !isFreeTier ? [{ label: ipfsLoading ? "Anchoring…" : "Anchor to IPFS", onClick: () => void onIpfsSnapshot() }] : []),
+                  ]}
+                />
+              )}
+              <Menu
+                label="Add"
+                className={reviewing ? btn : btnPrimary}
+                items={[
+                  { label: "Upload spreadsheet", onClick: pickSheet },
+                  { label: "Add one person", onClick: () => setShowForm(true) },
+                ]}
+              />
+            </div>
+          )}
         </header>
 
-        {msg && (
+        {notice && (
           <p role="status" className="text-sm text-[var(--accent-fg)]">
-            {msg}
+            {notice}
           </p>
+        )}
+        {ipfsResult?.cid && (
+          <a href={ipfsResult.url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-[var(--accent-fg)] hover:underline">
+            {ipfsResult.cid.slice(0, 16)}… ({ipfsResult.count} contacts)
+          </a>
         )}
 
         {showForm && (
@@ -955,7 +1035,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               </label>
               <label className={field}>
                 <span>Notes</span>
-                <input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={input} placeholder="Where you met, what they're looking for" />
+                <input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={input} placeholder={only ? "Anything useful about them" : "Where you met, what they're looking for"} />
               </label>
             </div>
             <div className="flex justify-end gap-2">
@@ -969,548 +1049,395 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
           </form>
         )}
 
-        {(sheetMsg || sheetPreview) && (
-          <section className={`${card} flex flex-col gap-4 p-5`}>
-            {sheetMsg && <p className="text-sm text-[var(--text-muted)]">{sheetMsg}</p>}
-            {sheetPreview && (
-              <>
-                <div className="flex flex-col gap-1">
-                  <h2 className="text-base font-semibold">Found in your spreadsheet</h2>
-                  <p className="text-[13px] text-[var(--text-muted)]">
-                    Kevin searches the web for each one to fill in contact details, sectors and ticket sizes. You review them before anything is added to your network.
-                  </p>
+        {!loaded && !notice && <MetatronLoader compact />}
+
+        {sheetPreview && (
+          <section className={`${card} flex flex-wrap items-center gap-2 p-5`}>
+            <p className="min-w-0 flex-1 basis-60 text-sm">
+              {count(sheetPreview.investors.length, "investor")} and {count(sheetPreview.founders.length, "founder")} found
+            </p>
+            <button type="button" onClick={() => void onStageContacts([...sheetPreview.investors, ...sheetPreview.founders])} className={btnPrimary}>
+              Use all
+            </button>
+            <button type="button" onClick={() => void onStageContacts(sheetPreview.investors)} className={btn}>
+              Investors only
+            </button>
+            <button type="button" onClick={() => void onStageContacts(sheetPreview.founders)} className={btn}>
+              Founders only
+            </button>
+            <button type="button" onClick={() => setSheetPreview(null)} className={btn}>
+              Cancel
+            </button>
+          </section>
+        )}
+
+        {loaded && empty && !showForm && !sheetPreview && (
+          <section className="flex flex-col items-center gap-4 rounded-[var(--radius)] border border-dashed border-[var(--overlay-12)] px-6 py-14 text-center">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-xl font-semibold">{only ? `Add the ${people} you want to reach` : "Add investors and founders"}</h2>
+              <p className="text-[13px] text-[var(--text-muted)]">Excel or CSV</p>
+            </div>
+            <button type="button" onClick={pickSheet} className={btnPrimary}>
+              Upload spreadsheet
+            </button>
+            <button type="button" onClick={() => setShowForm(true)} className="min-h-8 text-[13px] font-medium text-[var(--accent-fg)] hover:underline">
+              Add one person
+            </button>
+          </section>
+        )}
+
+        {loaded && contactCount > 0 && stagingTotal > 0 && (
+          <div role="group" aria-label="View" className="flex gap-6 border-b border-[var(--border)] text-sm">
+            {(
+              [
+                [false, "Contacts", contactCount],
+                [true, "To review", stagingTotal],
+              ] as const
+            ).map(([on, label, n]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={reviewing === on}
+                onClick={() => setView(on ? "review" : "contacts")}
+                className={`-mb-px min-h-10 border-b-2 ${reviewing === on ? "border-metatron-accent font-semibold text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}
+              >
+                {label} <span className="text-xs text-[var(--text-muted)]">{n.toLocaleString()}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {loaded && !reviewing && contactCount > 0 && (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex min-h-11 min-w-0 flex-1 basis-64 items-center gap-2 rounded-xl border border-[var(--overlay-12)] bg-[var(--bg-card)] px-3.5 text-[var(--text-muted)]">
+                <span className="sr-only">Search contacts</span>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search name, firm, sector or country"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text)] outline-none"
+                />
+              </label>
+              {!only && typeSeg(tab, setTab, tabCount)}
+            </div>
+
+            <section className={`${card} flex flex-col px-5 py-1`}>
+              {paginated.length === 0 ? (
+                <div className="flex flex-col items-start gap-3 py-6">
+                  <p className="text-sm text-[var(--text-muted)]">No contacts match.</p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {(
-                    [
-                      ["Investors", sheetPreview.investors],
-                      ["Founders", sheetPreview.founders],
-                    ] as const
-                  ).filter(([, rows]) => !only || rows.length > 0).map(([label, rows]) => (
-                    <div key={label} className="flex flex-col gap-1 rounded-[10px] bg-[var(--overlay-3)] p-4">
-                      <span className="text-[13px] text-[var(--text-muted)]">{label}</span>
-                      <b className="text-2xl font-semibold">{rows.length}</b>
-                      <span className="truncate text-xs text-[var(--text-muted)]">
-                        {rows.slice(0, 4).map((r) => r.name).join(", ")}
-                        {rows.length > 4 ? ` and ${rows.length - 4} more` : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {sheetPreview.skipped > 0 && (
-                  <p className="text-[13px] text-[var(--text-muted)]">
-                    {sheetPreview.skipped} skipped: marked as {only === "investor" ? "founders" : "investors"}.
-                  </p>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void onStageContacts("all")} className={btnPrimary}>
-                    Enrich all {sheetPreview.investors.length + sheetPreview.founders.length}
-                  </button>
-                  {sheetPreview.investors.length > 0 && sheetPreview.founders.length > 0 && (
-                    <>
-                      <button type="button" onClick={() => void onStageContacts("investors")} className={btn}>
-                        Investors only
+              ) : (
+                paginated.map((c) => {
+                  const focus = [c.sector_focus, c.stage_focus, c.geography].filter(Boolean).join(" · ");
+                  return (
+                    <div key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--border)] py-3 first:border-t-0">
+                      <button
+                        type="button"
+                        onClick={() => openContactModalView(c)}
+                        className="flex min-w-0 flex-1 basis-60 items-center gap-3 rounded-[10px] text-left"
+                      >
+                        <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--overlay-6)] text-[13px] font-semibold text-[var(--text-muted)]">
+                          {initials(c.name)}
+                        </span>
+                        <span className="flex min-w-0 flex-col">
+                          <strong className="truncate text-sm hover:underline">{c.name}</strong>
+                          <span className="truncate text-[13px] text-[var(--text-muted)]">
+                            {[c.firm_or_company !== c.name ? c.firm_or_company : null, c.role === "investor" ? "Investor" : "Founder"].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
                       </button>
-                      <button type="button" onClick={() => void onStageContacts("founders")} className={btn}>
-                        Founders only
+                      <span className="hidden min-w-0 flex-1 basis-48 truncate text-[13px] text-[var(--text-muted)] md:block">{focus}</span>
+                      {checkingIds.has(c.id) ? (
+                        <span className={`${pill} animate-pulse bg-metatron-accent/15 text-[var(--accent-fg)]`}>Checking</span>
+                      ) : (
+                        // Only when something needs attention.
+                        only && !c.type_confirmed && (!c.type_check || !fits(only, c.type_check)) && typeBadge(c.type_check)
+                      )}
+                      {c.joined_user_id && (
+                        <span className="rounded-full bg-[var(--good-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--good)]">On metatron</span>
+                      )}
+                      {isConnector && (
+                        <a href={introduceHref(c)} className={btnSm}>
+                          Introduce
+                        </a>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </section>
+
+            {filtered.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--text-muted)]">
+                <span>
+                  Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of {filtered.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor="network-page-size">
+                    Contacts per page
+                  </label>
+                  <select
+                    id="network-page-size"
+                    value={pageSize}
+                    onChange={(e) => setPageSizeRaw(Number(e.target.value))}
+                    className="min-h-8 rounded-[8px] border border-[var(--overlay-12)] bg-[var(--bg)] px-2 text-xs text-[var(--text)]"
+                  >
+                    {[10, 25, 50, 100].map((n) => (
+                      <option key={n} value={n}>
+                        {n} per page
+                      </option>
+                    ))}
+                  </select>
+                  {totalPages > 1 && (
+                    <>
+                      <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1} className={btnSm}>
+                        Previous
+                      </button>
+                      <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages} className={btnSm}>
+                        Next
                       </button>
                     </>
                   )}
-                  <button type="button" onClick={() => setSheetPreview(null)} className={btn}>
-                    Cancel
-                  </button>
                 </div>
-              </>
-            )}
-          </section>
-        )}
-
-        {stagedEnrichedCount > 0 && enrichingNow === 0 && (
-          <section className={`${card} flex flex-wrap items-center gap-4 border-dashed border-metatron-accent/50 p-5`}>
-            <p className="min-w-0 flex-1 basis-72 text-sm text-[var(--text-muted)]">
-              <strong className="text-[var(--text)]">
-                {stagedEnrichedCount} {stagedEnrichedCount === 1 ? "contact is" : "contacts are"} enriched by Kevin
-              </strong>{" "}
-              and ready to add to your network.
-            </p>
-            <div className="flex gap-2">
-              <button type="button" onClick={scrollToStaging} className={btn}>
-                Review
-              </button>
-              <button type="button" onClick={() => void onImportEnriched()} disabled={importingStaged} className={btnPrimary}>
-                {importingStaged ? "Importing…" : "Import all"}
-              </button>
-            </div>
-          </section>
-        )}
-
-        {enrichingNow > 0 && (
-          <section className={`${card} flex flex-col gap-2.5 p-5`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span>
-                <strong>Kevin is enriching {enrichingNow} contacts.</strong>{" "}
-                <span className="text-[var(--text-muted)]">You can leave this page; it carries on in the background.</span>
-              </span>
-              <button type="button" onClick={scrollToStaging} className="text-[13px] font-medium text-[var(--accent-fg)] hover:underline">
-                See progress
-              </button>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--overlay-8)]">
-              <div
-                className="h-full rounded-full bg-metatron-accent transition-all duration-500"
-                style={{ width: `${stagingTotal > 0 ? (stagingCounts.enriched / stagingTotal) * 100 : 0}%` }}
-              />
-            </div>
-          </section>
-        )}
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${
-              enrichmentCredits > 0 ? "bg-metatron-accent/10 text-[var(--accent-fg)]" : "bg-[var(--overlay-6)] text-[var(--danger)]"
-            }`}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" />
-            </svg>
-            {enrichmentCredits} {enrichmentCredits === 1 ? "enrichment" : "enrichments"} left
-          </span>
-          <span className={atLimit ? "text-[var(--danger)]" : "text-[var(--text-muted)]"}>
-            {contactCount.toLocaleString()} of {contactLimit.toLocaleString()} contacts
-          </span>
-          {plan !== "pro" && (atLimit || enrichmentCredits <= 0) && (
-            <UpgradeButton className="font-medium text-[var(--accent-fg)] hover:underline">Upgrade</UpgradeButton>
-          )}
-          <span className="flex-1" />
-          <button type="button" onClick={() => void onExportNetwork()} disabled={contactCount === 0} className={btnSm}>
-            Export to Excel
-          </button>
-          {isConnector && !isFreeTier && (
-            <button type="button" onClick={() => void onIpfsSnapshot()} disabled={ipfsLoading || contactCount === 0} className={btnSm}>
-              {ipfsLoading ? "Anchoring…" : "Anchor to IPFS"}
-            </button>
-          )}
-          {ipfsResult?.cid && (
-            <a href={ipfsResult.url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-[var(--accent-fg)] hover:underline">
-              {ipfsResult.cid.slice(0, 16)}… ({ipfsResult.count} contacts)
-            </a>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex min-h-11 min-w-0 flex-1 basis-64 items-center gap-2 rounded-xl border border-[var(--overlay-12)] bg-[var(--bg-card)] px-3.5 text-[var(--text-muted)]">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" />
-              <path d="M21 21l-6 -6" />
-            </svg>
-            <span className="sr-only">Search contacts</span>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, firm, sector or country"
-              className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text)] outline-none"
-            />
-          </label>
-          {!only && <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] p-1">
-            {(["all", "investor", "founder"] as const).map((t) => (
-              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={seg(tab === t)}>
-                {t === "all" ? "All" : t === "investor" ? "Investors" : "Founders"}
-                <span className="text-xs text-[var(--text-muted)]">{tabCount[t]}</span>
-              </button>
-            ))}
-          </div>}
-        </div>
-
-        <section className={`${card} flex flex-col px-5 py-1`}>
-          {paginated.length === 0 ? (
-            <div className="flex flex-col items-start gap-3 py-6">
-              {contactCount === 0 ? (
-                <>
-                  <p className="text-sm text-[var(--text-muted)]">
-                    No contacts yet. Upload a spreadsheet of the {people} you know, or add them one at a time.
-                  </p>
-                  <button type="button" onClick={() => sheetInputRef.current?.click()} className={btnPrimary}>
-                    Upload spreadsheet
-                  </button>
-                </>
-              ) : (
-                <p className="text-sm text-[var(--text-muted)]">No contacts match.</p>
-              )}
-            </div>
-          ) : (
-            paginated.map((c) => {
-              const focus = [c.sector_focus, c.stage_focus, c.geography].filter(Boolean).join(" · ");
-              return (
-                <div key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--border)] py-3 first:border-t-0">
-                  <button
-                    type="button"
-                    onClick={() => openContactModalView(c)}
-                    className="flex min-w-0 flex-1 basis-60 items-center gap-3 rounded-[10px] text-left"
-                  >
-                    <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--overlay-6)] text-[13px] font-semibold text-[var(--text-muted)]">
-                      {initials(c.name)}
-                    </span>
-                    <span className="flex min-w-0 flex-col">
-                      <strong className="truncate text-sm hover:underline">{c.name}</strong>
-                      <span className="truncate text-[13px] text-[var(--text-muted)]">
-                        {[c.firm_or_company !== c.name ? c.firm_or_company : null, c.role === "investor" ? "Investor" : "Founder"].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                  </button>
-                  <span className="hidden min-w-0 flex-1 basis-48 truncate text-[13px] text-[var(--text-muted)] md:block">{focus || "Not enriched yet"}</span>
-                  {checkingIds.has(c.id) ? (
-                    <span className={`${pill} animate-pulse bg-metatron-accent/15 text-[var(--accent-fg)]`}>Checking</span>
-                  ) : (
-                    typeBadge(c.type_check, c.type_confirmed)
-                  )}
-                  {c.joined_user_id && (
-                    <span className="rounded-full bg-[var(--good-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--good)]">On metatron</span>
-                  )}
-                  {isConnector && (
-                    <a href={introduceHref(c)} className={btnSm}>
-                      Introduce
-                    </a>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </section>
-
-        {filtered.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--text-muted)]">
-            <span>
-              Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of {filtered.length}
-            </span>
-            <div className="flex items-center gap-2">
-              <label className="sr-only" htmlFor="network-page-size">
-                Contacts per page
-              </label>
-              <select
-                id="network-page-size"
-                value={pageSize}
-                onChange={(e) => setPageSizeRaw(Number(e.target.value))}
-                className="min-h-8 rounded-[8px] border border-[var(--overlay-12)] bg-[var(--bg)] px-2 text-xs text-[var(--text)]"
-              >
-                {[10, 25, 50, 100].map((n) => (
-                  <option key={n} value={n}>
-                    {n} per page
-                  </option>
-                ))}
-              </select>
-              {totalPages > 1 && (
-                <>
-                  <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1} className={btnSm}>
-                    Previous
-                  </button>
-                  <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages} className={btnSm}>
-                    Next
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        <section ref={stagingRef} id="import" className={`${card} mt-2 flex scroll-mt-24 flex-col gap-4 p-5`}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
-              <h2 className="text-base font-semibold">Import and enrich</h2>
-              <p className="text-[13px] text-[var(--text-muted)]">
-                Contacts from a spreadsheet wait here while Kevin looks them up. Review them, then import.{" "}
-                <a href={`${base}/settings`} className="text-[var(--accent-fg)] hover:underline">
-                  Use your own API key
-                </a>{" "}
-                to enrich more.
-              </p>
-            </div>
-            {stagingTotal > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {stagedPendingCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void onEnrichAll()}
-                    disabled={enrichmentCredits === 0}
-                    title={enrichmentCredits === 0 ? "No credits remaining" : undefined}
-                    className={btnPrimary}
-                  >
-                    Enrich waiting ({stagedPendingCount})
-                  </button>
-                )}
-                {stagedFailedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void onEnrichAll()}
-                    disabled={enrichmentCredits === 0}
-                    title={enrichmentCredits === 0 ? "No credits remaining" : undefined}
-                    className={btn}
-                  >
-                    Retry failed ({stagedFailedCount})
-                  </button>
-                )}
-                {only && stagedPendingCount > 0 && enrichmentCredits === 0 && (
-                  <button type="button" onClick={() => void onImportEnriched(undefined, { unchecked: true })} disabled={importingStaged} className={btn}>
-                    Add without checking
-                  </button>
-                )}
-                {stagedEnrichedCount > 0 && (
-                  <button type="button" onClick={() => void onImportEnriched()} disabled={importingStaged} className={stagedPendingCount > 0 ? btn : btnPrimary}>
-                    {importingStaged ? "Importing…" : `Import enriched (${stagedEnrichedCount})`}
-                  </button>
-                )}
-                <button type="button" onClick={() => void onClearStaging()} className={`${btn} hover:text-[var(--danger)]`}>
-                  Clear all
-                </button>
               </div>
             )}
-          </div>
+          </>
+        )}
 
-          {stagingMsg && (
-            <p role="status" className="text-[13px] text-[var(--accent-fg)]">
-              {stagingMsg}
-            </p>
-          )}
-          {stagingLoading && stagingTotal === 0 && <MetatronLoader compact />}
-
-          {stagingTotal === 0 && !stagingLoading && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-[var(--overlay-12)] p-4">
-              <p className="min-w-0 flex-1 basis-64 text-[13px] text-[var(--text-muted)]">
-                Nothing waiting. Upload an .xlsx, .xls or .csv file; Kevin detects the columns and picks out {people}.
-              </p>
-              <button type="button" onClick={() => sheetInputRef.current?.click()} className={btn}>
-                Upload spreadsheet
-              </button>
-            </div>
-          )}
-
-          {stagingTotal > 0 && (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <div className="flex justify-between text-[13px] text-[var(--text-muted)]">
-                  <span>
-                    {stagingCounts.enriched} of {stagingTotal} enriched
-                    {stagingCounts.enriching > 0 && <span className="ml-2 animate-pulse text-[var(--accent-fg)]">· {stagingCounts.enriching} in progress</span>}
-                    {stagedHeldCount > 0 && <span className="ml-2 text-[var(--warn)]">· {stagedHeldCount} to review</span>}
-                    {stagingCounts.failed > 0 && <span className="ml-2 text-[var(--danger)]">· {stagingCounts.failed} failed</span>}
-                  </span>
-                  <span>{Math.round((stagingCounts.enriched / stagingTotal) * 100)}%</span>
-                </div>
+        {loaded && reviewing && (
+          <>
+            {busy ? (
+              <section className="flex flex-col gap-2.5">
+                <p className="flex flex-wrap justify-between gap-x-4 text-sm">
+                  <strong>{enrichingNow > 0 ? `Kevin is checking ${count(enrichingNow, "contact")}` : "Starting…"}</strong>
+                  <span className="text-[var(--text-muted)]">You can leave this page</span>
+                </p>
                 <div className="h-1.5 overflow-hidden rounded-full bg-[var(--overlay-8)]">
-                  <div className="h-full rounded-full bg-metatron-accent transition-all duration-500" style={{ width: `${(stagingCounts.enriched / stagingTotal) * 100}%` }} />
+                  <div
+                    className="h-full rounded-full bg-metatron-accent transition-all duration-500"
+                    style={{ width: `${(stagingCounts.enriched / Math.max(1, stagingCounts.enriched + enrichingNow)) * 100}%` }}
+                  />
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {!only && <div role="group" aria-label="Show" className="flex gap-1 rounded-[10px] border border-[var(--border)] p-1">
-                  {(["all", "investor", "founder"] as const).map((t) => (
-                    <button key={t} type="button" aria-pressed={stagingTab === t} onClick={() => setStagingTab(t)} className={seg(stagingTab === t)}>
-                      {t === "all" ? "All" : t === "investor" ? "Investors" : "Founders"}
-                      <span className="text-xs text-[var(--text-muted)]">
-                        {t === "all" ? stagingTotal : t === "investor" ? stagedInvestorCount : stagedFounderCount}
-                      </span>
-                    </button>
-                  ))}
-                </div>}
-                {selectedStaged.size > 0 && (
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => void onEnrichSelected()} className={btnSm}>
-                      Enrich selected ({selectedStaged.size})
-                    </button>
-                    <button type="button" onClick={() => void onImportEnriched(Array.from(selectedStaged))} disabled={importingStaged} className={btnSm}>
-                      Import selected
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {enrichingNow > 0 && recentFeed.length > 0 && (
-                <div className="overflow-hidden rounded-[10px] border border-[var(--border)]">
-                  <p className="border-b border-[var(--border)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--accent-fg)]">Just enriched</p>
-                  <ul>
-                    {recentFeed.map((r) => (
-                      <li
-                        key={r.id}
-                        className={`flex items-center justify-between gap-3 border-t border-[var(--border)] px-3 py-2 first:border-t-0 ${recentlyEnriched.has(r.id) ? STAGING_RECENT_HIGHLIGHT_BG : ""}`}
-                      >
-                        <span className="min-w-0 truncate text-[13px]">
-                          <strong className="font-medium">{r.name}</strong>
-                          <span className="text-[var(--text-muted)]"> · {r.sector_focus?.trim() || "no sector found"}</span>
-                        </span>
-                        {statusBadge("enriched")}
-                      </li>
-                    ))}
-                  </ul>
+              </section>
+            ) : (
+              <section className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-[var(--text-muted)]">
+                  {selectedStaged.size > 0
+                    ? `${selectedStaged.size} selected`
+                    : [
+                        stagedEnrichedCount > 0 && `${stagedEnrichedCount.toLocaleString()} ready`,
+                        stagedHeldCount > 0 && `${stagedHeldCount.toLocaleString()} to look at`,
+                        stagedPendingCount > 0 && `${stagedPendingCount.toLocaleString()} not checked`,
+                        stagedFailedCount > 0 && `${stagedFailedCount.toLocaleString()} failed`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                  {stagedPendingCount + stagedFailedCount > 0 && (
+                    <span className={enrichmentCredits > 0 ? "" : "text-[var(--danger)]"}> · {count(enrichmentCredits, "enrichment")} left</span>
+                  )}
+                  {stagedPendingCount > 0 && enrichmentCredits === 0 && plan !== "pro" && !atLimit && (
+                    <>
+                      {" "}
+                      <UpgradeButton className="font-medium text-[var(--accent-fg)] hover:underline">Upgrade</UpgradeButton>
+                    </>
+                  )}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {selectedStaged.size > 0 ? (
+                    <>
+                      {selectedCheckable > 0 && enrichmentCredits > 0 && (
+                        <button type="button" onClick={() => void onEnrichSelected()} className={btnPrimary}>
+                          Check {Math.min(selectedCheckable, enrichmentCredits)}
+                        </button>
+                      )}
+                      {selectedReady > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void onImportEnriched(Array.from(selectedStaged))}
+                          disabled={importingStaged}
+                          className={selectedCheckable > 0 && enrichmentCredits > 0 ? btn : btnPrimary}
+                        >
+                          {importingStaged ? "Adding…" : `Add ${selectedReady}`}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setSelectedStaged(new Set())} className={btn}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" onClick={() => void onClearStaging()} className="min-h-10 px-2 text-[13px] text-[var(--text-muted)] hover:text-[var(--danger)]">
+                        Clear all
+                      </button>
+                      {only && stagedPendingCount > 0 && enrichmentCredits === 0 && !atLimit && (
+                        <button type="button" onClick={() => void onImportEnriched(undefined, { unchecked: true })} disabled={importingStaged} className={btn}>
+                          Add without checking
+                        </button>
+                      )}
+                      {checkable > 0 && (
+                        <button type="button" onClick={() => void onEnrichAll()} className={stagedEnrichedCount > 0 ? btn : btnPrimary}>
+                          Check {count(checkable, "contact")}
+                        </button>
+                      )}
+                      {stagedEnrichedCount > 0 && (
+                        <button type="button" onClick={() => void onImportEnriched()} disabled={importingStaged} className={btnPrimary}>
+                          {importingStaged ? "Adding…" : `Add ${count(stagedEnrichedCount, noun)}`}
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
-              )}
+              </section>
+            )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] text-left font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                      <th className="w-8 py-2 pr-2 font-normal">
+            {!only && typeSeg(stagingTab, setStagingTab, { all: staged.length, investor: stagedInvestorCount, founder: stagedFounderCount })}
+
+            <section className={`${card} flex flex-col px-5 py-1`}>
+              <label className="flex items-center gap-3 py-2.5 text-[13px] text-[var(--text-muted)]">
+                <input
+                  type="checkbox"
+                  checked={selectedStaged.size === filteredStaged.length && filteredStaged.length > 0}
+                  onChange={(e) => setSelectedStaged(e.target.checked ? new Set(filteredStaged.map((s) => s.id)) : new Set())}
+                />
+                Select all{stagingTotal > 50 ? " on this page" : ""}
+              </label>
+              {filteredStaged.map((s) => {
+                const held = s.status === "enriched" && only !== null && !fits(only, s.type_check);
+                const link = s.linkedin_url || s.website;
+                const focus = [s.sector_focus, s.stage_focus, s.ticket_size, s.geography].filter(Boolean).join(" · ");
+                return (
+                  <div key={s.id} className={`-mx-5 flex flex-col border-t border-[var(--border)] px-5 py-3 ${recentlyEnriched.has(s.id) ? STAGING_RECENT_HIGHLIGHT_BG : ""}`}>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_150px_185px]">
+                      <div className="flex min-w-0 basis-full items-center gap-3">
                         <input
                           type="checkbox"
-                          aria-label="Select all"
-                          checked={selectedStaged.size === filteredStaged.length && filteredStaged.length > 0}
-                          onChange={(e) => setSelectedStaged(e.target.checked ? new Set(filteredStaged.map((s) => s.id)) : new Set())}
+                          aria-label={`Select ${s.name}`}
+                          checked={selectedStaged.has(s.id)}
+                          onChange={(e) =>
+                            setSelectedStaged((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(s.id);
+                              else next.delete(s.id);
+                              return next;
+                            })
+                          }
                         />
-                      </th>
-                      <th className="py-2 pr-3 font-normal">Name</th>
-                      <th className="py-2 pr-3 font-normal">Contact</th>
-                      <th className="py-2 pr-3 font-normal">Focus</th>
-                      <th className="py-2 pr-3 font-normal">Ticket</th>
-                      <th className="py-2 pr-3 font-normal">Status</th>
-                      <th className="py-2 font-normal">
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredStaged.map((s) => (
-                      <Fragment key={s.id}>
-                        <tr className={`border-b border-[var(--border)] align-top ${recentlyEnriched.has(s.id) ? STAGING_RECENT_HIGHLIGHT_BG : ""}`}>
-                          <td className="py-2.5 pr-2">
-                            <input
-                              type="checkbox"
-                              aria-label={`Select ${s.name}`}
-                              checked={selectedStaged.has(s.id)}
-                              onChange={(e) =>
-                                setSelectedStaged((prev) => {
-                                  const next = new Set(prev);
-                                  if (e.target.checked) next.add(s.id);
-                                  else next.delete(s.id);
-                                  return next;
-                                })
-                              }
-                            />
-                          </td>
-                          <td className="max-w-[200px] py-2.5 pr-3">
-                            <p className="truncate font-medium">{s.name}</p>
-                            {s.firm_or_company && s.firm_or_company !== s.name && <p className="truncate text-[var(--text-muted)]">{s.firm_or_company}</p>}
-                            {s.website && (
-                              <a href={s.website} target="_blank" rel="noreferrer" className="block truncate text-xs text-[var(--accent-fg)] hover:underline">
-                                {s.website.replace(/^https?:\/\//, "")}
-                              </a>
-                            )}
-                          </td>
-                          <td className="max-w-[180px] py-2.5 pr-3 text-[var(--text-muted)]">
-                            {s.contact_name && <p className="truncate">{s.contact_name}</p>}
-                            {s.email && <p className="truncate">{s.email}</p>}
-                            {!s.contact_name && !s.email && "—"}
-                          </td>
-                          <td className="max-w-[200px] py-2.5 pr-3 text-[var(--text-muted)]">
-                            <p className="truncate">{[s.sector_focus, s.stage_focus].filter(Boolean).join(" · ") || "—"}</p>
-                            {s.geography && <p className="truncate">{s.geography}</p>}
-                          </td>
-                          <td className="py-2.5 pr-3 text-[var(--text-muted)]">{s.ticket_size ?? "—"}</td>
-                          <td className="py-2.5 pr-3">
-                            {only && s.status === "enriched" ? typeBadge(s.type_check) : statusBadge(s.status)}
-                            {only && s.type_reason && <p className="mt-1 max-w-[220px] text-xs text-[var(--text-muted)]">{s.type_reason}</p>}
-                            {s.enrichment_error && <p className="mt-1 max-w-[180px] text-xs text-[var(--danger)]">{s.enrichment_error}</p>}
-                          </td>
-                          <td className="py-2.5">
-                            <div className="flex justify-end gap-3 whitespace-nowrap text-[13px] font-medium">
-                              {s.status === "enriched" &&
-                                (only && !fits(only, s.type_check) ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => void onImportEnriched([s.id], { confirm_type: true })}
-                                    className="text-[var(--accent-fg)] hover:underline"
-                                  >
-                                    {only === "investor" ? "Is an investor" : "Is a founder"}
-                                  </button>
-                                ) : (
-                                  <button type="button" onClick={() => void onImportEnriched([s.id])} className="text-[var(--accent-fg)] hover:underline">
-                                    Import
-                                  </button>
-                                ))}
-                              {s.status === "failed" && (
-                                <button type="button" onClick={() => void onRetryContact(s.id)} className="text-[var(--warn)] hover:underline">
-                                  Retry
-                                </button>
-                              )}
-                              <button type="button" onClick={() => startEditStaged(s)} className="text-[var(--text-muted)] hover:text-[var(--text)]">
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void onDeleteStaged(s.id)}
-                                aria-label={`Remove ${s.name}`}
-                                className="text-[var(--text-muted)] hover:text-[var(--danger)]"
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        {editingStagedId === s.id && (
-                          <tr className="border-b border-[var(--border)] bg-[var(--overlay-3)]">
-                            <td colSpan={7} className="p-3">
-                              <div className="grid gap-3 sm:grid-cols-3">
-                                {(
-                                  [
-                                    ["contact_name", "Contact name"],
-                                    ["email", "Email"],
-                                    ["linkedin_url", "LinkedIn"],
-                                    ["website", "Website"],
-                                    ["sector_focus", "Sector"],
-                                    ["stage_focus", "Stage"],
-                                    ["ticket_size", "Ticket size"],
-                                    ["geography", "Location"],
-                                    ["one_liner", "One-liner"],
-                                  ] as [keyof typeof editStagedForm, string][]
-                                ).map(([f, label]) => (
-                                  <label key={f} className="flex flex-col gap-1 text-xs font-semibold">
-                                    <span>{label}</span>
-                                    <input
-                                      value={(editStagedForm[f] as string) ?? ""}
-                                      onChange={(e) => setEditStagedForm((ef) => ({ ...ef, [f]: e.target.value }))}
-                                      className="min-h-9 rounded-[8px] border border-[var(--overlay-12)] bg-[var(--bg)] px-2.5 text-[13px] font-normal text-[var(--text)] outline-none focus:border-metatron-accent"
-                                    />
-                                  </label>
-                                ))}
-                              </div>
-                              <div className="mt-3 flex gap-2">
-                                <button type="button" onClick={() => void onSaveStagedEdit(s.id)} disabled={savingStagedEdit} className={btnPrimary}>
-                                  {savingStagedEdit ? "Saving…" : "Save"}
-                                </button>
-                                <button type="button" onClick={() => setEditingStagedId(null)} className={btn}>
-                                  Cancel
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
+                        <div className="flex min-w-0 flex-col">
+                          <strong className="truncate text-sm">{s.name}</strong>
+                          <span className="truncate text-[13px] text-[var(--text-muted)]">
+                            {[s.firm_or_company !== s.name ? s.firm_or_company : null, s.contact_name && s.contact_name.toLowerCase() !== s.name.toLowerCase() ? s.contact_name : null, s.email]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                          {link && (
+                            <a href={link} target="_blank" rel="noreferrer" className="truncate text-xs text-[var(--accent-fg)] hover:underline">
+                              {link.replace(/^https?:\/\/(www\.)?/, "")}
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      <span className="line-clamp-2 min-w-0 basis-full text-[13px] text-[var(--text-muted)] empty:hidden lg:empty:block">{held ? s.type_reason : focus}</span>
+                      <span>{only && s.status === "enriched" ? typeBadge(s.type_check) : statusBadge(s.status)}</span>
+                      <div className="ml-auto flex gap-3 whitespace-nowrap text-[13px] font-medium">
+                        {held && (
+                          <button
+                            type="button"
+                            onClick={() => void onImportEnriched([s.id], { confirm_type: true })}
+                            disabled={importingStaged}
+                            className="min-h-8 text-[var(--accent-fg)] hover:underline"
+                          >
+                            Add anyway
+                          </button>
                         )}
-                      </Fragment>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {stagingTotal > 50 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--text-muted)]">
-                  <span>
-                    Showing {stagingPage * 50 + 1}–{Math.min((stagingPage + 1) * 50, stagingTotal)} of {stagingTotal}
-                  </span>
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => setStagingPage((p) => Math.max(0, p - 1))} disabled={stagingPage === 0} className={btnSm}>
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStagingPage((p) => Math.min(Math.ceil(stagingTotal / 50) - 1, p + 1))}
-                      disabled={stagingPage >= Math.ceil(stagingTotal / 50) - 1}
-                      className={btnSm}
-                    >
-                      Next
-                    </button>
+                        {s.status === "failed" && !busy && enrichmentCredits > 0 && (
+                          <button type="button" onClick={() => void onRetryContact(s.id)} className="min-h-8 text-[var(--accent-fg)] hover:underline">
+                            Retry
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => (editingStagedId === s.id ? setEditingStagedId(null) : startEditStaged(s))}
+                          aria-label={`Edit ${s.name}`}
+                          className="min-h-8 text-[var(--text-muted)] hover:text-[var(--text)]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteStaged(s.id)}
+                          aria-label={`Remove ${s.name}`}
+                          className="min-h-8 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                    {s.enrichment_error && <p className="mt-1 text-xs text-[var(--danger)]">{s.enrichment_error}</p>}
+                    {editingStagedId === s.id && (
+                      <div className="mt-3 rounded-[10px] bg-[var(--overlay-3)] p-3">
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {(
+                            [
+                              ["contact_name", "Contact name"],
+                              ["email", "Email"],
+                              ["linkedin_url", "LinkedIn"],
+                              ["website", "Website"],
+                              ["sector_focus", "Sector"],
+                              ["stage_focus", "Stage"],
+                              ["ticket_size", "Ticket size"],
+                              ["geography", "Location"],
+                              ["one_liner", "One-liner"],
+                            ] as [keyof typeof editStagedForm, string][]
+                          ).map(([f, label]) => (
+                            <label key={f} className="flex flex-col gap-1 text-xs font-semibold">
+                              <span>{label}</span>
+                              <input
+                                value={(editStagedForm[f] as string) ?? ""}
+                                onChange={(e) => setEditStagedForm((ef) => ({ ...ef, [f]: e.target.value }))}
+                                className="min-h-9 rounded-[8px] border border-[var(--overlay-12)] bg-[var(--bg)] px-2.5 text-[13px] font-normal text-[var(--text)] outline-none focus:border-metatron-accent"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <div className="mt-3 flex gap-2">
+                          <button type="button" onClick={() => void onSaveStagedEdit(s.id)} disabled={savingStagedEdit} className={btnPrimary}>
+                            {savingStagedEdit ? "Saving…" : "Save"}
+                          </button>
+                          <button type="button" onClick={() => setEditingStagedId(null)} className={btn}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
+                );
+              })}
+            </section>
+
+            {stagingTotal > 50 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--text-muted)]">
+                <span>
+                  Showing {stagingPage * 50 + 1}–{Math.min((stagingPage + 1) * 50, stagingTotal)} of {stagingTotal}
+                </span>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setStagingPage((p) => Math.max(0, p - 1))} disabled={stagingPage === 0} className={btnSm}>
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStagingPage((p) => Math.min(Math.ceil(stagingTotal / 50) - 1, p + 1))}
+                    disabled={stagingPage >= Math.ceil(stagingTotal / 50) - 1}
+                    className={btnSm}
+                  >
+                    Next
+                  </button>
                 </div>
-              )}
-            </>
-          )}
-        </section>
+              </div>
+            )}
+          </>
+        )}
 
         {viewingContact && (
           <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4 py-8">

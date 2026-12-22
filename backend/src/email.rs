@@ -80,8 +80,9 @@ fn html_to_text(html: &str) -> String {
     }
     with_links.push_str(rest);
 
-    let mut normalized = with_links;
-    for tag in ["<br>", "<br/>", "<br />", "</p>", "</div>", "</h1>", "</h2>", "</h3>", "</li>"] {
+    // Table rows are label and value: "Stage: Seed". Numbered steps ("1. ") stay as they are.
+    let mut normalized = with_links.replace(". </td><td", ". <td").replace("</td><td", ": <td");
+    for tag in ["<br>", "<br/>", "<br />", "</p>", "</div>", "</h1>", "</h2>", "</h3>", "</li>", "</tr>"] {
         normalized = normalized.replace(tag, "\n");
     }
 
@@ -1400,5 +1401,11 @@ mod tests {
         assert!(text.starts_with("Hello"), "{text}");
         assert!(text.contains("Read this (https://metatron.id)"), "{text}");
         assert_eq!(html_to_text("<p>a</p><style>.x{}</style><p>b</p><style>.y{}"), "a\n\nb");
+    }
+
+    #[test]
+    fn plain_text_separates_table_cells() {
+        let table = r#"<table><tr><td>Stage</td><td style="x">Seed</td></tr><tr><td>1. </td><td><p>Join</p></td></tr></table>"#;
+        assert_eq!(html_to_text(table), "Stage: Seed\n\n1. Join");
     }
 }

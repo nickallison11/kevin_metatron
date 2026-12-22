@@ -29,6 +29,7 @@ type Request = {
   intro_accepted_at: string | null;
   intro_passed_at: string | null;
   logo_url?: string | null;
+  own_contact?: boolean;
 };
 
 type InvestorProfile = {
@@ -215,7 +216,7 @@ export default function InvestorDashboardPage() {
                       <Link href={`/investor/startups/${r.for_user_id}`} className="font-serif text-[21px] font-normal text-[var(--text)] hover:underline">
                         {company}
                       </Link>
-                      <span className="rounded-lg bg-[var(--good-bg)] px-2 py-0.5 font-mono text-xs text-[var(--good)]">{r.score}% fit</span>
+                      {!r.own_contact && <span className="rounded-lg bg-[var(--good-bg)] px-2 py-0.5 font-mono text-xs text-[var(--good)]">{r.score}% fit</span>}
                       {r.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {r.angel_score}</span>}
                     </div>
                     <span className="text-[13px] text-[var(--text-muted)]">

@@ -89,6 +89,8 @@ pub struct ReceivedIntro {
     pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
     pub intro_passed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub logo_url: Option<String>,
+    /// They wrote to the viewer from their own list: no fit score.
+    pub own_contact: bool,
 }
 
 /// One intro on the viewer's "Your deals" board: an intro they asked for, or
@@ -113,6 +115,8 @@ pub struct Deal {
     pub logo_url: Option<String>,
     pub outcome: Option<String>,
     pub outcome_reason: Option<String>,
+    /// From the user's own list (reach_out.rs), not one of Kevin's matches.
+    pub own_contact: bool,
 }
 
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
@@ -279,7 +283,8 @@ async fn get_deals(
                   COALESCE(NULLIF(p.company_name, ''), ip.firm_name, d.outside_name) AS name,
                   p.one_liner, p.stage, p.sector, p.country,
                   a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
-                  f.outcome, f.reason AS outcome_reason
+                  f.outcome, f.reason AS outcome_reason,
+                  d.direction = 'sent' AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = d.id) AS own_contact
              FROM one d
              LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
@@ -314,8 +319,10 @@ async fn get_received_intros(
         r#"SELECT km.id, km.for_user_id, km.score, km.reasoning, km.intro_requested_at,
                     p.company_name, ip_req.firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
-                    CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
+                    CASE WHEN km.intro_accepted_at IS NULL AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = km.id AND NOT r.share_deck) THEN NULL
+                         WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url,
+                    km.match_type = 'own_contact' AS own_contact
              FROM kevin_matches km
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
@@ -328,8 +335,10 @@ async fn get_received_intros(
              SELECT km.id, km.for_user_id, km.score, km.reasoning, km.intro_requested_at,
                     p.company_name, NULL::text AS firm_name, p.one_liner, p.stage, p.sector, p.country,
                     a.score AS angel_score, u.email AS founder_email,
-                    CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
-                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url
+                    CASE WHEN km.intro_accepted_at IS NULL AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = km.id AND NOT r.share_deck) THEN NULL
+                         WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
+                    km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url,
+                    km.match_type = 'own_contact' AS own_contact
              FROM kevin_matches km
              JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
              JOIN users u ON u.id = km.for_user_id
@@ -368,7 +377,8 @@ async fn view_deck(
 
     let row: Option<(Uuid, Option<chrono::DateTime<chrono::Utc>>, Option<String>)> = sqlx::query_as(
         r#"SELECT km.for_user_id, km.deck_viewed_at,
-                    CASE WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url
+                    CASE WHEN km.intro_accepted_at IS NULL AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = km.id AND NOT r.share_deck) THEN NULL
+                         WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url
              FROM kevin_matches km
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
@@ -788,7 +798,7 @@ async fn profile_changed_since_matches(state: &AppState, user_id: Uuid) -> bool 
         r#"SELECT COALESCE(GREATEST(
                     (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
                     (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1))
-                  > (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1), false)"#,
+                  > (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1 AND match_type <> 'own_contact'), false)"#,
     )
     .bind(user_id)
     .fetch_one(&state.db)
@@ -801,7 +811,7 @@ async fn profile_changed_since_matches(state: &AppState, user_id: Uuid) -> bool 
 /// normally refreshes them; chat doesn't, to keep AI spend down).
 pub(crate) async fn matches_stale(state: &AppState, user_id: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
-        r#"WITH m AS (SELECT MAX(generated_at) AS at FROM kevin_matches WHERE for_user_id = $1),
+        r#"WITH m AS (SELECT MAX(generated_at) AS at FROM kevin_matches WHERE for_user_id = $1 AND match_type <> 'own_contact'),
                 p AS (SELECT GREATEST(
                         (SELECT MAX(updated_at) FROM profiles WHERE user_id = $1),
                         (SELECT MAX(updated_at) FROM investor_profiles WHERE user_id = $1)) AS at)
@@ -866,7 +876,7 @@ pub(crate) async fn generate_for(
     let cache_interval = if is_basic || is_pro_user { "6 hours" } else { "7 days" };
 
     let fresh_count: i64 = sqlx::query_scalar(
-        &format!("SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND generated_at > NOW() - INTERVAL '{cache_interval}'"),
+        &format!("SELECT COUNT(*)::bigint FROM kevin_matches WHERE for_user_id = $1 AND match_type <> 'own_contact' AND generated_at > NOW() - INTERVAL '{cache_interval}'"),
     )
     .bind(user.id)
     .fetch_one(&state.db)
@@ -905,7 +915,7 @@ pub(crate) async fn generate_for(
              LEFT JOIN users u ON u.id = km.matched_user_id
              LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
              LEFT JOIN profiles p ON p.user_id = km.matched_user_id
-            WHERE km.for_user_id = $1
+            WHERE km.for_user_id = $1 AND km.match_type <> 'own_contact'
               AND COALESCE(km.first_matched_at, km.generated_at) > NOW() - INTERVAL '7 days'
               AND NOT COALESCE(u.is_suspended, false)
               AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL"#,
@@ -1045,7 +1055,7 @@ pub(crate) async fn generate_for(
                  LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
                  WHERE CASE WHEN $4 THEN ip.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
-                     WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
+                     WHERE for_user_id = $3 AND matched_user_id IS NOT NULL AND match_type <> 'own_contact'
                    ) ELSE (ip.sectors IS NULL OR ip.sectors = '{}'::text[] OR $1::text IS NULL OR EXISTS (
                          SELECT 1 FROM unnest(string_to_array($1, ',')) AS fsec
                          CROSS JOIN unnest(ip.sectors) AS isec
@@ -1250,7 +1260,7 @@ pub(crate) async fn generate_for(
                  LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
                  WHERE CASE WHEN $3 THEN p.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
-                     WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
+                     WHERE for_user_id = $4 AND matched_user_id IS NOT NULL AND match_type <> 'own_contact'
                    ) ELSE ($1::text[] IS NULL OR COALESCE(array_length($1, 1), 0) = 0 OR p.sector IS NULL OR EXISTS (
                          SELECT 1 FROM unnest(string_to_array(p.sector, ',')) AS fsec
                          CROSS JOIN unnest($1) AS isec
@@ -1898,6 +1908,9 @@ async fn intro_outside_founder(
     if contact_email_bad(state, contact_id).await {
         return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
+    if super::reach_out::written_this_week(&state.db, &email).await.map_err(internal)? {
+        return Err((StatusCode::CONFLICT, super::reach_out::WRITTEN_THIS_WEEK.to_string()));
+    }
 
     let (_investor_email, firm, investor_about, investor_website): (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT u.email, NULLIF(TRIM(ip.firm_name), ''), COALESCE(NULLIF(TRIM(ip.investment_thesis), ''), NULLIF(TRIM(ip.bio), '')), NULLIF(TRIM(ip.website), '')
@@ -2200,6 +2213,9 @@ pub(crate) async fn request_intro_for(
             }
             if real_email.trim().is_empty() || contact_email_bad(&state, contact_id).await {
                 return Err((StatusCode::CONFLICT, "We don't have a working email for this investor yet.".to_string()));
+            }
+            if super::reach_out::written_this_week(&state.db, &real_email).await.map_err(internal)? {
+                return Err((StatusCode::CONFLICT, super::reach_out::WRITTEN_THIS_WEEK.to_string()));
             }
             let to_email = intro_test_email().unwrap_or_else(|| real_email.clone());
 

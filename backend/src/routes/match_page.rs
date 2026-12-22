@@ -462,7 +462,9 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         },
     };
 
+    let own = m.match_type == crate::routes::reach_out::OWN_CONTACT;
     let why = match side {
+        Side::Owner if own => clean(&m.intro_reasoning),
         Side::Owner => clean(&m.reasoning),
         Side::Recipient => clean(&m.intro_reasoning).or_else(|| clean(&m.reasoning)),
     };
@@ -511,7 +513,9 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         "other_user_id": other,
         "side": if side == Side::Owner { "owner" } else { "recipient" },
         "card": card,
-        "score": m.score,
+        // Someone from the owner's own list: a message, not a scored match.
+        "score": (!own).then_some(m.score),
+        "own_contact": own,
         "why": why,
         "deck_url": deck_url,
         "status": status,

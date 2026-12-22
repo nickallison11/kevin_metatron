@@ -25,6 +25,8 @@ type Intro = {
     email?: string;
   };
   why: string | null;
+  /** The requester wrote the message themselves. */
+  own_contact?: boolean;
   you: { role: "founder" | "investor"; name: string; company: string | null };
   claimed: boolean;
   claim: { expired: boolean; domain: string | null };
@@ -98,8 +100,8 @@ function IntroPage({ token }: { token: string }) {
         </div>
         {data.why && (
           <div className="mt-5 border-l-2 border-metatron-accent pl-4">
-            <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--text-muted)]">Why Kevin made this match</p>
-            <p className="mt-1.5 text-[15px] leading-relaxed">{data.why}</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--text-muted)]">{data.own_contact ? "Their message" : "Why Kevin made this match"}</p>
+            <p className="mt-1.5 whitespace-pre-line text-[15px] leading-relaxed">{data.why}</p>
           </div>
         )}
       </div>

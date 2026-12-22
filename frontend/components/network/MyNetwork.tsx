@@ -17,6 +17,7 @@ import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import MetatronLoader from "@/components/MetatronLoader";
 import { readSheets, type SheetContact } from "@/lib/networkSheet";
+import { REACH_LABEL, ReachOut, type ReachOuts, type ReachStatus } from "@/components/network/ReachOut";
 
 type TypeCheck = "investor" | "founder" | "both" | "neither" | "unclear";
 
@@ -218,7 +219,10 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   });
   const setPage = setPageRaw;
   const prevPageSize = useRef(pageSize);
-  const [contactModalMode, setContactModalMode] = useState<"view" | "edit">("view");
+  const [contactModalMode, setContactModalMode] = useState<"view" | "edit" | "reach">("view");
+  const [reach, setReach] = useState<ReachOuts | null>(null);
+  // A link from Kevin that opens one contact's draft.
+  const [reachLink, setReachLink] = useState(() => searchParams.get("reach"));
   const [editForm, setEditForm] = useState({
     name: "",
     email: "",
@@ -297,9 +301,13 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       setLimits(l);
       setEnrichmentCredits(l.enrichments_left ?? 0);
     }
+    if (only && !actingAsUserId) {
+      const r = await fetch(`${API_BASE}/reach-out`, { headers: authHeaders(token) }).catch(() => null);
+      if (r?.ok) setReach((await r.json()) as ReachOuts);
+    }
     if (networkRes.ok) setNetworkLoaded(true);
     else if (networkRes.status !== 401) setNotice("Couldn't load your contacts. Refresh the page.");
-  }, [token, connectorApiUrl]);
+  }, [token, connectorApiUrl, only, actingAsUserId]);
 
   const loadStaging = useCallback(async () => {
     if (!token) return;
@@ -449,6 +457,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
 
   useEffect(() => {
     const params = new URLSearchParams(searchParams.toString());
+    params.delete("reach");
     params.set("page", String(page));
     params.set("size", String(pageSize));
     router.replace(`?${params.toString()}`, { scroll: false });
@@ -630,6 +639,28 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
       document.body.style.overflow = "";
     };
   }, [viewingContact, closeContactModal]);
+
+  useEffect(() => {
+    if (!reachLink || !networkLoaded || !reach) return;
+    const c = contacts.find((x) => x.id === reachLink);
+    setReachLink(null);
+    if (!c) return setNotice("That contact isn't in your list any more.");
+    setViewingContact(c);
+    setEditMsg(null);
+    setContactModalMode(reach.sent.some((s) => s.contact_id === c.id) ? "view" : "reach");
+  }, [reachLink, networkLoaded, reach, contacts]);
+
+  async function onSaveContactEmail(c: Contact, email: string) {
+    if (!token) return false;
+    const { role, name, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes } = c;
+    const res = await fetch(connectorApiUrl(`/connector-profile/network/${c.id}`), {
+      method: "PUT",
+      headers: authJsonHeaders(token),
+      body: JSON.stringify({ role, name, email, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes }),
+    }).catch(() => null);
+    if (res?.ok) await load();
+    return Boolean(res?.ok);
+  }
 
   function onSheetFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -901,6 +932,11 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     );
   };
 
+  const reachOf = (id: string) => reach?.sent.find((s) => s.contact_id === id);
+  const reachBadge = (s: ReachStatus) => (
+    <span className={`${pill} ${s.status === "connected" ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--overlay-6)] text-[var(--text-muted)]"}`}>{REACH_LABEL[s.status]}</span>
+  );
+
   const introduceHref = (c: Contact) => {
     const p = new URLSearchParams({ a_name: c.name });
     if (c.email) p.set("a_email", c.email);
@@ -1156,6 +1192,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                         // Only when something needs attention.
                         only && !c.type_confirmed && (!c.type_check || !fits(only, c.type_check)) && typeBadge(c.type_check)
                       )}
+                      {reachOf(c.id) && reachBadge(reachOf(c.id)!)}
                       {c.joined_user_id && (
                         <span className="rounded-full bg-[var(--good-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--good)]">On metatron</span>
                       )}
@@ -1456,7 +1493,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                   </span>
                   <div className="min-w-0">
                     <h2 id="contact-modal-title" className="truncate text-xl font-semibold">
-                      {contactModalMode === "view" ? viewingContact.name : `Edit ${viewingContact.name}`}
+                      {contactModalMode === "edit" ? `Edit ${viewingContact.name}` : viewingContact.name}
                     </h2>
                     <p className="truncate text-[13px] text-[var(--text-muted)]">
                       {[viewingContact.firm_or_company !== viewingContact.name ? viewingContact.firm_or_company : null, viewingContact.role === "investor" ? "Investor" : "Founder"]
@@ -1480,7 +1517,26 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-                {contactModalMode === "view" ? (
+                {contactModalMode === "reach" && token && only ? (
+                  <ReachOut
+                    key={viewingContact.id}
+                    contactId={viewingContact.id}
+                    token={token}
+                    only={only}
+                    typeReason={viewingContact.type_reason}
+                    profileHref={`${base}/profile`}
+                    left={Math.max(0, (reach?.limit ?? 0) - (reach?.used ?? 0))}
+                    check={() => onCheckContact(viewingContact.id)}
+                    confirmType={() => onConfirmContactType(viewingContact.id)}
+                    saveEmail={(email) => onSaveContactEmail(viewingContact, email)}
+                    onBack={() => setContactModalMode("view")}
+                    onSent={() => {
+                      closeContactModal();
+                      setNotice(`Sent to ${viewingContact.name}. Kevin will tell you when they answer.`);
+                      void load();
+                    }}
+                  />
+                ) : contactModalMode === "view" ? (
                   <div className="flex flex-col gap-4">
                     {only && (
                       <div className="flex flex-wrap items-center gap-3">
@@ -1591,7 +1647,7 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] px-5 py-3">
+              <div className={`${contactModalMode === "reach" ? "hidden" : "flex"} shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] px-5 py-3`}>
                 {contactModalMode === "view" ? (
                   <>
                     {isConnector && (
@@ -1599,6 +1655,12 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                         Introduce
                       </a>
                     )}
+                    {only && reach && !reachOf(viewingContact.id) && (
+                      <button type="button" onClick={() => setContactModalMode("reach")} className={btnPrimary}>
+                        Ask Kevin to reach out
+                      </button>
+                    )}
+                    {reachOf(viewingContact.id) && reachBadge(reachOf(viewingContact.id)!)}
                     <button type="button" onClick={() => openContactModalEdit(viewingContact)} className={btn}>
                       Edit
                     </button>

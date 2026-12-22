@@ -31,6 +31,8 @@ export type Deal = {
   logo_url: string | null;
   outcome: string | null;
   outcome_reason: string | null;
+  /** From the user's own list (My Investors, My Founders). */
+  own_contact?: boolean;
 };
 
 // What the investor told Kevin that closes a deal, and how each reads.
@@ -52,9 +54,12 @@ export function column(d: Deal): "requested" | "connected" | "closed" {
   return d.status === "connected" ? "connected" : "requested";
 }
 
+/** A cold message left unanswered for two weeks. */
+const noReply = (d: Deal) => Boolean(d.own_contact) && Date.now() - new Date(d.requested_at).getTime() > 14 * 86400000;
+
 function dealNote(d: Deal, otherSide: string): string {
   const col = column(d);
-  if (col === "requested") return `Requested ${ago(d.requested_at)}`;
+  if (col === "requested") return `${noReply(d) ? "No reply · requested" : "Requested"} ${ago(d.requested_at)}`;
   if (col === "connected") return d.outcome && OPEN_OUTCOME[d.outcome] ? OPEN_OUTCOME[d.outcome] : `Connected ${ago(d.updated_at)}`;
   const label = d.outcome && CLOSING[d.outcome] ? CLOSING[d.outcome] : d.status === "declined" ? `${otherSide} declined` : "You passed";
   const why = d.outcome_reason && REASON[d.outcome_reason];
@@ -107,7 +112,7 @@ export function YourDeals({
       {rows.map((d) => {
         const col = column(d);
         const nm = d.name || "Startup";
-        const [chipLabel, chipClass] = chip[col];
+        const [chipLabel, chipClass] = col === "requested" && noReply(d) ? ["No reply", chip.requested[1]] : chip[col];
         const inner = (
           <>
             <LogoTile name={nm} url={d.logo_url} size={36} />

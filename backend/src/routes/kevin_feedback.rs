@@ -368,7 +368,7 @@ pub(crate) async fn preference_since_last_matches(state: &AppState, user_id: Uui
                SELECT 1 FROM kevin_feedback
                 WHERE user_id = $1 AND kind = 'preference'
                   AND created_at > COALESCE(
-                      (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1),
+                      (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1 AND match_type <> 'own_contact'),
                       '-infinity'::timestamptz))"#,
     )
     .bind(user_id)

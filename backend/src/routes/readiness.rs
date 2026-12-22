@@ -617,7 +617,7 @@ pub(crate) async fn assessed_since_last_matches(state: &AppState, user_id: Uuid)
                SELECT 1 FROM founder_readiness
                 WHERE user_id = $1
                   AND assessed_at > COALESCE(
-                      (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1),
+                      (SELECT MAX(generated_at) FROM kevin_matches WHERE for_user_id = $1 AND match_type <> 'own_contact'),
                       '-infinity'::timestamptz))"#,
     )
     .bind(user_id)

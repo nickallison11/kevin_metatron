@@ -1280,7 +1280,7 @@ CRITICAL RULES — follow these exactly:
 4. When reporting tool results, quote the exact names and details returned. Do not paraphrase or invent additional context.
 5. Do not say you cannot search the web — you can, using search_web.
 6. Each message you receive is a fresh request — you do not automatically retain the actual data from tool calls made in earlier messages, only the summary text you wrote. If a user asks for details, names, or specifics about something you previously said you found (e.g. "send me their details," "tell me more about them"), and you do not see the literal tool output for that search earlier in this exact conversation, you must call the tool again before answering. Never answer a follow-up like this from memory of your own prior summary — that is exactly how placeholder text like [Investor Name 1] happens.
-7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). If the tool fails or you cannot call it, say so plainly and point the user to their matches in Browse on metatron.
+7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). To contact anyone else by name, call reach_out_to_contact if you have it. If the tool fails or you cannot call it, say so plainly and point the user to their matches in Browse on metatron.
 8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches.
 {readiness_rule}
 10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
@@ -2089,6 +2089,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
     tools.push(super::kevin_feedback::tool_for_anthropic());
     tools.extend(super::readiness::tools_for_anthropic(role));
     tools.extend(super::profile_tools::tools_for_anthropic(role));
+    tools.extend(super::reach_out::tools_for_anthropic(role));
 
     tools.push(serde_json::json!({
         "name": "search_network",
@@ -2180,6 +2181,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
     declarations.push(super::kevin_feedback::tool_for_gemini());
     declarations.extend(super::readiness::tools_for_gemini(role));
     declarations.extend(super::profile_tools::tools_for_gemini(role));
+    declarations.extend(super::reach_out::tools_for_gemini(role));
 
     declarations.push(serde_json::json!({
         "name": "search_network",
@@ -2302,7 +2304,7 @@ async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: 
     };
     let found = find_match(state, user_id, &matches, &key).await;
     let Some(m) = found else {
-        return format!("Not done: \"{key}\" isn't one of the user's matches. Use a Match ID from the matches list.");
+        return format!("Not done: \"{key}\" isn't one of the user's matches. Use a Match ID from the matches list, or reach_out_to_contact if they're in the user's own list.");
     };
     let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "this match".to_string());
     if m.intro_accepted_at.is_some() {
@@ -2350,6 +2352,8 @@ async fn run_kevin_tool(
         "lookup_match" => lookup_match_tool(state, user_id, tool_input).await,
 
         "request_intro" => request_intro_tool(state, user_id, role, tool_input).await,
+
+        "reach_out_to_contact" => super::reach_out::execute(state, user_id, role, tool_input).await,
 
         "accept_introduction" | "decline_introduction" => {
             if role != "INVESTOR" {
@@ -2485,7 +2489,7 @@ async fn run_kevin_tool(
             };
 
             let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2)",
+                "SELECT EXISTS(SELECT 1 FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND (match_type <> 'own_contact' OR intro_accepted_at IS NOT NULL))",
             )
             .bind(user_id)
             .bind(matched_id)

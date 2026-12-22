@@ -993,6 +993,113 @@ pub fn intro_outside_founder_html(
     )
 }
 
+/// A message one user asked Kevin to pass on to someone in their own list
+/// (reach_out.rs).
+pub struct ReachOut<'a> {
+    /// Company or firm.
+    pub from_name: &'a str,
+    pub from_person: Option<&'a str>,
+    /// What the user approved, plain text.
+    pub message: &'a str,
+    pub about: Option<&'a str>,
+    pub facts: &'a [(&'static str, String)],
+    pub website: Option<&'a str>,
+    pub deck_url: Option<&'a str>,
+    /// Links for someone outside metatron.
+    pub outside: Option<OutsideContact<'a>>,
+    /// Where a member accepts or declines.
+    pub review_url: Option<&'a str>,
+}
+
+pub fn reach_out_html(r: &ReachOut<'_>) -> String {
+    let name = html_escape(r.from_name);
+    let sender = match r.from_person {
+        Some(p) => format!("{} from {name}", html_escape(p)),
+        None => name.clone(),
+    };
+    let message = html_escape(r.message)
+        .split("\n")
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| format!(r#"<p style="margin:0 0 10px 0;font-size:14px;color:#15151a;line-height:1.6;">{l}</p>"#))
+        .collect::<String>();
+    let row = |k: &str, v: &str| format!(
+        r#"<tr><td style="padding:6px 14px 6px 0;font-size:12px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;color:#66656e;white-space:nowrap;vertical-align:top;">{k}</td><td style="font-size:14px;color:#15151a;padding:6px 0;">{}</td></tr>"#,
+        html_escape(v)
+    );
+    let mut facts = r.about.map(|a| row("About", a)).unwrap_or_default();
+    for (k, v) in r.facts {
+        facts.push_str(&row(k, v));
+    }
+    let link = |url: &str, label: &str| format!(r#"<a href="{}" style="color:#4b3cc4;margin-right:16px;">{label}</a>"#, html_escape(url));
+    let mut links = r.deck_url.map(|u| link(u, "Pitch deck")).unwrap_or_default();
+    if let Some(w) = r.website.map(str::trim).filter(|w| w.starts_with("https://") || w.starts_with("http://")) {
+        links.push_str(&link(w, "Website"));
+    }
+    let buttons = match (&r.outside, r.review_url) {
+        (Some(o), _) => outside_buttons(o),
+        (None, Some(url)) => format!(
+            r#"<p style="margin:20px 0 0 0;"><a href="{url}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">Accept or decline</a></p>"#
+        ),
+        (None, None) => String::new(),
+    };
+    // Why they got it, where their details came from (GDPR Art. 14), how to stop.
+    let footer = r.outside.as_ref().map(|o| format!(
+        r#"<p style="margin:20px 0 0 0;font-size:12px;color:#66656e;line-height:1.6;">You're getting this because {name} asked metatron to contact you and gave us your details. We only use them to pass on this message and your answer. <a href="{}" style="color:#66656e;">Privacy policy</a> · <a href="{}" style="color:#66656e;">Don't contact me again</a></p>"#,
+        o.privacy_url, o.block_url
+    )).unwrap_or_default();
+    shell_html(
+        &format!("{name} would like to meet you"),
+        &format!(
+            r#"
+<p style="margin:0 0 12px 0;font-size:14px;color:#66656e;">{sender} asked me to pass this on:</p>
+<div style="margin:0 0 20px 0;padding:14px 18px 6px 18px;background:#f3f1fb;border-radius:12px;">{message}</div>
+<table style="width:100%;border-collapse:collapse;margin:0 0 12px 0;">{facts}</table>
+<p style="margin:0;font-size:14px;">{links}</p>
+{buttons}
+<p style="margin:16px 0 0 0;font-size:14px;color:#66656e;">— Kevin, metatron's AI assistant</p>
+{footer}
+"#
+        ),
+    )
+    .replace("Questions? Reply to this email. - The metatron team", &format!("Sent by metatron on behalf of {name}."))
+}
+
+/// Sends one email for a user; replies go to `reply_to` when it's set. True
+/// when it was accepted for sending.
+pub async fn send_on_behalf(
+    http_client: &Client,
+    api_key: Option<&str>,
+    from: &str,
+    to: &str,
+    subject: &str,
+    html: &str,
+    reply_to: Option<&str>,
+) -> bool {
+    let Some(api_key) = api_key.map(str::trim).filter(|k| !k.is_empty()) else {
+        tracing::warn!("email: RESEND_API_KEY missing; reach-out not sent");
+        return false;
+    };
+    let html = &localize_links(html);
+    let mut payload = json!({ "from": from, "to": [to], "subject": subject, "html": html, "text": html_to_text(html) });
+    if let Some(r) = reply_to {
+        payload["reply_to"] = json!(r);
+    }
+    match http_client.post("https://api.resend.com/emails").bearer_auth(api_key).json(&payload).send().await {
+        Ok(resp) if resp.status().is_success() => true,
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            tracing::warn!("email: reach-out failed status={status} body={}", body.chars().take(300).collect::<String>());
+            false
+        }
+        Err(e) => {
+            tracing::warn!("email: reach-out request error: {e}");
+            false
+        }
+    }
+}
+
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }

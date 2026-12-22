@@ -34,7 +34,9 @@ export type MatchData = {
   other_user_id?: string | null;
   side: "owner" | "recipient";
   card: Card;
-  score: number;
+  /** Null for a message from someone's own list: not one of Kevin's matches. */
+  score: number | null;
+  own_contact?: boolean;
   why: string | null;
   deck_url: string | null;
   status: "open" | "requested" | "accepted" | "declined" | "passed";
@@ -88,10 +90,12 @@ function ScoreTiles({ data, className }: { data: MatchData; className: string })
   const label = data.card.kind === "startup" ? "Angel Score" : "Investor Score";
   return (
     <div className={className}>
-      <div className="rounded-xl bg-[var(--good-bg)] px-4 py-2.5 text-center">
-        <div className="font-mono text-2xl text-[var(--good)]">{data.score}%</div>
-        <div className="text-[11px] text-[var(--text-muted)]">fit</div>
-      </div>
+      {data.score != null && (
+        <div className="rounded-xl bg-[var(--good-bg)] px-4 py-2.5 text-center">
+          <div className="font-mono text-2xl text-[var(--good)]">{data.score}%</div>
+          <div className="text-[11px] text-[var(--text-muted)]">fit</div>
+        </div>
+      )}
       {data.card.score != null && (
         <div className="rounded-xl bg-metatron-accent/15 px-4 py-2.5 text-center">
           <div className="font-mono text-2xl text-[var(--accent-fg)]">{data.card.score}</div>
@@ -275,8 +279,8 @@ export function MatchCard({
 
   const why = data.why && (
     <div className="flex flex-col gap-1.5 border-l-[3px] border-metatron-accent py-0.5 pl-4">
-      <span className="text-[13px] font-semibold text-[var(--accent-fg)]">Why it fits you</span>
-      <p className="text-[15px] leading-relaxed text-[var(--text)] opacity-90">{data.why}</p>
+      <span className="text-[13px] font-semibold text-[var(--accent-fg)]">{data.own_contact ? (data.side === "owner" ? "Your message" : "Their message") : "Why it fits you"}</span>
+      <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--text)] opacity-90">{data.why}</p>
     </div>
   );
 

@@ -86,6 +86,15 @@ async fn contact_post(
             tracing::error!("contact suppression db error: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
+    // Whoever is waiting for their answer shouldn't keep waiting.
+    let _ = sqlx::query(
+        r#"UPDATE kevin_matches km SET intro_passed_at = NOW() FROM connector_network_contacts c
+            WHERE c.id = km.contact_id AND LOWER(TRIM(c.email)) = $1 AND km.intro_requested_at IS NOT NULL
+              AND km.intro_accepted_at IS NULL AND km.intro_passed_at IS NULL"#,
+    )
+    .bind(&email)
+    .execute(&state.db)
+    .await;
     Ok(Html(CONTACT_DONE_HTML.to_string()))
 }
 

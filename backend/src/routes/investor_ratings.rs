@@ -182,7 +182,7 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
     let can_review = is_founder && has_connected(state, viewer, investor_id).await;
 
     let fit_score: Option<i32> = if is_founder {
-        sqlx::query_scalar("SELECT score FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 ORDER BY generated_at DESC LIMIT 1")
+        sqlx::query_scalar("SELECT score FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND match_type <> 'own_contact' ORDER BY generated_at DESC LIMIT 1")
             .bind(viewer)
             .bind(investor_id)
             .fetch_optional(&state.db)

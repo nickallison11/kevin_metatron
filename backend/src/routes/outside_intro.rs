@@ -63,6 +63,7 @@ struct Link {
     requester_id: Uuid,
     requester_role: String,
     requester_email: String,
+    own_contact: bool,
     intro_reasoning: Option<String>,
     reasoning: Option<String>,
     intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -77,7 +78,7 @@ async fn load(state: &AppState, token: &str) -> Result<Link, (StatusCode, String
     sqlx::query_as(
         r#"SELECT l.created_at, l.match_id, l.contact_id, COALESCE(l.claimed_by, c.joined_user_id) AS claimed_by,
                   km.for_user_id AS requester_id, u.role::text AS requester_role, u.email AS requester_email,
-                  km.intro_reasoning, km.reasoning, km.intro_accepted_at, km.intro_passed_at,
+                  km.match_type = 'own_contact' AS own_contact, km.intro_reasoning, km.reasoning, km.intro_accepted_at, km.intro_passed_at,
                   c.role AS contact_role, c.name AS contact_name, c.firm_or_company AS contact_firm,
                   c.email AS contact_email
              FROM outside_intro_links l
@@ -185,6 +186,8 @@ async fn view(state: &AppState, l: &Link) -> Value {
     json!({
         "status": status,
         "from": from,
+        // The requester wrote it themselves (reach_out.rs).
+        "own_contact": l.own_contact,
         "why": l.intro_reasoning.as_deref().filter(|s| !s.trim().is_empty()).or(l.reasoning.as_deref()),
         "you": {
             "role": if l.contact_role == "founder" { "founder" } else { "investor" },

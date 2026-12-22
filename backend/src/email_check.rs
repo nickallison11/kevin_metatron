@@ -67,6 +67,20 @@ async fn bounced(state: &AppState, email: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// One address, now: "ok", one of `BAD`, or None when DNS didn't answer.
+pub async fn check_address(state: &AppState, email: &str) -> Option<&'static str> {
+    let email = email.trim();
+    if !well_formed(email) {
+        return Some("invalid");
+    }
+    if bounced(state, email).await {
+        return Some("bounced");
+    }
+    let resolver = TokioAsyncResolver::tokio_from_system_conf().ok()?;
+    let domain = email.rsplit('@').next().unwrap_or_default().to_lowercase();
+    domain_takes_mail(&resolver, &domain).await.map(|ok| if ok { "ok" } else { "no_mail" })
+}
+
 /// Checks one round of addresses; returns how many were looked at.
 async fn check_batch(state: &AppState, resolver: &TokioAsyncResolver) -> usize {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(

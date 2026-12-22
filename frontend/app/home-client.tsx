@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { dashboardPathForToken } from "@/lib/auth";
-import { getAccessToken } from "@/lib/tokenStore";
-import { getCached } from "@/lib/getCached";
+import { apiFetch } from "@/lib/api";
+import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/tokenStore";
 import SignupFlow, { type SignupRole } from "@/components/onboarding/SignupFlow";
 import MetatronLoader from "@/components/MetatronLoader";
 
@@ -87,10 +87,55 @@ const HOW_IT_WORKS = [
 
 // ─── Main landing page ────────────────────────────────────────────────────────
 
+/**
+ * Signed-in visitors go to their dashboard: the landing page's sign-up buttons
+ * don't apply to them. `check` looks at the session now (an expired access
+ * token is renewed first); `watch` looks again when the session changes in this
+ * tab or another. Don't watch during sign-up: it saves a token before it is
+ * done, and does its own redirect.
+ */
+function useGoToDashboard({ check, watch }: { check: boolean; watch: boolean }) {
+  const router = useRouter();
+  useEffect(() => {
+    let cancelled = false;
+    let checking = false;
+    async function goIfSignedIn() {
+      // Renewing the token fires AUTH_CHANGED_EVENT; `checking` stops a loop.
+      if (checking || !getAccessToken()) return;
+      checking = true;
+      try {
+        const res = await apiFetch("/auth/me");
+        const token = getAccessToken();
+        if (res.ok && token && !cancelled) router.replace(dashboardPathForToken(token));
+      } catch {
+        /* offline: stay here, the next session change checks again */
+      } finally {
+        checking = false;
+      }
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "metatron_token") void goIfSignedIn();
+    };
+    const onAuthChanged = () => void goIfSignedIn();
+    if (check) void goIfSignedIn();
+    if (watch) {
+      window.addEventListener("storage", onStorage);
+      window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    }
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    };
+  }, [router, check, watch]);
+}
+
 function LandingPage({ startOpen, referralCode }: { startOpen: boolean; referralCode: string | null }) {
   const [activeRole, setActiveRole] = useState<Role | null>(null);
   // `?start=1` (e.g. from metatron.id) opens sign-up straight away.
   const [signup, setSignup] = useState<{ role: SignupRole | null } | null>(startOpen ? { role: null } : null);
+  const signupOpen = signup !== null;
+  useGoToDashboard({ check: !signupOpen || startOpen, watch: !signupOpen });
 
   function startOnboarding(role: Role) {
     setSignup({ role: role === "investor" ? "investor" : "founder" });
@@ -307,21 +352,7 @@ function LandingPage({ startOpen, referralCode }: { startOpen: boolean; referral
 
 function HomePageContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const setup = searchParams.get("setup") === "1";
-  // Signed in (the server still accepts the token): the landing page's
-  // sign-up buttons don't apply, go to the dashboard.
-  useEffect(() => {
-    const token = getAccessToken();
-    if (!token || setup) return;
-    let cancelled = false;
-    void getCached("/auth/me", token).then((me) => {
-      if (me && !cancelled) router.replace(dashboardPathForToken(token));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [router, setup]);
   // `?setup=1`: back from Google, LinkedIn or GitHub with a new account that
   // still needs founder/investor, a mobile number and a channel.
   if (setup) return <SignupFlow oauth onClose={() => {}} />;

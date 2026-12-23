@@ -10,6 +10,9 @@ enum Config {
         return URL(string: "https://dev-api.metatron.id")!
     }()
     static let web = URL(string: "https://dev.metatron.id")!
+    // Kevin's dev number and bot (lib/kevinChannels.ts has the live ones).
+    static let whatsapp = "https://wa.me/27818621473"
+    static let telegram = "https://t.me/Kevinmetatron_dev_bot"
 }
 
 /// status 0: no answer from the server.
@@ -29,12 +32,17 @@ struct Me: Decodable, Equatable {
     let role: String
     let isBasic, isPro: Bool
     let firstName, lastName, telegramId, whatsappNumber: String?
+    /// App picked at sign-up; nil for older accounts.
+    let preferredChannel: String?
+    let channelConnectedAt: Date?
 
     var kind: Role { role == "INVESTOR" ? .investor : role == "STARTUP" ? .founder : .connector }
     var name: String {
         let n = [firstName, lastName].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         return n.isEmpty ? email : n
     }
+    /// Kevin can reach them on WhatsApp or Telegram.
+    var connected: Bool { channelConnectedAt != nil && messagingApp != nil }
     var plan: String { isPro ? "Pro" : isBasic ? "Basic" : "Free" }
     /// The one messaging app linked to the account.
     var messagingApp: String? {
@@ -97,15 +105,20 @@ actor API {
     }
 
     func get<T: Decodable>(_ path: String) async throws -> T { try await authed("GET", path, nil) }
-    func post<T: Decodable>(_ path: String, _ body: [String: String]) async throws -> T { try await authed("POST", path, body) }
+    func post<T: Decodable>(_ path: String, _ body: [String: String]? = nil) async throws -> T { try await authed("POST", path, body) }
+    /// A request whose answer doesn't matter.
+    func run(_ method: String, _ path: String, _ body: [String: String]? = nil) async throws { _ = try await authed(method, path, body) as Data }
 
     private func authed<T: Decodable>(_ method: String, _ path: String, _ body: [String: String]?) async throws -> T {
+        try Self.read(await authed(method, path, body))
+    }
+    private func authed(_ method: String, _ path: String, _ body: [String: String]?) async throws -> Data {
         let token = if let access { access } else { try await refresh() }
-        do { return try await send(method, path, body, token: token) }
+        do { return try await raw(method, path, body, token: token) }
         catch let e as APIError where e.status == 401 {
             if access == token { access = nil }
             let fresh = if let access { access } else { try await refresh() }
-            return try await send(method, path, body, token: fresh)
+            return try await raw(method, path, body, token: fresh)
         }
     }
 
@@ -143,8 +156,10 @@ actor API {
     }
 
     private func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: String]?, token: String?, timeout: Double? = nil) async throws -> T {
-        let data = try await raw(method, path, body, token: token, timeout: timeout)
-        do { return try Self.decoder.decode(T.self, from: data) }
+        try Self.read(await raw(method, path, body, token: token, timeout: timeout))
+    }
+    private static func read<T: Decodable>(_ data: Data) throws -> T {
+        do { return try decoder.decode(T.self, from: data) }
         catch { throw APIError(status: 500, message: "metatron sent something this app can't read. Please update the app.") }
     }
 

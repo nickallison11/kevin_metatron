@@ -29,6 +29,11 @@ import SwiftUI
         catch { phase = .unreachable }
     }
 
+    /// The account may have changed (a messaging app was linked).
+    func refresh() async {
+        if me != nil, let fresh: Me = try? await API.shared.get("/auth/me"), me?.id == fresh.id { phase = .signedIn(fresh) }
+    }
+
     func signIn(email: String, password: String) async throws {
         let a = try await API.shared.signIn(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
         if a.requires2fa == true { partial = a.partialToken } else { await load() }

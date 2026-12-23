@@ -30,22 +30,12 @@ struct Contact: Identifiable, Hashable {
     var tab: AppTab = .kevin
     var parties: [Role: [Party]] = [.founder: Sample.investors, .investor: Sample.startups]
     var contacts: [Role: [Contact]] = [.founder: Sample.investorContacts, .investor: Sample.founderContacts]
-    var opened: Party?
     init(role: Role) { self.role = role }
 
     /// The other side of the table for the current role.
     var others: [Party] { parties[role] ?? [] }
     var other: String { role == .founder ? "investor" : "founder" }
-    var matches: [Party] { others.filter { $0.fit != nil }.sorted { $0.fit! > $1.fit! } }
-    var spotlight: [Party] { matches.filter { $0.intro == .none } }
-    var requests: [Party] { others.filter { $0.intro == .incoming } }
-    var deals: [Party] { others.filter { [.requested, .connected, .declined].contains($0.intro) } }
     func party(_ id: String) -> Party? { others.first { $0.id == id } }
-
-    func set(_ id: String, _ intro: Intro) {
-        guard let i = parties[role]!.firstIndex(where: { $0.id == id }) else { return }
-        withAnimation { parties[role]![i].intro = intro }
-    }
 }
 
 enum Sample {
@@ -76,4 +66,53 @@ enum Sample {
         Contact(name: "Tomas Berg", firm: "Volt Harbour", sector: "Climate", place: "Gothenburg", status: "Waiting"),
         Contact(name: "Ines Costa", firm: "Medbridge", sector: "HealthTech", place: "Porto"),
     ]
+}
+
+// MARK: - Pieces for the sample screens
+
+struct IntroChip: View {
+    let intro: Intro
+    var body: some View {
+        switch intro {
+        case .incoming: Chip("Wants to meet", color: .brandText)
+        case .requested: Chip("Requested")
+        case .connected: Chip("Connected", color: .good)
+        case .declined, .passed: Chip(intro == .passed ? "Passed" : "Declined")
+        case .none: EmptyView()
+        }
+    }
+}
+
+struct PartyHeader: View {
+    let party: Party
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Tile(name: party.name, size: 60)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(party.name).font(.serif(30)).fixedSize(horizontal: false, vertical: true)
+                    if party.verified { Image(systemName: "checkmark.seal.fill").font(.system(size: 15)).foregroundStyle(Color.good).accessibilityLabel("Verified") }
+                }
+                Text("\(party.person) · \(party.title)").foregroundStyle(Color.muted)
+            }
+        }
+        Text(party.blurb)
+    }
+}
+
+struct PartyFacts: View {
+    let party: Party
+    let founder: Bool
+    var body: some View {
+        Card {
+            fact(founder ? "Investor Score" : "Angel Score", "\(party.score)/100")
+            if let f = party.fit { fact("Fit", "\(f)%") }
+            fact(founder ? "Cheque size" : "The raise", party.money)
+            fact("Stage", party.stage); fact("Sector", party.sector); fact("Based in", party.place)
+            fact(founder ? "Founder rating" : "Community score", "★ \(party.stars.formatted()) (\(party.reviews))")
+        }
+    }
+    private func fact(_ l: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) { Text(l).foregroundStyle(Color.muted); Spacer(); Text(v).font(.ui(15, "Medium")).multilineTextAlignment(.trailing) }
+    }
 }

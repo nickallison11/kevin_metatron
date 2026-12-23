@@ -93,16 +93,7 @@ struct Chip: View {
     }
 }
 
-struct Tile: View {
-    let name: String
-    var size: CGFloat = 44
-    var body: some View {
-        Text(String(name.prefix(1))).font(.serif(size * 0.5)).foregroundStyle(Color.steel)
-            .frame(width: size, height: size)
-            .background(Color.feature, in: .rect(cornerRadius: size * 0.26))
-            .accessibilityHidden(true)
-    }
-}
+extension Double { var oneDecimal: String { String(format: "%.1f", self) } }
 
 struct ScoreRow: View {
     let label: String
@@ -116,8 +107,31 @@ struct ScoreRow: View {
                 Capsule().fill(Color.tint)
                 Capsule().fill(color).frame(width: g.size.width * value / max)
             }.frame(height: 5)
-            Text(max == 5 ? String(format: "%.1f", value) : "\(Int(value))").font(.mono(13)).frame(width: 30, alignment: .trailing)
+            Text(max == 5 ? value.oneDecimal : "\(Int(value))").font(.mono(13)).frame(width: 30, alignment: .trailing)
         }
+    }
+}
+
+/// metatron's loading state: the logo, "Loading" and a thin sliding line.
+struct Loader: View {
+    var label = "Loading"
+    @State private var moving = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        HStack(spacing: 12) {
+            Image("logo").resizable().scaledToFit().frame(height: 30)
+            VStack(alignment: .leading, spacing: 7) {
+                Text(label.uppercased()).font(.mono(11)).tracking(3).foregroundStyle(Color.muted)
+                GeometryReader { g in
+                    Rectangle().fill(Color.brand).frame(width: g.size.width / 3)
+                        .offset(x: still ? 0 : moving ? g.size.width : -g.size.width / 3)
+                        .animation(still ? nil : .easeInOut(duration: 1.3).repeatForever(autoreverses: false), value: moving)
+                }.frame(height: 1).background(Color.tint).clipped()
+            }.fixedSize()
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 10)
+        .onAppear { moving = true }
+        .accessibilityElement(children: .ignore).accessibilityLabel(label)
     }
 }
 

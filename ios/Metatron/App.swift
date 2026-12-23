@@ -49,24 +49,32 @@ struct MainView: View {
     let me: Me
     @State private var store: Store
     @State private var chat: Conversation
+    @State private var book: Book
     init(me: Me, session: Session) {
         self.me = me
         _store = State(initialValue: Store(role: me.kind))
         _chat = State(initialValue: Conversation(session: session))
+        _book = State(initialValue: Book(role: me.kind, session: session))
     }
     var body: some View {
         TabView(selection: $store.tab) {
             Tab("Kevin", systemImage: "bubble.left.and.text.bubble.right", value: .kevin) { KevinView() }
-            // Not connected to the backend yet.
             if me.kind != .connector {
                 Tab("Dashboard", systemImage: "square.grid.2x2", value: .dashboard) { DashboardView() }
+                // These three aren't connected to the backend yet.
                 Tab("Browse", systemImage: "magnifyingglass", value: .browse) { BrowseView() }
                 Tab(me.kind == .founder ? "My Investors" : "My Founders", systemImage: "person.2", value: .network) { NetworkView() }
                 Tab("Profile", systemImage: me.kind == .founder ? "building.2" : "person.crop.circle", value: .profile) { ProfileView() }
             }
         }
-        .environment(store).environment(chat)
-        .sheet(item: $store.opened) { MatchSheet(id: $0.id).environment(store) }
+        // Match links from Kevin open the match here, not in the browser.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let match = OpenMatch(url: url) else { return .systemAction }
+            book.opened = match
+            return .handled
+        })
+        .sheet(item: $book.opened) { MatchSheet(id: $0.id) }
+        .environment(store).environment(chat).environment(book)
     }
 }
 

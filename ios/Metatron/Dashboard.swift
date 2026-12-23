@@ -1,251 +1,405 @@
 import SwiftUI
 
 struct DashboardView: View {
+    @Environment(Session.self) private var session
     @Environment(Store.self) private var store
-    private var founder: Bool { store.role == .founder }
+    @Environment(Book.self) private var book
+    @Environment(\.scenePhase) private var phase
+    private var founder: Bool { book.role == .founder }
+
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: .now)
         return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
     }
+    private var name: String? {
+        let first = session.me?.firstName.filled
+        return founder ? first ?? book.startup?.companyName.filled : book.investor?.firmName.filled ?? first
+    }
+    /// The main job is done: a deck or full pitch, or a thesis.
+    private var ready: Bool { founder ? book.hasDeck || book.missing.isEmpty : book.investor?.thesisDone ?? false }
+    private var gettingStarted: Bool { session.me.map { $0.preferredChannel != nil && !($0.connected && ready) } ?? false }
+
     var body: some View {
         NavigationStack {
             Page {
-                (Text("\(greeting), ").font(.serif(36)) + Text(founder ? "Thandi" : "Amara").font(.serif(36, italic: true)).foregroundStyle(Color.steel))
-                    .fixedSize(horizontal: false, vertical: true)
-                nextStep
-                spotlight
-                if !store.deals.isEmpty { deals }
-                if founder { pitch; angel; community; deckViews; share } else { profile }
+                if book.loaded { content }
+                else if let p = book.problem {
+                    VStack(spacing: 14) {
+                        Text(p).foregroundStyle(Color.muted).multilineTextAlignment(.center)
+                        Button("Try again") { Task { await book.load() } }.buttonStyle(Pill(primary: false))
+                    }.frame(maxWidth: .infinity).padding(.top, 160)
+                } else { Loader().padding(.top, 180) }
             }
-            .topBar(sample: true)
+            .refreshable { await book.load() }
+            .topBar()
+        }
+        .task(id: phase) { if phase == .active { await book.loadIfOld() } }
+    }
+
+    @ViewBuilder private var content: some View {
+        (Text(greeting + (name == nil ? "" : ", ")).font(.serif(36)) + Text(name ?? "").font(.serif(36, italic: true)).foregroundStyle(Color.steel))
+            .fixedSize(horizontal: false, vertical: true)
+        if let p = book.problem { Text(p).font(.ui(14)).foregroundStyle(Color.danger) }
+        if !founder, !book.requests.isEmpty || book.deals.contains(where: { $0.column == .requested }) || book.newThisWeek > 0 || book.rating != nil { summary }
+        if let c = book.claim { ClaimCard(claim: c).id(c.id) }
+        if gettingStarted, let me = session.me { GetStarted(me: me, ready: ready) }
+        waiting
+        if founder, book.requests.isEmpty, !gettingStarted { nextStep }
+        spotlight
+        if !book.deals.isEmpty { DealsCard(deals: book.deals, title: founder ? "Your intros" : "Your deals", other: founder ? "Investor" : "Founder") }
+        if founder { FounderCards() } else if !profileMissing.isEmpty { profile }
+    }
+
+    // MARK: Investor
+
+    private var profileMissing: [String] {
+        let p = book.investor
+        return [("logo", book.hasLogo), ("firm name", p?.firmName.filled != nil), ("thesis", (p?.investmentThesis.filled ?? p?.bio.filled) != nil),
+                ("stages and sectors", !(p?.stages ?? []).isEmpty && !(p?.sectors ?? []).isEmpty),
+                ("cheque size", p?.ticketSizeMin != nil || p?.ticketSizeMax != nil), ("country", p?.country.filled != nil)].filter { !$0.1 }.map(\.0)
+    }
+    private var summary: some View {
+        let open = book.deals.count { $0.column == .requested }
+        return Flow {
+            if !book.requests.isEmpty { Chip("\(book.requests.count) waiting on you", color: .brandText) }
+            if open > 0 { Chip("\(open) open intro\(open == 1 ? "" : "s")") }
+            if book.newThisWeek > 0 { Chip("\(book.newThisWeek) new this week", color: .good) }
+            if let r = book.rating { Chip("★ \(r.stars.oneDecimal) from \(r.count) founder\(r.count == 1 ? "" : "s")", color: .star) }
+        }
+    }
+    private var profile: some View {
+        ProgressCard(title: "Profile", done: 6 - profileMissing.count, total: 6, missing: profileMissing[0]) { store.tab = .profile }
+    }
+
+    // MARK: Requests and the next step
+
+    @ViewBuilder private var waiting: some View {
+        ForEach(Array(book.requests.enumerated()), id: \.element.id) { i, r in
+            Card(fill: .feature) {
+                if i == 0 { Eyebrow(founder ? "Next step from Kevin" : "Waiting on you", color: .steel) }
+                HStack(alignment: .top, spacing: 12) {
+                    Tile(name: r.name ?? "?", url: r.logoUrl, fill: .card)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(r.name ?? (founder ? "An investor" : "A founder")) wants to connect with you").font(.serif(24)).fixedSize(horizontal: false, vertical: true)
+                        let meta = [r.ownContact ? nil : "\(r.score)% fit", r.angelScore.map { "Angel Score \($0)" }, r.sector.filled?.firstOfList, r.stage.filled?.stageName, r.country.filled?.placeName, r.introRequestedAt.ago]
+                        Text(meta.compactMap { $0 }.joined(separator: " · ")).font(.ui(13)).foregroundStyle(Color.muted)
+                    }
+                }
+                if let o = r.oneLiner.filled { Text(o).lineLimit(3) }
+                if i == 0 { Text("Reply within 48 hours to keep momentum.").font(.ui(14)).foregroundStyle(Color.muted) }
+                Button("Review") { book.opened = OpenMatch(r.id) }.buttonStyle(Pill())
+            }
         }
     }
 
-    @ViewBuilder private var nextStep: some View {
-        if let r = store.requests.first {
-            Card(fill: .feature) {
-                Eyebrow("Next step from Kevin", color: .steel)
-                Text("\(r.name) wants to connect with you").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
-                Text("Reply within 48 hours to keep momentum.").foregroundStyle(Color.muted)
-                Button("Review") { store.opened = r }.buttonStyle(Pill())
-            }
-        } else {
-            Card(fill: .feature) {
-                Eyebrow("Next step from Kevin", color: .steel)
-                Text(founder ? "Add how you'll use the money" : "Two new founders fit your thesis").font(.serif(27))
-                Button(founder ? "Open profile" : "Ask Kevin") { store.tab = founder ? .profile : .kevin }.buttonStyle(Pill())
+    private var nextStep: some View {
+        Card(fill: .feature) {
+            Eyebrow("Next step from Kevin", color: .steel)
+            if let first = book.missing.first {
+                Text(book.pitch == nil ? "Upload your pitch deck" : "Add your \(first.label.lowercased())").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
+                Button("Open profile") { store.tab = .profile }.buttonStyle(Pill())
+            } else {
+                Text("Your pitch is complete. Reach out to your top matches.").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+
+    // MARK: Matches
 
     @ViewBuilder private var spotlight: some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             Text("Top matches").font(.serif(25))
+            if founder, book.newThisWeek > 0 { Text("\(book.newThisWeek) new this week").font(.ui(13)).foregroundStyle(Color.muted) }
             Spacer()
-            Button("See all") { store.tab = .browse }.font(.ui(15, "Medium")).frame(minHeight: 44)
+            if let n = book.picks?.count, n > 0 { NavigationLink("See all") { MatchesView() }.font(.ui(15, "Medium")).frame(minHeight: 44) }
         }
-        if store.spotlight.isEmpty {
-            Card { Text("Kevin brings new matches every week.").foregroundStyle(Color.muted) }
-        } else {
+        if !book.openPicks.isEmpty {
             ScrollView(.horizontal) {
-                HStack(spacing: 12) {
-                    ForEach(store.spotlight) { p in
-                        Button { store.opened = p } label: { MatchTile(party: p) }.buttonStyle(.plain)
+                LazyHStack(spacing: 12) {
+                    ForEach(book.openPicks.prefix(10)) { p in
+                        Button { book.opened = OpenMatch(p.id) } label: { MatchTile(pick: p) }.buttonStyle(.plain)
                             .containerRelativeFrame(.horizontal) { w, _ in w * 0.88 }
                     }
                 }.scrollTargetLayout()
             }
             .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).scrollClipDisabled()
+        } else if book.finding {
+            Card { Loader(label: "Finding matches") }
+        } else {
+            Card {
+                Text(!founder ? "Kevin brings new founders every week. Sharpen your thesis to get better picks."
+                     : book.picks?.isEmpty == false ? "Kevin brings new matches every week." : "No matches yet. Complete your profile so Kevin can match you.")
+                    .foregroundStyle(Color.muted)
+            }
         }
     }
+}
 
-    private var deals: some View {
+/// How much of the pitch or profile is filled in, and what's next.
+struct ProgressCard: View {
+    let title: String
+    let done, total: Int
+    let missing: String?
+    let open: () -> Void
+    var body: some View {
         Card {
-            Text(founder ? "Your intros" : "Your deals").font(.serif(23))
-            ForEach(store.deals) { d in
-                Button { store.opened = d } label: {
+            HStack { Text(title).font(.serif(23)); Spacer(); Text("\(done)/\(total)").font(.mono(13)).foregroundStyle(Color.muted) }
+            HStack(spacing: 5) { ForEach(0..<total, id: \.self) { i in Capsule().fill(i < done ? Color.brand : .tint).frame(height: 5) } }.accessibilityHidden(true)
+            if let missing {
+                HStack {
+                    Text("Missing: \(missing)").foregroundStyle(Color.muted); Spacer()
+                    Button("Add it", action: open).font(.ui(15, "SemiBold")).frame(minHeight: 44)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Intros
+
+struct DealsCard: View {
+    @Environment(Book.self) private var book
+    let deals: [Deal]
+    let title, other: String
+    @State private var all = false
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.serif(23))
+                Text([(Deal.Column.requested, "requested"), (.connected, "connected"), (.closed, "closed")].compactMap { c, l in
+                    let n = deals.count { $0.column == c }
+                    return n > 0 ? "\(n) \(l)" : nil
+                }.joined(separator: " · ")).font(.ui(13)).foregroundStyle(Color.muted)
+            }
+            ForEach(all ? deals : Array(deals.prefix(5))) { d in
+                Button { book.opened = OpenMatch(d.id) } label: {
                     HStack(spacing: 12) {
-                        Tile(name: d.name, size: 38)
+                        Tile(name: d.name ?? other, size: 38, url: d.logoUrl)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(d.name).font(.ui(15, "SemiBold"))
-                            Text(d.person).font(.ui(13)).foregroundStyle(Color.muted)
+                            Text(d.name ?? other).font(.ui(15, "SemiBold")).lineLimit(1)
+                            Text(d.note(other)).font(.ui(13)).foregroundStyle(Color.muted)
                         }
-                        Spacer()
-                        IntroChip(intro: d.intro)
+                        Spacer(minLength: 0)
+                        Circle().fill(d.column == .connected ? Color.good : d.column == .requested ? .star : .muted.opacity(0.4)).frame(width: 8, height: 8)
                     }.contentShape(.rect)
                 }.buttonStyle(.plain)
             }
+            if deals.count > 5 { Button(all ? "Show fewer" : "Show all \(deals.count)") { withAnimation { all.toggle() } }.font(.ui(15, "Medium")).frame(minHeight: 44) }
         }
+    }
+}
+
+// MARK: - Founder
+
+struct FounderCards: View {
+    @Environment(Session.self) private var session
+    @Environment(Store.self) private var store
+    @Environment(Book.self) private var book
+    @State private var more = false
+
+    private var publicPage: URL? { session.me.map { Config.web.appending(path: "startups/\($0.id.path)") } }
+
+    var body: some View {
+        ProgressCard(title: "Your pitch", done: Pitch.sections.count - book.missing.count, total: Pitch.sections.count, missing: book.missing.first?.label.lowercased()) { store.tab = .profile }
+        angel
+        if let c = book.community { community(c) }
+        deckViews
+        if let page = publicPage { share(page) }
     }
 
-    private var pitch: some View {
-        Card {
-            HStack { Text("Your pitch").font(.serif(23)); Spacer(); Text("6/7").font(.mono(13)).foregroundStyle(Color.muted) }
-            HStack(spacing: 5) { ForEach(0..<7) { i in Capsule().fill(i < 6 ? Color.brand : .tint).frame(height: 5) } }
-            HStack {
-                Text("Missing: use of funds").foregroundStyle(Color.muted)
-                Spacer()
-                Button("Add it") { store.tab = .profile }.font(.ui(15, "SemiBold")).frame(minHeight: 32)
-            }
-        }
-    }
     private var angel: some View {
         Card {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("Angel Score").font(.serif(23)); Spacer()
-                Text("82").font(.serif(40)); Text("/100").foregroundStyle(Color.muted)
+                Text(book.angel.map { "\($0.score)" } ?? "–").font(.serif(40)); Text("/100").foregroundStyle(Color.muted)
             }
-            ScoreRow(label: "Team", value: 86); ScoreRow(label: "Market", value: 81)
-            ScoreRow(label: "Traction", value: 88); ScoreRow(label: "Pitch", value: 73)
+            if let a = book.angel {
+                let weakest = a.parts.min { $0.1 < $1.1 }
+                ForEach(a.parts, id: \.0) { ScoreRow(label: $0.0, value: Double($0.1), max: 25, color: $0.0 == weakest?.0 ? .star : .brand) }
+                if let weakest {
+                    HStack {
+                        Text("\(weakest.0) is holding you back.").font(.ui(14)).foregroundStyle(Color.muted); Spacer()
+                        Button("Improve it") { store.tab = .profile }.font(.ui(15, "SemiBold")).frame(minHeight: 44)
+                    }
+                    if let r = a.reasoning.filled {
+                        Text(r).font(.ui(14)).foregroundStyle(Color.muted).lineLimit(more ? nil : 3)
+                        if r.count > 140 { Button(more ? "Less" : "More") { withAnimation { more.toggle() } }.font(.ui(14, "Medium")).frame(minHeight: 44) }
+                    }
+                } else { Text("The breakdown is part of Basic and Pro.").font(.ui(14)).foregroundStyle(Color.muted) }
+                if book.scoring { Text("Updating…").font(.ui(13)).foregroundStyle(Color.muted) }
+            } else if book.scoring { Loader(label: "Scoring") } else {
+                Text("Kevin scores you once your pitch is in.").foregroundStyle(Color.muted)
+            }
         }
     }
-    private var community: some View {
+
+    private func community(_ c: CommunityScore) -> some View {
         Card {
-            HStack { Text("Community score").font(.serif(23)); Spacer(); Label("4.6", systemImage: "star.fill").font(.ui(15, "SemiBold")).foregroundStyle(Color.star) }
-            ScoreRow(label: "Team", value: 4.8, max: 5, color: .star); ScoreRow(label: "Product", value: 4.4, max: 5, color: .star)
-            Divider()
-            Text("“Clear problem, and the team ships fast.”").font(.serif(19, italic: true))
-            Text("Investor · 3 days ago").font(.ui(13)).foregroundStyle(Color.muted)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Community score").font(.serif(23)); Spacer()
+                if let s = c.communityScore { Text("★ \(s.oneDecimal)").font(.ui(17, "SemiBold")).foregroundStyle(Color.star) }
+            }
+            if c.ratingCount == 0 {
+                Text("No reviews yet.").foregroundStyle(Color.muted)
+            } else {
+                ForEach([("Team", c.avgTeamScore), ("Market", c.avgMarketScore), ("Traction", c.avgTractionScore), ("Product", c.avgProductScore)], id: \.0) { l, v in
+                    if let v { ScoreRow(label: l, value: v, max: 5, color: .star) }
+                }
+                ForEach(book.reviews.prefix(3)) { r in
+                    Divider()
+                    HStack { Text(String(repeating: "★", count: r.overallStars)).foregroundStyle(Color.star).accessibilityLabel("\(r.overallStars) out of 5 stars"); Spacer(); Chip(r.kind) }
+                    if r.isFlagged { Text("Flagged by Kevin, hidden from your public page.").foregroundStyle(Color.muted) }
+                    else if let t = r.comment.filled { Text(t).fixedSize(horizontal: false, vertical: true) }
+                    Text("\(r.reviewerName.filled ?? r.reviewerEmail.filled ?? "Reviewer") · \(r.createdAt.ago)").font(.ui(13)).foregroundStyle(Color.muted)
+                }
+            }
         }
     }
+
     private var deckViews: some View {
         Card {
-            HStack { Text("Who viewed your deck").font(.serif(23)); Spacer(); Text("4 in 30 days").font(.ui(13)).foregroundStyle(Color.muted) }
-            ForEach([("Harrow & Pine", "Today"), ("Open Field Fund", "4d ago"), ("Anonymous visitor", "9d ago")], id: \.0) { v in
-                HStack { Text(v.0); Spacer(); Text(v.1).foregroundStyle(Color.muted) }
+            let recent = book.deckViews.count { $0.viewedAt > .now.addingTimeInterval(-30 * 86400) }
+            HStack(alignment: .firstTextBaseline) {
+                Text("Who viewed your deck").font(.serif(23)); Spacer()
+                if recent > 0 { Text("\(recent) in 30 days").font(.ui(13)).foregroundStyle(Color.muted) }
+            }
+            if book.deckViews.isEmpty {
+                Text(book.hasDeck ? "No deck views yet." : "Add your deck to see who opens it.").foregroundStyle(Color.muted)
+                if !book.hasDeck { Button("Add your deck") { store.tab = .profile }.buttonStyle(Pill(primary: false)) }
+            }
+            ForEach(book.deckViews.prefix(5)) { v in
+                HStack { Text(v.viewerOrg.filled ?? v.viewerEmail.filled ?? "Anonymous visitor").lineLimit(1); Spacer(); Text(v.viewedAt.ago).foregroundStyle(Color.muted) }
             }
         }
     }
-    private var share: some View {
-        ShareLink(item: "Kariba Pay on metatron (sample)") { Label("Share your startup", systemImage: "square.and.arrow.up") }
-            .buttonStyle(Pill(primary: false, wide: true))
-    }
-    private var profile: some View {
-        Card {
-            HStack { Text("Profile").font(.serif(23)); Spacer(); Text("5/6").font(.mono(13)).foregroundStyle(Color.muted) }
-            HStack(spacing: 5) { ForEach(0..<6) { i in Capsule().fill(i < 5 ? Color.brand : .tint).frame(height: 5) } }
-            HStack {
-                Text("Missing: logo").foregroundStyle(Color.muted); Spacer()
-                Button("Add it") { store.tab = .profile }.font(.ui(15, "SemiBold")).frame(minHeight: 32)
-            }
+
+    private func share(_ page: URL) -> some View {
+        let company = book.startup?.companyName.filled ?? "my startup"
+        return HStack {
+            ShareLink(item: page) { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(Pill(primary: false, wide: true)).accessibilityLabel("Share your startup")
+            ShareLink(item: "Hi,\n\nI'd really value your honest take on \(company). It takes two minutes: rate our team, market, traction and product here:\n\n\(page.absoluteString)\n\nThank you!",
+                      subject: Text("Would you review \(company) on metatron?")) { Text("Ask for a review") }.buttonStyle(Pill(primary: false, wide: true))
         }
     }
 }
 
-struct IntroChip: View {
-    let intro: Intro
-    var body: some View {
-        switch intro {
-        case .incoming: Chip("Wants to meet", color: .brandText)
-        case .requested: Chip("Requested")
-        case .connected: Chip("Connected", color: .good)
-        case .declined, .passed: Chip(intro == .passed ? "Passed" : "Declined")
-        case .none: EmptyView()
-        }
-    }
-}
+// MARK: - First steps for new accounts
 
-struct MatchTile: View {
-    let party: Party
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Tile(name: party.name)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(party.name).font(.ui(17, "SemiBold")).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(party.place).font(.ui(13)).foregroundStyle(Color.muted).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if let fit = party.fit { Chip("\(fit)%", color: .good).fixedSize() }
-            }
-            Text(party.why).font(.ui(15)).lineLimit(3, reservesSpace: true).multilineTextAlignment(.leading)
-            HStack(spacing: 6) { Chip(party.sector); Chip(party.stage); Chip(party.money) }
-        }
-        .padding(18).background(Color.card, in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.line, lineWidth: 1))
-        .contentShape(.rect)
-    }
-}
-
-// MARK: - The match card, opened from anywhere
-
-struct MatchSheet: View {
+struct GetStarted: View {
+    @Environment(Session.self) private var session
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let id: String
-    @State private var asking = false
-    var body: some View {
-        if let p = store.party(id) {
-            NavigationStack {
-                Page {
-                    PartyHeader(party: p)
-                    if !p.why.isEmpty {
-                        Card(fill: .feature) { Eyebrow("Why it fits you", color: .steel); Text(p.why).font(.serif(21)).fixedSize(horizontal: false, vertical: true) }
-                    }
-                    if p.intro == .connected {
-                        Card {
-                            Eyebrow("Contact", color: .good)
-                            Text(p.person).font(.ui(17, "SemiBold"))
-                            Text("name@example.com").foregroundStyle(Color.muted)
-                            Text("+00 000 000 000").foregroundStyle(Color.muted)
-                        }
-                    }
-                    PartyFacts(party: p, founder: store.role == .founder)
-                }
-                .safeAreaInset(edge: .bottom) { actions(p).padding(.horizontal, 18).padding(.vertical, 10).background(Color.bg) }
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close") } }
-                .confirmationDialog("What was missing?", isPresented: $asking, titleVisibility: .visible) {
-                    ForEach(["Sector", "Stage", "Cheque size", "Region", "Traction", "Not now"], id: \.self) { r in
-                        Button(r) { store.set(id, p.intro == .incoming ? .declined : .passed) }
-                    }
-                }
-            }
-        }
-    }
-    @ViewBuilder private func actions(_ p: Party) -> some View {
-        switch p.intro {
-        case .none where p.fit != nil:
-            HStack { Button("Pass") { asking = true }.buttonStyle(Pill(primary: false)); Button("Introduce us") { store.set(id, .requested) }.buttonStyle(Pill(wide: true)) }
-        case .none: Text("Kevin hasn't matched you with them yet.").font(.ui(14)).foregroundStyle(Color.muted).frame(maxWidth: .infinity)
-        case .incoming:
-            HStack { Button("Decline") { asking = true }.buttonStyle(Pill(primary: false)); Button("Accept intro") { store.set(id, .connected) }.buttonStyle(Pill(wide: true)) }
-        case .requested: Text("Intro requested. Kevin will let you know when they reply.").font(.ui(14)).foregroundStyle(Color.muted).frame(maxWidth: .infinity)
-        case .connected: Text("Intro accepted.").font(.ui(15, "SemiBold")).foregroundStyle(Color.good).frame(maxWidth: .infinity)
-        case .declined, .passed: Text("Passed. Kevin will use this for your next matches.").font(.ui(14)).foregroundStyle(Color.muted).frame(maxWidth: .infinity)
-        }
-    }
-}
+    @Environment(Book.self) private var book
+    @Environment(\.scenePhase) private var phase
+    let me: Me
+    let ready: Bool
+    @State private var link: URL?
+    @State private var aiConnected = false
+    private struct Code: Decodable { let code: String? }
+    private struct Connection: Decodable {}
+    private var app: String { me.preferredChannel == "telegram" ? "Telegram" : "WhatsApp" }
 
-struct PartyHeader: View {
-    let party: Party
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Tile(name: party.name, size: 60)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(party.name).font(.serif(30)).fixedSize(horizontal: false, vertical: true)
-                    if party.verified { Image(systemName: "checkmark.seal.fill").font(.system(size: 15)).foregroundStyle(Color.good).accessibilityLabel("Verified") }
-                }
-                Text("\(party.person) · \(party.title)").foregroundStyle(Color.muted)
-            }
-        }
-        Text(party.blurb)
-    }
-}
-
-struct PartyFacts: View {
-    let party: Party
-    let founder: Bool
     var body: some View {
         Card {
-            fact(founder ? "Investor Score" : "Angel Score", "\(party.score)/100")
-            if let f = party.fit { fact("Fit", "\(f)%") }
-            fact(founder ? "Cheque size" : "The raise", party.money)
-            fact("Stage", party.stage); fact("Sector", party.sector); fact("Based in", party.place)
-            fact(founder ? "Founder rating" : "Community score", "★ \(party.stars.formatted()) (\(party.reviews))")
+            Text("Get started with Kevin").font(.serif(23))
+            step(1, me.connected ? "Kevin is on \(app)" : "Say hi to Kevin on \(app)", done: me.connected) {
+                if let link { Link("Open", destination: link).buttonStyle(Pill()) } else { ProgressView().frame(width: 60) }
+            }
+            Divider()
+            step(2, book.role == .investor ? "Set your investment thesis" : me.isBasic || me.isPro ? "Upload your pitch deck" : "Fill in your pitch", done: ready) {
+                Button("Open") { store.tab = .profile }.buttonStyle(Pill(primary: false))
+            }
+            Divider()
+            step(3, book.role == .investor ? "See your first founders" : "See your first investor matches", done: false) {
+                if ready { NavigationLink("Open") { MatchesView() }.buttonStyle(Pill(primary: false)) } else { Image(systemName: "lock").foregroundStyle(Color.muted).accessibilityLabel("After step 2") }
+            }
+            Divider()
+            step(4, aiConnected ? "Kevin is in your AI" : "Use Kevin in your AI (optional)", done: aiConnected) {
+                Link("Open", destination: Config.web.appending(path: book.role == .investor ? "investor/kevin" : "startup/kevin")).buttonStyle(Pill(primary: false))
+            }
+        }
+        // Coming back from WhatsApp or Telegram: see if the message arrived.
+        .task(id: phase) {
+            guard phase == .active else { return }
+            if !me.connected {
+                if link == nil { await prepare() }
+                for _ in 0..<15 where !me.connected {
+                    await session.refresh()
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                }
+            }
+        }
+        .task { if let c: [Connection] = try? await API.shared.get("/mcp-auth/connections") { aiConnected = !c.isEmpty } }
+    }
+
+    /// The app sends a one-time code, so the number or account is the user's own.
+    private func prepare() async {
+        let telegram = app == "Telegram"
+        guard let code = (try? await API.shared.post(telegram ? "/auth/telegram/link-token" : "/auth/whatsapp/link-code") as Code)?.code else { return }
+        var u = URLComponents(string: telegram ? Config.telegram : Config.whatsapp)!
+        u.queryItems = [telegram ? .init(name: "start", value: code) : .init(name: "text", value: "Hi Kevin, I just signed up on metatron. Link my metatron account: \(code)")]
+        link = u.url
+    }
+
+    private func step(_ n: Int, _ title: String, done: Bool, @ViewBuilder _ action: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Group { if done { Image(systemName: "checkmark").fontWeight(.semibold).accessibilityLabel("Done") } else { Text("\(n)") } }
+                .font(.mono(13)).foregroundStyle(done ? Color.brandText : .ink).frame(width: 30, height: 30).background(done ? Color.brand.opacity(0.2) : .tint, in: .circle)
+            Text(title).font(.ui(15, "Medium")).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !done { action() }
         }
     }
-    private func fact(_ l: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline) { Text(l).foregroundStyle(Color.muted); Spacer(); Text(v).font(.ui(15, "Medium")).multilineTextAlignment(.trailing) }
+}
+
+// MARK: - "Is this you?"
+
+struct ClaimCard: View {
+    @Environment(Book.self) private var book
+    let claim: Claim
+    @State private var email = ""
+    @State private var code = ""
+    @State private var sent = false
+    @State private var busy = false
+    @State private var done = false
+    @State private var problem: String?
+
+    var body: some View {
+        Card {
+            if done { Text("\(claim.name) is yours").font(.ui(17, "SemiBold")).foregroundStyle(Color.good) } else {
+                Eyebrow("Is this you?")
+                VStack(alignment: .leading, spacing: 2) { Text(claim.name).font(.ui(17, "SemiBold")); Text(claim.domain).font(.ui(14)).foregroundStyle(Color.muted) }
+                if !claim.instant {
+                    if sent {
+                        Text("Code sent to \(email)").font(.ui(14)).foregroundStyle(Color.muted)
+                        TextField("6-digit code", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).modifier(FieldBox())
+                    } else {
+                        TextField("you@\(claim.domain)", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityLabel("Work email").modifier(FieldBox())
+                    }
+                }
+                if let problem { Text(problem).font(.ui(14)).foregroundStyle(Color.danger) }
+                HStack {
+                    Button(claim.instant ? "Claim" : sent ? "Confirm" : "Send code", action: next).buttonStyle(Pill()).disabled(busy || (!claim.instant && (sent ? code.isEmpty : !email.contains("@"))))
+                    if sent { Button("Change email") { sent = false; code = ""; problem = nil }.buttonStyle(Pill(primary: false)) }
+                    else { Button("Not me") { book.dismissClaim(claim) }.buttonStyle(Pill(primary: false)) }
+                }.disabled(busy)
+            }
+        }
+    }
+
+    private func next() {
+        busy = true; problem = nil
+        Task {
+            do {
+                if claim.instant { try await book.answer(claim, step: "") }
+                else if !sent { try await book.answer(claim, step: "/code", ["email": email]); sent = true; busy = false; return }
+                else { try await book.answer(claim, step: "/confirm", ["email": email, "code": code]) }
+                done = true
+                try? await Task.sleep(for: .seconds(1.2))
+                // Matches, intros and details from the list now belong to this account.
+                await book.load()
+            } catch { problem = error.localizedDescription }
+            busy = false
+        }
     }
 }

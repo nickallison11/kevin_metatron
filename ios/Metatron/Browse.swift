@@ -113,9 +113,6 @@ struct DetailView: View {
         if let p = store.party(id) {
             Page {
                 PartyHeader(party: p)
-                if p.fit != nil {
-                    Button(p.intro == .none ? "Introduce us" : "Open match") { store.opened = p }.buttonStyle(Pill(wide: true))
-                }
                 PartyFacts(party: p, founder: founder)
                 if !founder {
                     Card { Text("Angel Score").font(.serif(23)); ScoreRow(label: "Team", value: 84); ScoreRow(label: "Market", value: 80); ScoreRow(label: "Traction", value: 86); ScoreRow(label: "Pitch", value: 75) }

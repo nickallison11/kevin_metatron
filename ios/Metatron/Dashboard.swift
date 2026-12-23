@@ -17,7 +17,7 @@ struct DashboardView: View {
                 if !store.deals.isEmpty { deals }
                 if founder { pitch; angel; community; deckViews; share } else { profile }
             }
-            .topBar()
+            .topBar(sample: true)
         }
     }
 

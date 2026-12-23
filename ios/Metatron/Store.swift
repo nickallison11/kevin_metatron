@@ -1,7 +1,9 @@
 import SwiftUI
 
-// Sample data only: every company, person and number here is made up.
-enum Role: String, CaseIterable { case founder = "Founder", investor = "Investor" }
+enum Role: Hashable { case founder, investor, connector }
+
+// Sample data for the screens not connected to the backend yet: every
+// company, person and number here is made up.
 enum Intro { case none, incoming, requested, connected, declined, passed }
 enum AppTab: Hashable { case dashboard, browse, network, profile, kevin }
 
@@ -23,28 +25,16 @@ struct Contact: Identifiable, Hashable {
     var status: String? = nil
 }
 
-struct Message: Identifiable {
-    let id = UUID()
-    let mine: Bool
-    let text: String
-    var matchID: String? = nil
-    var via: String? = nil
-}
-
 @Observable final class Store {
-    var signedIn = false
-    var role: Role = .founder
-    var tab: AppTab = .dashboard
-    var theme = "Dark"
+    let role: Role
+    var tab: AppTab = .kevin
     var parties: [Role: [Party]] = [.founder: Sample.investors, .investor: Sample.startups]
     var contacts: [Role: [Contact]] = [.founder: Sample.investorContacts, .investor: Sample.founderContacts]
-    var chats: [Role: [Message]] = [.founder: Sample.founderChat, .investor: Sample.investorChat]
     var opened: Party?
-    var typing = false
-    var unread = true
+    init(role: Role) { self.role = role }
 
     /// The other side of the table for the current role.
-    var others: [Party] { parties[role]! }
+    var others: [Party] { parties[role] ?? [] }
     var other: String { role == .founder ? "investor" : "founder" }
     var matches: [Party] { others.filter { $0.fit != nil }.sorted { $0.fit! > $1.fit! } }
     var spotlight: [Party] { matches.filter { $0.intro == .none } }
@@ -55,21 +45,6 @@ struct Message: Identifiable {
     func set(_ id: String, _ intro: Intro) {
         guard let i = parties[role]!.firstIndex(where: { $0.id == id }) else { return }
         withAnimation { parties[role]![i].intro = intro }
-    }
-
-    func send(_ text: String) {
-        let r = role
-        chats[r]!.append(Message(mine: true, text: text))
-        typing = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
-            typing = false
-            let best = parties[r]!.filter { $0.fit != nil && $0.intro == .none }.max { $0.fit! < $1.fit! }
-            if text.lowercased().contains("match"), let best {
-                chats[r]!.append(Message(mine: false, text: "This is your strongest match right now.", matchID: best.id))
-            } else {
-                chats[r]!.append(Message(mine: false, text: "This is a mockup, so I can't answer that yet. In the real app I'd reply here with everything I know about your \(r == .founder ? "raise" : "deals")."))
-            }
-        }
     }
 }
 
@@ -100,15 +75,5 @@ enum Sample {
         Contact(name: "Naledi Khumalo", firm: "Shelfwise", sector: "Retail", place: "Durban", onMetatron: true),
         Contact(name: "Tomas Berg", firm: "Volt Harbour", sector: "Climate", place: "Gothenburg", status: "Waiting"),
         Contact(name: "Ines Costa", firm: "Medbridge", sector: "HealthTech", place: "Porto"),
-    ]
-    static let founderChat = [
-        Message(mine: false, text: "Morning Thandi. Harrow & Pine read your deck and want to meet.", via: "WhatsApp"),
-        Message(mine: true, text: "Nice. Who else should I be talking to this week?", via: "WhatsApp"),
-        Message(mine: false, text: "Tidewell Partners. They write seed cheques for payments companies and you're above their growth bar.", matchID: "i1"),
-    ]
-    static let investorChat = [
-        Message(mine: false, text: "Portside would like to meet you. They raise $1.2M for trade finance.", via: "WhatsApp"),
-        Message(mine: true, text: "Anything new in payments?", via: "WhatsApp"),
-        Message(mine: false, text: "Yes, Kariba Pay. 1,200 paying shops and growing 18% a month.", matchID: "s1"),
     ]
 }

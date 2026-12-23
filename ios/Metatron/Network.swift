@@ -32,7 +32,7 @@ struct NetworkView: View {
                     }
                 }
             }
-            .topBar()
+            .topBar(sample: true)
             .sheet(item: $opened) { ContactSheet(contact: $0).environment(store) }
             .sheet(isPresented: $adding) { AddContact().environment(store).presentationDetents([.medium]) }
         }

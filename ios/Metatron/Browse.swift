@@ -41,7 +41,7 @@ struct BrowseView: View {
                 if results.isEmpty { Text("Nothing matches those filters.").foregroundStyle(Color.muted).padding(.top, 20) }
                 content
             }
-            .topBar()
+            .topBar(sample: true)
         }
     }
 

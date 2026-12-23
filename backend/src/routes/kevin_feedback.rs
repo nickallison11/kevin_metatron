@@ -83,6 +83,16 @@ fn optional_enum(input: &Value, field: &str, allowed: &[&str]) -> Result<Option<
     }
 }
 
+/// The detail, starting with who it's about unless it already names them.
+fn with_name(name: &str, detail: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() || detail.to_lowercase().contains(&name.to_lowercase()) {
+        detail.to_string()
+    } else {
+        format!("About {name}: {detail}")
+    }
+}
+
 pub(crate) async fn record(state: &AppState, user_id: Uuid, input: &Value) -> String {
     let kind = input["kind"].as_str().unwrap_or("");
     if kind != "intro_outcome" && kind != "preference" {
@@ -111,24 +121,38 @@ pub(crate) async fn record(state: &AppState, user_id: Uuid, input: &Value) -> St
     // Kevin often has only the Match ID (that's what the intro and match
     // lists show): take it and use the other side of that match
     // (2026-12-17: a founder's reason for passing on an intro was lost).
+    // A match who isn't a metatron member has no account to point at: it's
+    // saved without one, with their name in the detail.
+    let mut outside = None;
     let about = match about {
-        Some(id) => Some(
-            sqlx::query_scalar::<_, Uuid>(
-                "SELECT CASE WHEN for_user_id = $2 THEN matched_user_id ELSE for_user_id END
+        Some(id) => {
+            let found = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
+                "SELECT CASE WHEN for_user_id = $2 THEN matched_user_id ELSE for_user_id END, display_name
                    FROM kevin_matches
-                  WHERE id = $1 AND (for_user_id = $2 OR matched_user_id = $2) AND matched_user_id IS NOT NULL",
+                  WHERE id = $1 AND (for_user_id = $2 OR matched_user_id = $2)",
             )
             .bind(id)
             .bind(user_id)
             .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(id),
-        ),
+            .await;
+            match found {
+                Ok(Some((Some(other), _))) => Some(other),
+                Ok(Some((None, name))) => {
+                    outside = Some(name.unwrap_or_default());
+                    None
+                }
+                Ok(None) => Some(id),
+                Err(e) => {
+                    tracing::error!("record_feedback match lookup failed: {e}");
+                    return "Not saved: database error.".to_string();
+                }
+            }
+        }
         None => None,
     };
-    if kind == "intro_outcome" && about.is_none() {
+    let named = outside.as_deref().map(|name| with_name(name, detail));
+    let detail = named.as_deref().unwrap_or(detail);
+    if kind == "intro_outcome" && about.is_none() && outside.is_none() {
         return "Not saved: intro_outcome needs about_user_id. Call lookup_match to find it.".to_string();
     }
     if let Some(other) = about {
@@ -337,10 +361,14 @@ pub(crate) async fn matching_section(state: &AppState, user_id: Uuid) -> String 
     for (kind, about, outcome, reason, detail) in rows {
         if kind == "preference" {
             prefs.push(format!("- {detail}"));
-        } else if let Some(name) = about {
+        } else {
             let tags: Vec<String> = [outcome, reason].into_iter().flatten().collect();
             let tags = if tags.is_empty() { String::new() } else { format!(" ({})", tags.join(", ")) };
-            intros.push(format!("- {name}{tags}: {detail}"));
+            // No account behind it (not a member): the detail names them.
+            intros.push(match about {
+                Some(name) => format!("- {name}{tags}: {detail}"),
+                None => format!("- {detail}{tags}"),
+            });
         }
     }
 
@@ -391,4 +419,16 @@ pub(crate) async fn asked_recently(state: &AppState, user_id: Uuid, question: &s
     .fetch_one(&state.db)
     .await
     .unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_name;
+
+    #[test]
+    fn names_who_it_is_about() {
+        assert_eq!(with_name("Valor", "Too late for us"), "About Valor: Too late for us");
+        assert_eq!(with_name("Valor", "Passed on valor (from the match page)."), "Passed on valor (from the match page).");
+        assert_eq!(with_name(" ", "Too late for us"), "Too late for us");
+    }
 }

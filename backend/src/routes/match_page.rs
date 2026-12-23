@@ -581,7 +581,8 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
             "detail": detail,
             "outcome": "passed",
             "reason": code,
-            "about_user_id": if side == Side::Owner { m.matched_user_id.map(|u| u.to_string()) } else { Some(m.for_user_id.to_string()) },
+            // record() finds the other side, also when they aren't a member.
+            "about_user_id": match_id.to_string(),
         })
     };
 
@@ -602,7 +603,10 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
                 .await
                 .map_err(internal)?;
             let name = clean(&m.display_name).unwrap_or_else(|| "this match".into());
-            crate::routes::kevin_feedback::record(&state, s.v, &note(&format!("Passed on {name}"))).await;
+            let saved = crate::routes::kevin_feedback::record(&state, s.v, &note(&format!("Passed on {name}"))).await;
+            if saved != "Saved." {
+                tracing::warn!("match page: pass reason for {match_id}: {saved}");
+            }
             Ok(json!({ "status": "passed" }))
         }
         (Side::Recipient, "accept" | "decline") => {

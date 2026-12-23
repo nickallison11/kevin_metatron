@@ -33,10 +33,12 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -82,6 +84,7 @@ data class Me(
     val connected get() = channelConnectedAt != null && (telegramId.filled ?: whatsappNumber.filled) != null
     val kind get() = when (role) { "INVESTOR" -> Role.Investor; "STARTUP" -> Role.Founder; else -> Role.Connector }
     val name get() = listOfNotNull(firstName, lastName).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { email }
+    val paid get() = isBasic || isPro
     val plan get() = if (isPro) "Pro" else if (isBasic) "Basic" else "Free"
 }
 
@@ -136,6 +139,15 @@ class Api(private val vault: Vault, private val scope: CoroutineScope) {
     /** A POST whose answer doesn't matter. */
     suspend fun run(path: String, body: Map<String, String>? = null) = authed("POST", path, body?.let(::json) ?: ByteArray(0).toRequestBody())
 
+    /** Any other request with a JSON body. */
+    suspend fun send(method: String, path: String, body: JsonElement? = null) =
+        authed(method, path, body?.toString()?.toRequestBody(JSON) ?: if (method == "DELETE") null else ByteArray(0).toRequestBody())
+    suspend inline fun <reified T> ask(method: String, path: String, body: JsonElement? = null): T = read(send(method, path, body))
+
+    /** Sends a file. Kevin may read it before the answer comes. */
+    suspend fun upload(path: String, name: String, file: RequestBody) =
+        authed("POST", path, MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, file).build(), timeout = 300)
+
     fun json(body: Map<String, String>): RequestBody = format.encodeToString(body).toRequestBody(JSON)
 
     inline fun <reified T> read(text: String): T = try {
@@ -144,14 +156,14 @@ class Api(private val vault: Vault, private val scope: CoroutineScope) {
         throw ApiError(500, "metatron sent something this app can't read. Please update the app.")
     }
 
-    suspend fun authed(method: String, path: String, body: RequestBody?): String {
+    suspend fun authed(method: String, path: String, body: RequestBody?, timeout: Long? = null): String {
         val token = access ?: refresh()
         try {
-            return raw(method, path, body, token)
+            return raw(method, path, body, token, timeout)
         } catch (e: ApiError) {
             if (e.status != 401) throw e
             if (access == token) access = null
-            return raw(method, path, body, access ?: refresh())
+            return raw(method, path, body, access ?: refresh(), timeout)
         }
     }
 
@@ -202,7 +214,7 @@ class Api(private val vault: Vault, private val scope: CoroutineScope) {
     private suspend fun raw(method: String, path: String, body: RequestBody?, token: String?, timeout: Long? = null): String {
         val request = Request.Builder().url(BuildConfig.API + path).method(method, body)
         if (token != null) request.header("Authorization", "Bearer $token")
-        val client = if (timeout == null) http else http.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build()
+        val client = if (timeout == null) http else http.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS).build()
         val (status, text) = try {
             client.newCall(request.build()).answer()
         } catch (e: IOException) {
@@ -296,3 +308,5 @@ class Vault(context: Context) {
         const val MODE = "AES/GCM/NoPadding"
     }
 }
+
+fun jsonOf(vararg fields: Pair<String, String?>) = kotlinx.serialization.json.JsonObject(fields.associate { (k, v) -> k to kotlinx.serialization.json.JsonPrimitive(v) })

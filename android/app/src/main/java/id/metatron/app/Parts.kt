@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -75,8 +76,8 @@ fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = true, e
 
 /** A text button with a full-size touch area. */
 @Composable
-fun Quiet(text: String, modifier: Modifier = Modifier, color: Color = palette.brandText, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Kind.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp), Alignment.Center) {
+fun Quiet(text: String, modifier: Modifier = Modifier, color: Color = palette.brandText, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled, role = Kind.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp), Alignment.Center) {
         Text(text, color = color, style = ui(15, 500))
     }
 }
@@ -92,13 +93,17 @@ fun Entry(
     modifier: Modifier = Modifier,
     hint: String = "",
     maxLines: Int = 1,
+    minLines: Int = 1,
+    only: InputTransformation? = null,
     keys: KeyboardOptions = KeyboardOptions.Default,
     onKey: KeyboardActionHandler? = null,
+    /** Off when the box is drawn around it. */
+    boxed: Boolean = true,
 ) = BasicTextField(
-    state, modifier.semantics { contentDescription = label },
+    state, modifier.semantics { contentDescription = label }, inputTransformation = only,
     textStyle = ui(16).copy(color = palette.ink), cursorBrush = SolidColor(palette.brandText), keyboardOptions = keys, onKeyboardAction = onKey,
-    lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
-    decorator = { FieldBox(if (state.text.isEmpty()) hint else "", it) },
+    lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minLines, maxLines),
+    decorator = { FieldBox(if (state.text.isEmpty()) hint else "", boxed, it) },
 )
 
 @Composable
@@ -107,17 +112,17 @@ fun PasswordEntry(state: TextFieldState, label: String, modifier: Modifier = Mod
         state, modifier.semantics { contentDescription = label },
         textStyle = ui(16).copy(color = palette.ink), cursorBrush = SolidColor(palette.brandText),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ime), onKeyboardAction = onKey,
-        decorator = { FieldBox("", it) },
+        decorator = { FieldBox("", field = it) },
     )
 
 @Composable
-private fun FieldBox(hint: String, field: @Composable () -> Unit) {
+private fun FieldBox(hint: String, boxed: Boolean = true, field: @Composable () -> Unit) {
     val p = palette
     val shape = RoundedCornerShape(12.dp)
     Box(
-        Modifier.fillMaxWidth().background(p.card, shape).border(1.dp, p.line, shape)
+        (if (boxed) Modifier.background(p.card, shape).border(1.dp, p.line, shape) else Modifier).fillMaxWidth()
             .defaultMinSize(minHeight = 50.dp).padding(horizontal = 14.dp, vertical = 13.dp),
-        Alignment.CenterStart,
+        Alignment.TopStart,
     ) {
         if (hint.isNotEmpty()) Text(hint, Modifier.clearAndSetSemantics {}, color = p.muted)
         field()

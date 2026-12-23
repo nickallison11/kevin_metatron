@@ -13,13 +13,13 @@ import kotlinx.serialization.UseSerializers
 /** One of Kevin's matches (GET /kevin-matches). */
 @Serializable
 data class Pick(
-    val id: String, val score: Int, val reasoning: String? = null,
+    val id: String, val matchedUserId: String? = null, val score: Int, val oneLiner: String? = null, val reasoning: String? = null,
     val firmName: String? = null, val companyName: String? = null, val stage: String? = null, val sector: String? = null,
     val country: String? = null, val logoUrl: String? = null,
     val generatedAt: Instant, val firstMatchedAt: Instant? = null, val introRequestedAt: Instant? = null,
-    val angelScore: Int? = null, val investorScore: Score? = null,
+    val introAcceptedAt: Instant? = null, val introPassedAt: Instant? = null,
+    val angelScore: Int? = null, val investorScore: InvestorScore? = null,
 ) {
-    @Serializable data class Score(val score: Int)
     val name get() = firmName.filled ?: companyName.filled ?: "Match"
     val isNew get() = (firstMatchedAt ?: generatedAt) > daysAgo(7)
     val tags get() = listOfNotNull(sector.filled?.firstOfList, stage.filled?.firstOfList?.stageName, country.filled?.firstOfList?.placeName)
@@ -28,7 +28,7 @@ data class Pick(
 /** Someone asked to meet the user (GET /kevin-matches/received-intros). */
 @Serializable
 data class IntroRequest(
-    val id: String, val score: Int,
+    val id: String, val forUserId: String, val score: Int,
     val firmName: String? = null, val companyName: String? = null, val oneLiner: String? = null, val stage: String? = null,
     val sector: String? = null, val country: String? = null, val logoUrl: String? = null, val angelScore: Int? = null,
     val introRequestedAt: Instant, val introAcceptedAt: Instant? = null, val introPassedAt: Instant? = null,
@@ -105,7 +105,11 @@ fun matchIn(url: String): String? {
 
 // The user's own profile, as the dashboard needs it.
 
-@Serializable data class StartupProfile(val companyName: String? = null, val pitchDeckUrl: String? = null)
+@Serializable
+data class StartupProfile(
+    val companyName: String? = null, val legalName: String? = null, val oneLiner: String? = null, val stage: String? = null, val sector: String? = null,
+    val country: String? = null, val website: String? = null, val pitchDeckUrl: String? = null, val deckPublic: Boolean? = null,
+)
 @Serializable data class Member(val name: String? = null, val role: String? = null, val linkedin: String? = null)
 
 @Serializable
@@ -114,16 +118,23 @@ data class Pitch(
     val businessModel: String? = null, val traction: String? = null, val fundingAsk: String? = null, val incorporationCountry: String? = null,
     val useOfFunds: String? = null, val teamMembers: List<Member>? = null,
 ) {
+    /** One text of the pitch. `key` is the server's name for it. */
+    class Text(val label: String, val key: String, val short: Boolean = false, val get: (Pitch) -> String?)
+    class Section(val key: String, val label: String, vararg val texts: Text) {
+        fun done(p: Pitch) = if (texts.isEmpty()) p.team.isNotEmpty() else texts.all { it.get(p).filled != null }
+    }
+    val team get() = teamMembers.orEmpty().filter { it.name.filled != null }
+
     companion object {
         /** The website's pitch sections, in page order (lib/pitchSections.ts). */
-        val sections: List<Pair<String, (Pitch) -> Boolean>> = listOf(
-            "Overview" to { it.description.filled != null },
-            "Problem & solution" to { it.problem.filled != null && it.solution.filled != null },
-            "Market & model" to { it.marketSize.filled != null && it.businessModel.filled != null },
-            "Traction" to { it.traction.filled != null },
-            "The raise" to { it.fundingAsk.filled != null && it.incorporationCountry.filled != null },
-            "Use of funds" to { it.useOfFunds.filled != null },
-            "Team" to { p -> p.teamMembers.orEmpty().any { it.name.filled != null } },
+        val sections = listOf(
+            Section("overview", "Overview", Text("What does the company do?", "description") { it.description }),
+            Section("problem", "Problem & solution", Text("The problem", "problem") { it.problem }, Text("Our solution", "solution") { it.solution }),
+            Section("market", "Market & model", Text("Market size", "market_size") { it.marketSize }, Text("Business model", "business_model") { it.businessModel }),
+            Section("traction", "Traction", Text("What have you achieved so far?", "traction") { it.traction }),
+            Section("raise", "The raise", Text("Raising", "funding_ask", true) { it.fundingAsk }, Text("Incorporated in", "incorporation_country", true) { it.incorporationCountry }),
+            Section("funds", "Use of funds", Text("Where will the money go?", "use_of_funds") { it.useOfFunds }),
+            Section("team", "Team"),
         )
     }
 }
@@ -132,10 +143,35 @@ data class Pitch(
 data class InvestorProfile(
     val firmName: String? = null, val investmentThesis: String? = null, val bio: String? = null, val country: String? = null,
     val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
+    val website: String? = null, val linkedinUrl: String? = null, val passMessageTemplate: String? = null, val isAccredited: Boolean? = null,
+    val teamMembers: List<Member>? = null,
+    /** Worked out by the server. */
+    val investorScore: InvestorScore? = null,
 ) {
     val thesis get() = investmentThesis.filled ?: bio.filled
     val focused get() = !sectors.isNullOrEmpty() && !stages.isNullOrEmpty()
 }
+
+@Serializable
+data class InvestorScore(val score: Int, val parts: List<Part>? = null) {
+    @Serializable data class Part(val id: String, val label: String, val points: Int, val done: Boolean)
+}
+
+/** The founder's links, deck cover and score (GET /founder-extras). */
+@Serializable
+data class FounderExtras(
+    val founderName: String? = null, val founderLinkedin: String? = null, val companyLinkedin: String? = null, val companyX: String? = null,
+    val companyGithub: String? = null, val deckCoverUrl: String? = null, val missing: List<Boost>, val deckPages: Int? = null,
+    val angelScore: Int? = null, val deckUploadedAt: Instant? = null,
+) {
+    @Serializable data class Boost(val id: String, val points: Int)
+    fun value(id: String) = when (id) {
+        "name" -> founderName; "linkedin" -> founderLinkedin; "company_linkedin" -> companyLinkedin; "x" -> companyX; else -> companyGithub
+    }.filled
+}
+
+/** An investor who wants to see a hidden deck. */
+@Serializable data class DeckRequest(val id: String, val status: String, val message: String? = null, val name: String? = null, val firm: String? = null)
 
 @Serializable data class LogoUrls(val logoUrl: String? = null, val iconUrl: String? = null)
 

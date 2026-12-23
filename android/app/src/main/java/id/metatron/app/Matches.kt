@@ -218,7 +218,9 @@ private fun Bottom(m: MatchPage, problem: String?, busy: Boolean, ask: () -> Uni
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MatchesScreen(book: Book, close: () -> Unit) {
+fun MatchesScreen(book: Book) {
+    val here = LocalShown.current
+    val close = { book.nav.close(here) }
     BackHandler(onBack = close)
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }

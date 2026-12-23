@@ -69,34 +69,21 @@ import kotlinx.coroutines.launch
 
 /** Runs while the screen is in front, and again each time the user comes back to it. */
 @Composable
-private fun WhileShown(key: Any?, work: suspend () -> Unit) {
+fun WhileShown(key: Any?, work: suspend () -> Unit) {
     val owner = LocalLifecycleOwner.current
     val now by rememberUpdatedState(work)
     LaunchedEffect(key) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { now() } }
 }
 
-/** The profile is on the website until the app has its own. */
-private fun Context.openProfile(book: Book) = showPage(BuildConfig.WEB + if (book.founder) "/startup/profile" else "/investor/profile")
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(me: Me, book: Book, session: Session) {
-    var all by rememberSaveable { mutableStateOf(false) }
     WhileShown(book) { book.loadIfOld() }
-    if (all) return MatchesScreen(book) { all = false }
-
-    val scope = rememberCoroutineScope()
-    var pulling by remember { mutableStateOf(false) }
     val at = rememberScrollState()
-    Column(Modifier.fillMaxSize().background(palette.bg).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        TopBar()
-        PullToRefreshBox(pulling, { pulling = true; scope.launch { try { book.load() } finally { pulling = false } } }, Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
-            val problem = book.problem
-            if (book.loaded) Column(
-                Modifier.fillMaxSize().verticalScroll(at).padding(top = 8.dp, bottom = 28.dp), Arrangement.spacedBy(16.dp),
-            ) { Content(me, book, session) { all = true } }
-            else Box(Modifier.fillMaxSize(), Alignment.Center) { if (problem != null) Problem(problem) { scope.launch { book.load() } } else Loader() }
-        }
+    TabFrame({ book.load() }) {
+        if (book.loaded) Column(
+            Modifier.fillMaxSize().verticalScroll(at).padding(top = 8.dp, bottom = 28.dp), Arrangement.spacedBy(16.dp),
+        ) { Content(me, book, session) { book.nav.open(Page.Matches) } }
+        else Waiting(book.problem) { book.load() }
     }
 }
 
@@ -129,8 +116,8 @@ private fun Content(me: Me, book: Book, session: Session, seeAll: () -> Unit) {
         if (first == null) Text("Your pitch is complete. Reach out to your top matches.", style = serif(27))
         else {
             val upload = book.pitch == null && !book.hasDeck
-            Text(if (upload) "Upload your pitch deck" else "Add your ${first.lowercase()}", style = serif(27))
-            Pill(if (upload) "Open profile" else "Add it") { context.openProfile(book) }
+            Text(if (upload) "Upload your pitch deck" else "Add your ${first.label.lowercase()}", style = serif(27))
+            Pill(if (upload) "Open profile" else "Add it") { if (upload) book.nav.profile() else book.nav.edit(Part.PitchSection(first.key)) }
         }
     }
     Spotlight(book, seeAll)
@@ -142,7 +129,9 @@ private fun Content(me: Me, book: Book, session: Session, seeAll: () -> Unit) {
             "logo" to (book.logo?.logoUrl.filled != null), "firm name" to (i?.firmName.filled != null), "thesis" to (i?.thesis != null),
             "stages and sectors" to (i?.focused == true), "cheque size" to (i?.ticketSizeMin != null || i?.ticketSizeMax != null), "country" to (i?.country.filled != null),
         ).filter { !it.second }.map { it.first }
-        if (missing.isNotEmpty()) Box(side) { ProgressCard("Profile", 6 - missing.size, 6, missing.first()) { context.openProfile(book) } }
+        if (missing.isNotEmpty()) Box(side) { ProgressCard("Profile", 6 - missing.size, 6, missing.first()) {
+            when (missing.first()) { "logo" -> book.nav.profile(); "firm name" -> book.nav.edit(Part.Firm); "thesis" -> book.nav.edit(Part.Thesis); else -> book.nav.edit(Part.Focus) }
+        } }
     }
 }
 
@@ -256,7 +245,9 @@ private fun FounderCards(me: Me, book: Book) {
     val context = LocalContext.current
     val side = Modifier.padding(horizontal = 18.dp)
     val total = Pitch.sections.size
-    Box(side) { ProgressCard("Your pitch", total - book.missing.size, total, book.missing.firstOrNull()?.lowercase()) { context.openProfile(book) } }
+    Box(side) { ProgressCard("Your pitch", total - book.missing.size, total, book.missing.firstOrNull()?.label?.lowercase()) {
+        book.missing.firstOrNull()?.let { book.nav.edit(Part.PitchSection(it.key)) }
+    } }
     Box(side) { AngelCard(book) }
     book.community?.let { Box(side) { CommunityCard(it, book.reviews) } }
     Card(side) {
@@ -267,7 +258,7 @@ private fun FounderCards(me: Me, book: Book) {
         }
         if (book.deckViews.isEmpty()) {
             Muted(if (book.hasDeck) "No deck views yet." else "Add your deck to see who opens it.", size = 15)
-            if (!book.hasDeck) Pill("Add your deck", primary = false) { context.openProfile(book) }
+            if (!book.hasDeck) Pill("Add your deck", primary = false) { book.nav.profile() }
         }
         book.deckViews.take(5).forEach { v ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -309,7 +300,7 @@ private fun AngelCard(book: Book) = Card {
         if (weakest == null) Muted("The breakdown is part of Basic and Pro.")
         else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted("${weakest.first} is holding you back.", Modifier.weight(1f)); Quiet("Improve it") { context.openProfile(book) }
+                Muted("${weakest.first} is holding you back.", Modifier.weight(1f)); Quiet("Improve it") { book.nav.profile() }
             }
             a.reasoning.filled?.let {
                 Muted(it, maxLines = if (more) Int.MAX_VALUE else 3)
@@ -370,7 +361,7 @@ private fun GetStarted(me: Me, ready: Boolean, book: Book, session: Session, see
         }
         HorizontalDivider(color = p.line)
         Step(2, if (investor) "Set your investment thesis" else if (me.isBasic || me.isPro) "Upload your pitch deck" else "Fill in your pitch", ready) {
-            Pill("Open", primary = false) { context.openProfile(book) }
+            Pill("Open", primary = false) { book.nav.profile() }
         }
         HorizontalDivider(color = p.line)
         Step(3, if (investor) "See your first founders" else "See your first investor matches", false) {

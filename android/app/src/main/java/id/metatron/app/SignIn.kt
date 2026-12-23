@@ -118,7 +118,3 @@ fun SignInScreen(session: Session) {
         }
     }
 }
-
-@Composable
-private fun Labeled(label: String, content: @Composable () -> Unit) =
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(label, style = ui(14, 500)); content() }

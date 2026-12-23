@@ -29,6 +29,7 @@ val String.capital get() = replaceFirstChar { it.uppercase(Locale.UK) }
 val String.stageName: String
     get() = when {
         this != lowercase() -> this
+        '_' in this -> replace('_', '-').stageName
         startsWith("pre-series-") -> "Pre-Series " + drop(11).uppercase()
         startsWith("series-") -> "Series " + drop(7).uppercase()
         else -> capital
@@ -50,3 +51,24 @@ val Instant.ago: String
         return if (days <= 0) "today" else if (days == 1L) "yesterday" else if (days < 30) "$days days ago" else short.format(day)
     }
 fun daysAgo(n: Long): Instant = Instant.now().minus(n, ChronoUnit.DAYS)
+
+/** "Fintech, Payments" -> ["Fintech", "Payments"]. */
+val String?.parts get() = orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+val String.sectorName get() = if (this != lowercase()) this else Options.sectors.firstOrNull { it.equals(this, ignoreCase = true) } ?: capital
+
+/** $250k, $1.5M. */
+fun money(n: Long) = when {
+    n >= 1_000_000 -> if (n % 1_000_000 == 0L) "$${n / 1_000_000}M" else "$${(n / 1e6).oneDecimal}M"
+    n >= 1000 -> "$${n / 1000}k"
+    else -> "$$n"
+}
+fun chequeSize(min: Long?, max: Long?) = when {
+    min != null && max != null -> if (min == max) money(min) else "${money(min)} – ${money(max)}"
+    min != null -> "From ${money(min)}"
+    max != null -> "Up to ${money(max)}"
+    else -> null
+}
+
+/** Every word typed appears somewhere. */
+fun String.foundIn(vararg texts: String?) = split(" ").filter { it.isNotBlank() }.all { w -> texts.any { it?.contains(w, ignoreCase = true) == true } }

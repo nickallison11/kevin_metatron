@@ -10,11 +10,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.RequestBody
 
 /** Matches, intros and the dashboard's numbers for the signed-in user. */
-class Book(me: Me, val api: Api, private val session: Session, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
+class Book(me: Me, val api: Api, val session: Session, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     val role = me.kind
     private val myId = me.id
     val founder get() = role == Role.Founder
@@ -28,6 +33,8 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     var pitch by mutableStateOf<Pitch?>(null); private set
     var investor by mutableStateOf<InvestorProfile?>(null); private set
     var logo by mutableStateOf<LogoUrls?>(null); private set
+    var extras by mutableStateOf<FounderExtras?>(null); private set
+    var deckRequests by mutableStateOf<List<DeckRequest>>(emptyList()); private set
     var angel by mutableStateOf<AngelScore?>(null); private set
     var scoring by mutableStateOf(false); private set
     var community by mutableStateOf<CommunityScore?>(null); private set
@@ -38,6 +45,13 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     var loaded by mutableStateOf(false); private set
     var problem by mutableStateOf<String?>(null); private set
 
+    val nav = Nav(scope)
+    val directory = Directory(this, prefs)
+    val network = Network(this, scope)
+    /** Changing the deck and logo goes on when the user looks at another screen. */
+    val deckWork = Work(scope)
+    val logoWork = Work(scope)
+
     /** The match page shown over the app. */
     var opened by mutableStateOf<String?>(null)
 
@@ -47,7 +61,7 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     val openPicks get() = picks.orEmpty().filter { it.introRequestedAt == null }
     val newThisWeek get() = picks.orEmpty().count { it.isNew }
     val hasDeck get() = startup?.pitchDeckUrl.filled != null
-    val missing get() = Pitch.sections.filter { (_, done) -> pitch?.let(done) != true }.map { it.first }
+    val missing get() = Pitch.sections.filter { s -> pitch?.let(s::done) != true }
 
     /** Runs a request; a sign-in that no longer works goes to the sign-in screen. */
     suspend fun <T> request(work: suspend () -> T): T = try {
@@ -60,7 +74,9 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     suspend fun loadIfOld() { if (loadedAt < Instant.now().minusSeconds(60)) load() }
 
     /** One load at a time. It finishes even when the screen that asked goes away. */
-    suspend fun load() {
+    suspend fun load(fresh: Boolean = false) {
+        // Something just changed: an answer already on its way may be too old.
+        if (fresh) loading?.join()
         val now = loading?.takeIf { it.isActive } ?: scope.launch { reload() }.also { loading = it }
         now.join()
     }
@@ -104,6 +120,8 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
         fetch<List<Review>>("/ratings/mine") { reviews = it }
         fetch<List<DeckView>>("/deck-views/mine") { deckViews = it }
         fetch<LogoUrls>("/uploads/logo") { logo = it }
+        fetch<FounderExtras>("/founder-extras") { extras = it }
+        fetch<List<DeckRequest>>("/deck-requests") { r -> deckRequests = r.filter { it.status == "pending" } }
     }
 
     @Serializable private data class Rating(val investorUserId: String, val reviewCount: Int, val avgStars: Double? = null)
@@ -152,6 +170,77 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
 
     suspend fun answer(c: Claim, step: String, body: Map<String, String>? = null) { request { api.run("/firm-claim/${c.id}$step", body) } }
     fun dismiss(c: Claim) { prefs.edit().putBoolean("claim-${c.id}", true).apply(); claim = null }
+
+    // Changing the profile
+
+    /**
+     * Changes some fields of the saved profile. Starts from the newest copy, so
+     * anything changed on the website or by Kevin meanwhile is kept.
+     */
+    suspend fun save(change: Map<String, JsonElement>) {
+        val path = if (founder) "/profile" else "/investor-profile"
+        request {
+            val saved = api.get<JsonObject?>(path).orEmpty() - "investor_score"
+            api.send("PUT", path, JsonObject(saved + change))
+            if (founder) startup = api.get(path) else investor = api.get(path)
+        }
+        changed()
+    }
+
+    suspend fun savePitch(change: Map<String, JsonElement>) {
+        val id = pitch?.id
+        pitch = request {
+            if (id != null) api.ask("PUT", "/pitches/$id", JsonObject(change))
+            else api.ask("POST", "/pitches", JsonObject(change + ("title" to JsonPrimitive(startup?.companyName.filled ?: "My startup"))))
+        }
+        changed()
+    }
+
+    suspend fun saveLink(field: String, value: String) {
+        extras = request { api.ask("PATCH", "/founder-extras", jsonOf("field" to field, "value" to value)) }
+        changed()
+    }
+
+    /** The dashboard's scores and matches build on the profile. */
+    private fun changed() { loadedAt = Instant.EPOCH }
+
+    suspend fun showDeck(on: Boolean) {
+        val before = startup
+        startup = before?.copy(deckPublic = on)
+        try { request { api.send("PUT", "/uploads/pitch-deck/visibility", JsonObject(mapOf("public" to JsonPrimitive(on)))) } }
+        catch (e: ApiError) { startup = startup?.copy(deckPublic = before?.deckPublic); throw e }
+    }
+
+    suspend fun answer(r: DeckRequest, share: Boolean) {
+        request { api.run("/deck-requests/${r.id}/${if (share) "approve" else "decline"}") }
+        deckRequests = deckRequests.filter { it.id != r.id }
+    }
+
+    @Serializable private data class Read(val extractionError: String? = null)
+    private fun check(answer: String) {
+        if (api.read<Read>(answer).extractionError != null)
+            throw ApiError(422, "Your deck is saved, but Kevin couldn't read it. Try again, or fill in your pitch yourself.")
+    }
+
+    suspend fun uploadDeck(name: String, file: RequestBody) {
+        val answer = request { api.upload("/uploads/pitch-deck", name, file) }
+        try { request { api.run("/uploads/pitch-deck/cover") } } catch (_: ApiError) {}
+        load(fresh = true)
+        check(answer)
+    }
+    suspend fun fillFromDeck() { val answer = request { api.run("/uploads/pitch-deck/reimport") }; load(fresh = true); check(answer) }
+    suspend fun removeDeck() { request { api.send("DELETE", "/uploads/pitch-deck") }; load(fresh = true) }
+
+    suspend fun uploadLogo(file: RequestBody) { request { api.upload("/uploads/logo", "logo.png", file) }; reloadLogo() }
+    suspend fun logoFromWebsite() { request { api.run("/uploads/logo/from-website") }; reloadLogo() }
+    private suspend fun reloadLogo() { logo = request { api.get<LogoUrls?>("/uploads/logo") } }
+    /** The server looks for a logo on a new website. */
+    fun logoSoon() { if (logo?.logoUrl.filled == null) scope.launch { delay(6000); try { reloadLogo() } catch (_: ApiError) {} } }
+
+    /** Kevin reads a website; nothing is saved. */
+    suspend inline fun <reified T> fromWebsite(site: String): T =
+        request { api.post<Found<T>>(if (founder) "/profile/website-fill" else "/investor-profile/website-fill", mapOf("website" to site)).found }
+    @Serializable class Found<T>(val found: T)
 
     @Serializable private data class Code(val code: String)
 

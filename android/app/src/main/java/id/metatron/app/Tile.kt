@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -47,15 +49,15 @@ private object Logos {
     fun cached(url: String): Logo? = known[url]
 
     /** Goes on when the tile scrolls away, so it's there when it comes back. */
-    suspend fun load(url: String): Logo? = known[url] ?: loading.getOrPut(url) {
+    suspend fun load(url: String, side: Int = 240): Logo? = known[url] ?: loading.getOrPut(url) {
         scope.async {
-            val logo = async(Dispatchers.IO) { fetch(url) }.await()
+            val logo = async(Dispatchers.IO) { fetch(url, side) }.await()
             loading.remove(url)
             logo?.also { known.put(url, it) }
         }
     }.await()
 
-    private fun fetch(url: String): Logo? {
+    private fun fetch(url: String, side: Int): Logo? {
         val bytes = try {
             http.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 if (!r.isSuccessful || r.body.contentLength() > LARGEST) return null
@@ -65,13 +67,13 @@ private object Logos {
                 source.buffer.readByteArray()
             }
         } catch (_: IOException) { return null } catch (_: IllegalArgumentException) { return null }
-        // Tiles are at most 60 dp: keep a small copy.
+        // Tiles are at most 64 dp: keep a small copy.
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
         val longest = maxOf(o.outWidth, o.outHeight)
         if (longest <= 0) return null
         o.inJustDecodeBounds = false
-        o.inSampleSize = (longest / 240).coerceAtLeast(1).takeHighestOneBit()
+        o.inSampleSize = (longest / side).coerceAtLeast(1).takeHighestOneBit()
         val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o) ?: return null
         return Logo(image, isLight(image))
     }
@@ -108,4 +110,16 @@ fun Tile(name: String, url: String?, size: Dp = 44.dp, fill: Color = palette.fea
             Text(name.take(1).uppercase(), color = palette.steel, style = serif((size.value * 0.5f).toInt()))
         }
     }
+}
+
+/** A wide picture, such as a deck's first page. Nothing when it can't be loaded. */
+@Composable
+fun Picture(url: String) {
+    var image by remember(url) { mutableStateOf(Logos.cached(url)) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) { if (image == null) { image = Logos.load(url, 1000); failed = image == null } }
+    val shown = image
+    val shape = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clearAndSetSemantics {}
+    if (shown != null) Image(remember(shown) { shown.image.asImageBitmap() }, null, shape, contentScale = ContentScale.FillWidth)
+    else if (!failed) Box(shape.aspectRatio(16 / 9f).background(palette.tint))
 }

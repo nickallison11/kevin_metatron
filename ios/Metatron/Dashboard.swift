@@ -103,8 +103,9 @@ struct DashboardView: View {
         Card(fill: .feature) {
             Eyebrow("Next step from Kevin", color: .steel)
             if let first = book.missing.first {
-                Text(book.pitch == nil ? "Upload your pitch deck" : "Add your \(first.label.lowercased())").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
-                Button(book.pitch == nil ? "Open profile" : "Add it") { if book.pitch == nil { store.tab = .profile } else { store.edit(.pitch(first.key)) } }.buttonStyle(Pill())
+                let upload = book.pitch == nil && !book.hasDeck
+                Text(upload ? "Upload your pitch deck" : "Add your \(first.label.lowercased())").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
+                Button(upload ? "Open profile" : "Add it") { if upload { store.tab = .profile } else { store.edit(.pitch(first.key)) } }.buttonStyle(Pill())
             } else {
                 Text("Your pitch is complete. Reach out to your top matches.").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
             }

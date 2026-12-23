@@ -9,6 +9,7 @@ struct DeckCard: View {
     @State private var removing = false
     @State private var busy: String?
     @State private var problem: String?
+    @State private var unread = false
     @State private var open: WebPage?
     private static let types = [UTType.pdf] + ["pptx", "ppt"].compactMap { UTType(filenameExtension: $0) }
     private var paid: Bool { session.me?.isBasic == true || session.me?.isPro == true }
@@ -17,7 +18,7 @@ struct DeckCard: View {
         Card {
             HStack {
                 Text("Pitch deck").font(.serif(23)); Spacer()
-                if book.hasDeck, busy == nil, book.missing.count < Pitch.sections.count { Chip("Read by Kevin", color: .brandText) }
+                if book.hasDeck, busy == nil, !unread, book.missing.count < Pitch.sections.count { Chip("Read by Kevin", color: .brandText) }
                 if book.hasDeck, busy == nil {
                     Menu {
                         Button("Replace", systemImage: "arrow.up.doc") { choosing = true }
@@ -77,9 +78,9 @@ struct DeckCard: View {
     }
 
     private func run(_ label: String, _ work: @escaping () async throws -> String?) {
-        busy = label; problem = nil
+        busy = label; problem = nil; unread = false
         Task {
-            do { if try await work() != nil { problem = "Your deck is saved, but Kevin couldn't read it. Try again, or fill in your pitch yourself." } }
+            do { if try await work() != nil { unread = true; problem = "Your deck is saved, but Kevin couldn't read it. Try again, or fill in your pitch yourself." } }
             catch { problem = error.localizedDescription }
             busy = nil
         }

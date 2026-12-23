@@ -149,14 +149,16 @@ struct Choices: View {
     let options: [String]
     @Binding var chosen: [String]
     var one = false
+    /// "fintech" and "Fintech" are one choice.
+    private func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
     var body: some View {
         Labeled(label: label) {
             // Older choices that aren't in today's list can still be removed.
             Flow(gap: 8) {
-                ForEach(options + chosen.filter { !options.contains($0) }, id: \.self) { o in
-                    let on = chosen.contains(o)
+                ForEach(options + chosen.filter { c in !options.contains { same($0, c) } }, id: \.self) { o in
+                    let on = chosen.contains { same($0, o) }
                     Button {
-                        if on { chosen.removeAll { $0 == o } } else if one { chosen = [o] } else { chosen.append(o) }
+                        if on { chosen.removeAll { same($0, o) } } else if one { chosen = [o] } else { chosen.append(o) }
                     } label: { FilterPill(text: o.stageName, on: on) }
                     .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }

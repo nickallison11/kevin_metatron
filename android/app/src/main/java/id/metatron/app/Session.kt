@@ -11,7 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Who is signed in. Lives as long as the app, so turning the phone keeps everything. */
-class Session(private val api: Api, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
+class Session(val api: Api, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     sealed interface Phase {
         data object Starting : Phase
         data object Unreachable : Phase
@@ -24,6 +24,16 @@ class Session(private val api: Api, private val prefs: SharedPreferences, privat
 
     /** Set while a sign-in waits for its two-factor code. */
     var partial by mutableStateOf<String?>(null)
+
+    /** "System", "Light" or "Dark", for this phone. */
+    var theme by mutableStateOf(prefs.getString("theme", null) ?: "System")
+        private set
+    fun pick(theme: String) { this.theme = theme; prefs.edit().putString("theme", theme).apply() }
+
+    /** Creating an account or resetting a password, instead of signing in. */
+    var guest by mutableStateOf<Guest?>(null)
+    fun startSignUp() { guest = Guest.SignUp(scope) }
+    fun forgot(email: String) { guest = Guest.Forgot(scope, email) }
 
     /** Work for the signed-in account; it stops when they sign out. */
     private var work: CoroutineScope? = null
@@ -55,6 +65,18 @@ class Session(private val api: Api, private val prefs: SharedPreferences, privat
         api.signIn2fa(code.trim(), partial ?: return)
         load()
         partial = null
+    }
+
+    suspend fun signUp(email: String, code: String, password: String) {
+        try { api.signUp(email, code, password); load() }
+        catch (e: ApiError) {
+            // The account may exist already, with the answer lost on the way.
+            if (!e.maybeSent && e.status != 404) throw e
+            try { signIn(email, password) } catch (_: ApiError) { throw e }
+        }
+        guest = null
+        // Start on the dashboard, with the first steps.
+        (phase as? Phase.SignedIn)?.let { if (it.book.role != Role.Connector) it.book.nav.tab = Tab.Dashboard }
     }
 
     /** The account may have changed (a messaging app was linked). */

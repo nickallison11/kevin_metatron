@@ -52,6 +52,9 @@ val Instant.ago: String
     }
 fun daysAgo(n: Long): Instant = Instant.now().minus(n, ChronoUnit.DAYS)
 
+/** "2026-12-23 10:15:00+00" -> "23 Dec 2026". */
+val String?.dayText get() = try { short.format(LocalDate.parse(orEmpty().take(10))) } catch (_: java.time.DateTimeException) { null }
+
 /** "Fintech, Payments" -> ["Fintech", "Payments"]. */
 val String?.parts get() = orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
 

@@ -1,5 +1,11 @@
 package id.metatron.app
 
+import android.app.UiModeManager
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -10,6 +16,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -58,8 +65,16 @@ fun mono(size: Int) = TextStyle(fontFamily = GeistMono, fontSize = size.sp)
 val eyebrow = mono(11).copy(letterSpacing = 1.4.sp)
 
 @Composable
-fun MetatronTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun MetatronTheme(theme: String, content: @Composable () -> Unit) {
+    val dark = if (theme == "System") isSystemInDarkTheme() else theme == "Dark"
+    val activity = LocalActivity.current as? ComponentActivity
+    // The clock and battery stay readable, and from Android 12 the start screen follows too.
+    LaunchedEffect(dark) { activity?.enableEdgeToEdge(SystemBarStyle.auto(0, 0) { dark }, SystemBarStyle.auto(0, 0) { dark }) }
+    LaunchedEffect(theme) {
+        if (Build.VERSION.SDK_INT >= 31) activity?.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+            when (theme) { "Light" -> UiModeManager.MODE_NIGHT_NO; "Dark" -> UiModeManager.MODE_NIGHT_YES; else -> UiModeManager.MODE_NIGHT_AUTO }
+        )
+    }
     val p = if (dark) Dark else Light
     // For the Material pieces we use (sheets, menus, spinners).
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(

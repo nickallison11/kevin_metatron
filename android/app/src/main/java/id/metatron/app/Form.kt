@@ -107,10 +107,10 @@ fun PageFrame(title: String = "", back: () -> Unit, action: @Composable () -> Un
 /**
  * Edits one part of something. It stays open, with what was typed, until the
  * save worked. `form` is everything the user can change here, to notice when
- * leaving would lose it.
+ * leaving would lose it. Without `last` the page stays open for a next step.
  */
 @Composable
-fun EditPage(nav: Nav, title: String, form: Any?, action: String = "Save", ready: Boolean = true, save: suspend () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun EditPage(nav: Nav, title: String, form: Any?, action: String = "Save", ready: Boolean = true, last: Boolean = true, save: suspend () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val here = LocalShown.current
     val busy = here.work.busy != null
     val before = rememberSaveable { form.toString() }
@@ -118,7 +118,7 @@ fun EditPage(nav: Nav, title: String, form: Any?, action: String = "Save", ready
     PageFrame(title, { if (!busy) { if (form.toString() == before) nav.close(here) else leaving = true } }, {
         if (busy) Box(Modifier.size(48.dp), Alignment.Center) { Spinner() }
         else Quiet(action, Modifier.padding(end = 6.dp), if (ready) palette.brandText else palette.muted, ready) {
-            here.work.run { if (form.toString() != before) save(); nav.close(here) }
+            here.work.run { if (form.toString() != before) save(); if (last) nav.close(here) }
         }
     }) {
         here.work.problem?.let { Bad(it) }
@@ -136,6 +136,7 @@ fun Labeled(label: String, content: @Composable () -> Unit) = Column(verticalArr
 
 enum class Input(val keys: KeyboardOptions) {
     Text(KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)),
+    Name(KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.Words)),
     Web(KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)),
     Email(KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email)),
 }
@@ -243,8 +244,12 @@ fun SwitchRow(label: String, on: Boolean, enabled: Boolean = true, onChange: (Bo
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Text(label, Modifier.weight(1f), style = ui(15))
-    Switch(on, null, colors = SwitchDefaults.colors(Color.White, palette.brand, uncheckedThumbColor = palette.muted, uncheckedTrackColor = palette.tint, uncheckedBorderColor = palette.muted))
+    Toggle(on)
 }
+
+@Composable
+fun Toggle(on: Boolean, enabled: Boolean = true) =
+    Switch(on, null, enabled = enabled, colors = SwitchDefaults.colors(Color.White, palette.brand, uncheckedThumbColor = palette.muted, uncheckedTrackColor = palette.tint, uncheckedBorderColor = palette.muted))
 
 /** One to five stars. */
 @Composable

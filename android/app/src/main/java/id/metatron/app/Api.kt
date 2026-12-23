@@ -79,9 +79,13 @@ data class Me(
     /** App picked at sign-up; null for older accounts. */
     val preferredChannel: String? = null,
     @Serializable(with = Dates::class) val channelConnectedAt: Instant? = null,
+    val totpEnabled: Boolean = false,
+    val backupCodesRemaining: Int = 0,
 ) {
+    /** The one messaging app linked to the account. */
+    val messagingApp get() = if (telegramId.filled != null) "Telegram" else if (whatsappNumber.filled != null) "WhatsApp" else null
     /** Kevin can reach them on WhatsApp or Telegram. */
-    val connected get() = channelConnectedAt != null && (telegramId.filled ?: whatsappNumber.filled) != null
+    val connected get() = channelConnectedAt != null && messagingApp != null
     val kind get() = when (role) { "INVESTOR" -> Role.Investor; "STARTUP" -> Role.Founder; else -> Role.Connector }
     val name get() = listOfNotNull(firstName, lastName).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { email }
     val paid get() = isBasic || isPro
@@ -119,6 +123,27 @@ class Api(private val vault: Vault, private val scope: CoroutineScope) {
 
     suspend fun signIn2fa(code: String, partial: String) =
         keep(read(raw("POST", "/auth/2fa/login", json(mapOf("code" to code, "partial_token" to partial)), null)))
+
+    suspend fun signUp(email: String, code: String, password: String) =
+        keep(read(raw("POST", "/auth/signup/verify", json(mapOf("email" to email, "code" to code, "password" to password)), null)))
+
+    /** A request from someone who isn't signed in. */
+    suspend fun visitor(path: String, body: Map<String, String>) = raw("POST", path, json(body), null)
+
+    /** Signs out the other devices; this one gets new tokens. */
+    suspend fun changePassword(current: String, new: String) =
+        keep(read(confirmed("/auth/change-password", mapOf("current_password" to current, "new_password" to new))))
+    suspend fun changeEmail(new: String, password: String) = confirmed("/auth/change-email", mapOf("current_password" to password, "new_email" to new))
+
+    /**
+     * Here a 401 means the typed password is wrong, not that the sign-in
+     * ended, so the token is checked first.
+     */
+    private suspend fun confirmed(path: String, body: Map<String, String>): String {
+        authed("GET", "/auth/me", null)
+        return try { raw("PUT", path, json(body), access) }
+        catch (e: ApiError) { throw if (e.status == 401) ApiError(403, "That's not your current password.") else e }
+    }
 
     private fun keep(a: LoginAnswer): LoginAnswer {
         if (a.token != null && a.refreshToken != null) { vault.write(a.refreshToken); access = a.token }

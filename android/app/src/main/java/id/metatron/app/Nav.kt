@@ -23,6 +23,18 @@ sealed interface Page {
     /** Null: someone new. */
     data class EditPerson(val id: String?) : Page
     data class ReachOut(val id: String) : Page
+    data object Account : Page
+    data object Plan : Page
+    data object KevinOn : Page
+    data object Security : Page
+    data class TwoFactor(val job: TwoFactorJob) : Page
+    data object Notifications : Page
+    data object Sharing : Page
+    data object Listing : Page
+    data object DeleteAccount : Page
+    data object EditName : Page
+    data object EditEmail : Page
+    data object EditPassword : Page
 }
 
 /** The parts of a profile that are edited on their own page. */

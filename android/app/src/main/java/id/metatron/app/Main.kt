@@ -6,13 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -21,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -35,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -58,7 +54,6 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
     val book = who.book
     val tabs = if (book.role == Role.Connector) listOf(Tab.Kevin) else Tab.entries
     val nav = book.nav
-    var account by rememberSaveable { mutableStateOf(false) }
     val kept = rememberSaveableStateHolder()
     val system = LocalUriHandler.current
     val links = remember(system, book) {
@@ -76,10 +71,10 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
     val known = remember { mutableSetOf<String>() }
     val open = nav.pages.map { it.id }
     LaunchedEffect(open) { (known - open.toSet()).forEach(kept::removeState); known.clear(); known.addAll(open) }
-    CompositionLocalProvider(LocalUriHandler provides links, LocalAccount provides { account = true }) {
+    CompositionLocalProvider(LocalUriHandler provides links, LocalAccount provides { nav.open(Page.Account) }) {
         val shown = nav.pages.lastOrNull()
         if (shown != null) kept.SaveableStateProvider(shown.id) {
-            CompositionLocalProvider(LocalShown provides shown) { PageContent(shown.page, who.me, book) }
+            CompositionLocalProvider(LocalShown provides shown) { PageContent(shown.page, who.me, book, session) }
         } else Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = {
             if (tabs.size > 1) Column {
                 HorizontalDivider(color = p.line)
@@ -110,14 +105,13 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
             }
         }
         book.opened?.let { MatchSheet(it, book) { book.opened = null } }
-        if (account) AccountSheet(who.me, { account = false }, session)
     }
 }
 
 private fun Tab.label(book: Book) = if (this == Tab.Network) if (book.founder) "My Investors" else "My Founders" else name
 
 @Composable
-private fun PageContent(page: Page, me: Me, book: Book) = when (page) {
+private fun PageContent(page: Page, me: Me, book: Book, session: Session) = when (page) {
     Page.Matches -> MatchesScreen(book)
     is Page.Edit -> PartEditor(page.part, me, book)
     is Page.Startup -> StartupPage(page.id, book)
@@ -127,6 +121,18 @@ private fun PageContent(page: Page, me: Me, book: Book) = when (page) {
     is Page.Person -> PersonPage(page.id, book)
     is Page.EditPerson -> PersonEditor(page.id, book)
     is Page.ReachOut -> ReachOutPage(page.id, book)
+    Page.Account -> AccountPage(me, book, session)
+    Page.Plan -> PlanPage(me, book)
+    Page.KevinOn -> KevinOnPage(me, book, session)
+    Page.Security -> SecurityPage(me, book, session)
+    is Page.TwoFactor -> TwoFactorPage(page.job, me, book, session)
+    Page.Notifications -> NotificationsPage(book)
+    Page.Sharing -> SharingPage(me, book)
+    Page.Listing -> ListingPage(book)
+    Page.DeleteAccount -> DeleteAccountPage(me, book, session)
+    Page.EditName -> NameEditor(me, book, session)
+    Page.EditEmail -> EmailEditor(book, session)
+    Page.EditPassword -> PasswordEditor(book)
 }
 
 /** A tab's screen: the bar, and content that pulls down to load again. */
@@ -168,18 +174,3 @@ fun IconTap(icon: Int, label: String, modifier: Modifier = Modifier, onClick: ()
 fun Context.showPage(url: String) = try {
     CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
 } catch (_: android.content.ActivityNotFoundException) {}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AccountSheet(me: Me, close: () -> Unit, session: Session) {
-    val p = palette
-    ModalBottomSheet(close, containerColor = p.bg, contentColor = p.ink) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(), Arrangement.spacedBy(6.dp)) {
-            Text(me.name, style = serif(30))
-            if (me.name != me.email) Text(me.email, color = p.muted)
-            Text("${me.plan} plan", color = p.muted)
-            Pill("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), primary = false) { close(); session.signOut() }
-        }
-    }
-}
-

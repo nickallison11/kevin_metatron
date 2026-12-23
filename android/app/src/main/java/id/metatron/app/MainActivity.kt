@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val session = (application as MetatronApp).session
-        setContent { MetatronTheme { Root(session) } }
+        setContent { MetatronTheme(session.theme) { Root(session) } }
     }
 }
 
@@ -50,7 +50,11 @@ private fun Root(session: Session) {
             Pill("Try again", primary = false) { session.start() }
             Quiet("Sign out") { session.signOut() }
         }
-        Session.Phase.SignedOut -> SignInScreen(session)
+        Session.Phase.SignedOut -> when (val g = session.guest) {
+            null -> SignInScreen(session)
+            is Guest.SignUp -> SignUpScreen(g, session)
+            is Guest.Forgot -> ForgotScreen(g, session)
+        }
         is Session.Phase.SignedIn -> key(phase.me.id) { Main(phase, session) }
     }
 }

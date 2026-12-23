@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -43,7 +42,6 @@ import kotlinx.coroutines.launch
 fun SignInScreen(session: Session) {
     val p = palette
     val scope = rememberCoroutineScope()
-    val web = LocalUriHandler.current
     val email = rememberTextFieldState()
     // Not saved with the screen's state, which Android can write to storage.
     val password = remember { TextFieldState() }
@@ -109,10 +107,9 @@ fun SignInScreen(session: Session) {
             if (asksCode) {
                 Quiet("Use another account", Modifier.fillMaxWidth()) { session.partial = null; code.clearText(); error = null }
             } else {
-                // On the website until the app has its own screens for these.
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Quiet("Forgot password?") { web.openUri(BuildConfig.WEB + "/auth/forgot-password") }
-                    Quiet("Create account") { web.openUri(BuildConfig.WEB + "/auth/signup") }
+                    Quiet("Forgot password?") { session.forgot(email.typed) }
+                    Quiet("Create account") { session.startSignUp() }
                 }
             }
         }

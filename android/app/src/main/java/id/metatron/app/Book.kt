@@ -248,7 +248,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
      * The WhatsApp or Telegram chat with a one-time code ready to send, so the
      * number or account that gets linked is always the user's own.
      */
-    suspend fun kevinLink(telegram: Boolean, hello: String): String {
+    suspend fun kevinLink(telegram: Boolean, hello: String = ""): String {
         val code = request { api.post<Code>(if (telegram) "/auth/telegram/link-token" else "/auth/whatsapp/link-code") }.code
         val to = Uri.parse(if (telegram) BuildConfig.TELEGRAM else BuildConfig.WHATSAPP).buildUpon()
         return (if (telegram) to.appendQueryParameter("start", code) else to.appendQueryParameter("text", "${hello}Link my metatron account: $code")).build().toString()

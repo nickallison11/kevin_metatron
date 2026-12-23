@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.Role as Kind
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -63,14 +65,15 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier) =
     Text(text.uppercase(), modifier, color = palette.muted, style = eyebrow)
 
 @Composable
-fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, busy: Boolean = false, color: Color? = null, onClick: () -> Unit) {
     val p = palette
+    val ink = color ?: if (primary) Color.White else p.ink
     Box(
-        modifier.alpha(if (enabled || busy) 1f else 0.5f).clip(CircleShape).background(if (primary) p.brand else p.tint)
+        modifier.alpha(if (enabled || busy) 1f else 0.5f).clip(CircleShape).background(color?.copy(alpha = 0.13f) ?: if (primary) p.brand else p.tint)
             .clickable(enabled && !busy, role = Kind.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp).padding(horizontal = 18.dp),
         Alignment.Center,
     ) {
-        if (busy) Spinner(if (primary) Color.White else p.ink) else Text(text, color = if (primary) Color.White else p.ink, maxLines = 1, style = ui(15, 600))
+        if (busy) Spinner(ink) else Text(text, color = ink, maxLines = 1, style = ui(15, 600))
     }
 }
 
@@ -99,20 +102,22 @@ fun Entry(
     onKey: KeyboardActionHandler? = null,
     /** Off when the box is drawn around it. */
     boxed: Boolean = true,
+    style: TextStyle = ui(16),
 ) = BasicTextField(
     state, modifier.semantics { contentDescription = label }, inputTransformation = only,
-    textStyle = ui(16).copy(color = palette.ink), cursorBrush = SolidColor(palette.brandText), keyboardOptions = keys, onKeyboardAction = onKey,
+    textStyle = style.copy(color = palette.ink), cursorBrush = SolidColor(palette.brandText), keyboardOptions = keys, onKeyboardAction = onKey,
     lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minLines, maxLines),
     decorator = { FieldBox(if (state.text.isEmpty()) hint else "", boxed, it) },
 )
 
 @Composable
-fun PasswordEntry(state: TextFieldState, label: String, modifier: Modifier = Modifier, ime: ImeAction = ImeAction.Go, onKey: KeyboardActionHandler? = null) =
+fun PasswordEntry(state: TextFieldState, label: String, modifier: Modifier = Modifier, ime: ImeAction = ImeAction.Go, onKey: KeyboardActionHandler? = null,
+                  mode: TextObfuscationMode = TextObfuscationMode.RevealLastTyped, boxed: Boolean = true) =
     BasicSecureTextField(
         state, modifier.semantics { contentDescription = label },
         textStyle = ui(16).copy(color = palette.ink), cursorBrush = SolidColor(palette.brandText),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ime), onKeyboardAction = onKey,
-        decorator = { FieldBox("", field = it) },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ime), onKeyboardAction = onKey, textObfuscationMode = mode,
+        decorator = { FieldBox("", boxed, it) },
     )
 
 @Composable

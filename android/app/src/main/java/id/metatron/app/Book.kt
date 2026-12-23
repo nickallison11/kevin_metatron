@@ -80,13 +80,13 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     @Serializable private data class Claims(val suggestions: List<Claim>)
 
     private suspend inline fun <reified T> get(path: String): T? = try {
-        request { api.get<T>(path) }
+        request { api.get<T?>(path) }
     } catch (e: ApiError) { problem = e.message; null }
 
-    /** Fetches at the same time as the others; `keep` runs only when it worked. */
+    /** Fetches at the same time as the others; `keep` runs only when something came back (null = nothing there yet). */
     private inline fun <reified T> CoroutineScope.fetch(path: String, crossinline keep: (T) -> Unit) {
         launch {
-            try { keep(request { api.get<T>(path) }) } catch (e: ApiError) { problem = e.message }
+            try { request { api.get<T?>(path) }?.let { keep(it) } } catch (e: ApiError) { problem = e.message }
         }
     }
 
@@ -97,9 +97,9 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     }
 
     private suspend fun loadFounder() = coroutineScope {
-        fetch<StartupProfile?>("/profile") { startup = it }
+        fetch<StartupProfile>("/profile") { startup = it }
         fetch<List<Pitch>>("/pitches") { pitch = it.firstOrNull() }
-        fetch<AngelScore?>("/angel-score") { angel = it }
+        fetch<AngelScore>("/angel-score") { angel = it }
         fetch<CommunityScore>("/ratings/mine/summary") { community = it }
         fetch<List<Review>>("/ratings/mine") { reviews = it }
         fetch<List<DeckView>>("/deck-views/mine") { deckViews = it }
@@ -109,7 +109,7 @@ class Book(me: Me, val api: Api, private val session: Session, private val prefs
     @Serializable private data class Rating(val investorUserId: String, val reviewCount: Int, val avgStars: Double? = null)
 
     private suspend fun loadInvestor() = coroutineScope {
-        fetch<InvestorProfile?>("/investor-profile") { investor = it }
+        fetch<InvestorProfile>("/investor-profile") { investor = it }
         fetch<LogoUrls>("/uploads/logo") { logo = it }
         fetch<List<Rating>>("/investor-profile/review-summaries") { all ->
             rating = all.firstOrNull { it.investorUserId == myId }?.let { r -> r.avgStars?.let { it to r.reviewCount } }

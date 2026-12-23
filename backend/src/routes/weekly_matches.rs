@@ -297,7 +297,7 @@ async fn refresh_matches(
 
     // Count currently unsent matches
     let unsent: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM kevin_matches WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at IS NULL AND intro_requested_at IS NULL AND NOT contact_unreachable(contact_id)",
+        "SELECT COUNT(*) FROM kevin_matches WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at IS NULL AND intro_requested_at IS NULL AND owner_passed_at IS NULL AND NOT contact_unreachable(contact_id)",
     )
     .bind(user_id)
     .bind(match_type)
@@ -308,7 +308,7 @@ async fn refresh_matches(
     // Recycle matches sent more than 28 days ago so they can resurface
     let recycled: i64 = if unsent < limit {
         sqlx::query(
-            "UPDATE kevin_matches SET weekly_email_sent_at = NULL WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at < NOW() - INTERVAL '28 days' AND intro_requested_at IS NULL",
+            "UPDATE kevin_matches SET weekly_email_sent_at = NULL WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at < NOW() - INTERVAL '28 days' AND intro_requested_at IS NULL AND owner_passed_at IS NULL AND NOT contact_unreachable(contact_id)",
         )
         .bind(user_id)
         .bind(match_type)
@@ -448,6 +448,7 @@ async fn weekly_matches_for_user(
         WHERE km.for_user_id = $1
           AND km.match_type = 'founder_investor'
           AND km.intro_requested_at IS NULL
+          AND km.owner_passed_at IS NULL
           AND NOT contact_unreachable(km.contact_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC
@@ -602,6 +603,7 @@ async fn weekly_matches_for_investor(
         WHERE km.for_user_id = $1
           AND km.match_type = 'investor_founder'
           AND km.intro_requested_at IS NULL
+          AND km.owner_passed_at IS NULL
           AND NOT contact_unreachable(km.contact_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC

@@ -101,24 +101,47 @@ actor API {
         let token = Keychain.read()
         refreshing?.cancel(); refreshing = nil
         access = nil; Keychain.delete()
-        if let token { _ = try? await raw("POST", "/auth/logout", ["refresh_token": token], token: nil) }
+        if let token { _ = try? await raw("POST", "/auth/logout", Payload(json: ["refresh_token": token]), token: nil) }
     }
 
     func get<T: Decodable>(_ path: String) async throws -> T { try await authed("GET", path, nil) }
-    func post<T: Decodable>(_ path: String, _ body: [String: String]? = nil) async throws -> T { try await authed("POST", path, body) }
+    func post<T: Decodable>(_ path: String, _ body: Body? = nil) async throws -> T { try await authed("POST", path, body.map(Payload.init(json:))) }
+    func put<T: Decodable>(_ path: String, _ body: Body) async throws -> T { try await authed("PUT", path, Payload(json: body)) }
+    func patch<T: Decodable>(_ path: String, _ body: Body) async throws -> T { try await authed("PATCH", path, Payload(json: body)) }
     /// A request whose answer doesn't matter.
-    func run(_ method: String, _ path: String, _ body: [String: String]? = nil) async throws { _ = try await authed(method, path, body) as Data }
+    func run(_ method: String, _ path: String, _ body: Body? = nil) async throws { _ = try await authed(method, path, body.map(Payload.init(json:))) as Data }
+    /// Sends a file. Kevin may read it before the answer comes.
+    func upload<T: Decodable>(_ path: String, _ file: Upload) async throws -> T { try await authed("POST", path, Payload(file: file), timeout: 300) }
 
-    private func authed<T: Decodable>(_ method: String, _ path: String, _ body: [String: String]?) async throws -> T {
-        try Self.read(await authed(method, path, body))
+    typealias Body = any Encodable & Sendable
+    struct Upload: Sendable { let name, type: String; let data: Data }
+
+    private struct Payload: Sendable {
+        let data: Data, type: String
+        init(json: Body) throws {
+            let e = JSONEncoder()
+            e.keyEncodingStrategy = .convertToSnakeCase
+            data = try e.encode(json); type = "application/json"
+        }
+        init(file: Upload) {
+            let edge = "metatron-\(UUID().uuidString)"
+            let name = file.name.filter { !"\"\\\r\n".contains($0) }
+            var d = Data("--\(edge)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: \(file.type)\r\n\r\n".utf8)
+            d.append(file.data); d.append(Data("\r\n--\(edge)--\r\n".utf8))
+            data = d; type = "multipart/form-data; boundary=\(edge)"
+        }
     }
-    private func authed(_ method: String, _ path: String, _ body: [String: String]?) async throws -> Data {
+
+    private func authed<T: Decodable>(_ method: String, _ path: String, _ body: Payload?, timeout: Double? = nil) async throws -> T {
+        try Self.read(await authed(method, path, body, timeout: timeout))
+    }
+    private func authed(_ method: String, _ path: String, _ body: Payload?, timeout: Double? = nil) async throws -> Data {
         let token = if let access { access } else { try await refresh() }
-        do { return try await raw(method, path, body, token: token) }
+        do { return try await raw(method, path, body, token: token, timeout: timeout) }
         catch let e as APIError where e.status == 401 {
             if access == token { access = nil }
             let fresh = if let access { access } else { try await refresh() }
-            return try await raw(method, path, body, token: fresh)
+            return try await raw(method, path, body, token: fresh, timeout: timeout)
         }
     }
 
@@ -156,21 +179,21 @@ actor API {
     }
 
     private func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: String]?, token: String?, timeout: Double? = nil) async throws -> T {
-        try Self.read(await raw(method, path, body, token: token, timeout: timeout))
+        try Self.read(await raw(method, path, body.map(Payload.init(json:)), token: token, timeout: timeout))
     }
     private static func read<T: Decodable>(_ data: Data) throws -> T {
         do { return try decoder.decode(T.self, from: data) }
         catch { throw APIError(status: 500, message: "metatron sent something this app can't read. Please update the app.") }
     }
 
-    private func raw(_ method: String, _ path: String, _ body: [String: String]?, token: String?, timeout: Double? = nil) async throws -> Data {
+    private func raw(_ method: String, _ path: String, _ body: Payload?, token: String?, timeout: Double? = nil) async throws -> Data {
         var r = URLRequest(url: URL(string: path, relativeTo: Config.api)!)
         r.httpMethod = method
         if let timeout { r.timeoutInterval = timeout }
         if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
-            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.httpBody = try JSONEncoder().encode(body)
+            r.setValue(body.type, forHTTPHeaderField: "Content-Type")
+            r.httpBody = body.data
         }
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: r) }

@@ -6,10 +6,11 @@ import SwiftUI
 /// One of Kevin's matches (GET /kevin-matches).
 struct Pick: Decodable, Identifiable, Equatable {
     let id: UUID
+    let matchedUserId: UUID?
     let score: Int
-    let reasoning, firmName, companyName, stage, sector, country, logoUrl: String?
+    let oneLiner, reasoning, firmName, companyName, stage, sector, country, logoUrl: String?
     let generatedAt: Date
-    let firstMatchedAt, introRequestedAt: Date?
+    let firstMatchedAt, introRequestedAt, introAcceptedAt, introPassedAt: Date?
     let angelScore: Int?
     let investorScore: Score?
     struct Score: Decodable, Equatable { let score: Int }
@@ -19,7 +20,7 @@ struct Pick: Decodable, Identifiable, Equatable {
 
 /// Someone asked to meet the user (GET /kevin-matches/received-intros).
 struct IntroRequest: Decodable, Identifiable, Equatable {
-    let id: UUID
+    let id, forUserId: UUID
     let score: Int
     let firmName, companyName, oneLiner, stage, sector, country, logoUrl: String?
     let angelScore: Int?
@@ -103,8 +104,13 @@ extension String {
     /// "pre-seed" -> "Pre-seed", "series-a" -> "Series A".
     var stageName: String {
         guard self == lowercased() else { return self }
+        if hasPrefix("pre-series-") { return "Pre-Series " + dropFirst(11).uppercased() }
         if hasPrefix("series-") { return "Series " + dropFirst(7).uppercased() }
         return prefix(1).uppercased() + dropFirst()
+    }
+    var sectorName: String {
+        guard self == lowercased() else { return self }
+        return Options.sectors.first { $0.lowercased() == self } ?? prefix(1).uppercased() + dropFirst()
     }
     /// A web address as people type it: "acme.com" -> https://acme.com.
     var webURL: URL? { URL(string: lowercased().hasPrefix("http") ? self : "https://" + self) }

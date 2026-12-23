@@ -54,7 +54,7 @@ struct DashboardView: View {
 
     private var profileMissing: [String] {
         let p = book.investor
-        return [("logo", book.hasLogo), ("firm name", p?.firmName.filled != nil), ("thesis", (p?.investmentThesis.filled ?? p?.bio.filled) != nil),
+        return [("logo", book.logo?.logoUrl.filled != nil), ("firm name", p?.firmName.filled != nil), ("thesis", (p?.investmentThesis.filled ?? p?.bio.filled) != nil),
                 ("stages and sectors", !(p?.stages ?? []).isEmpty && !(p?.sectors ?? []).isEmpty),
                 ("cheque size", p?.ticketSizeMin != nil || p?.ticketSizeMax != nil), ("country", p?.country.filled != nil)].filter { !$0.1 }.map(\.0)
     }
@@ -68,7 +68,14 @@ struct DashboardView: View {
         }
     }
     private var profile: some View {
-        ProgressCard(title: "Profile", done: 6 - profileMissing.count, total: 6, missing: profileMissing[0]) { store.tab = .profile }
+        ProgressCard(title: "Profile", done: 6 - profileMissing.count, total: 6, missing: profileMissing[0]) {
+            switch profileMissing.first {
+            case "firm name": store.edit(.firm)
+            case "thesis": store.edit(.thesis)
+            case "logo", nil: store.tab = .profile
+            default: store.edit(.focus)
+            }
+        }
     }
 
     // MARK: Requests and the next step
@@ -97,7 +104,7 @@ struct DashboardView: View {
             Eyebrow("Next step from Kevin", color: .steel)
             if let first = book.missing.first {
                 Text(book.pitch == nil ? "Upload your pitch deck" : "Add your \(first.label.lowercased())").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
-                Button("Open profile") { store.tab = .profile }.buttonStyle(Pill())
+                Button(book.pitch == nil ? "Open profile" : "Add it") { if book.pitch == nil { store.tab = .profile } else { store.edit(.pitch(first.key)) } }.buttonStyle(Pill())
             } else {
                 Text("Your pitch is complete. Reach out to your top matches.").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
             }
@@ -200,7 +207,9 @@ struct FounderCards: View {
     private var publicPage: URL? { session.me.map { Config.web.appending(path: "startups/\($0.id.path)") } }
 
     var body: some View {
-        ProgressCard(title: "Your pitch", done: Pitch.sections.count - book.missing.count, total: Pitch.sections.count, missing: book.missing.first?.label.lowercased()) { store.tab = .profile }
+        ProgressCard(title: "Your pitch", done: Pitch.sections.count - book.missing.count, total: Pitch.sections.count, missing: book.missing.first?.label.lowercased()) {
+            if let m = book.missing.first { store.edit(.pitch(m.key)) }
+        }
         angel
         if let c = book.community { community(c) }
         deckViews

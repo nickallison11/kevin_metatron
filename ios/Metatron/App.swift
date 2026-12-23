@@ -61,7 +61,6 @@ struct MainView: View {
             Tab("Kevin", systemImage: "bubble.left.and.text.bubble.right", value: .kevin) { KevinView() }
             if me.kind != .connector {
                 Tab("Dashboard", systemImage: "square.grid.2x2", value: .dashboard) { DashboardView() }
-                // These three aren't connected to the backend yet.
                 Tab("Browse", systemImage: "magnifyingglass", value: .browse) { BrowseView() }
                 Tab(me.kind == .founder ? "My Investors" : "My Founders", systemImage: "person.2", value: .network) { NetworkView() }
                 Tab("Profile", systemImage: me.kind == .founder ? "building.2" : "person.crop.circle", value: .profile) { ProfileView() }
@@ -79,22 +78,14 @@ struct MainView: View {
 }
 
 extension View {
-    /// `sample` marks a screen that still shows made-up data.
-    func topBar(sample: Bool = false) -> some View { modifier(TopBar(sample: sample)) }
+    func topBar() -> some View { modifier(TopBar()) }
 }
 
 /// Logo and account button on the main screens.
 struct TopBar: ViewModifier {
-    let sample: Bool
     @State private var account = false
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if sample {
-                    Text("Sample data").font(.ui(13, "Medium")).foregroundStyle(Color.star)
-                        .frame(maxWidth: .infinity).padding(.vertical, 6).background(Color.bg)
-                }
-            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -106,6 +97,12 @@ struct TopBar: ViewModifier {
             }
             .sheet(isPresented: $account) { AccountView() }
     }
+}
+
+/// A form whose rows use the card colour.
+struct Rows<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { Form { Group { content }.listRowBackground(Color.card) } }
 }
 
 struct AccountView: View {

@@ -89,7 +89,7 @@ struct SignInView: View {
             }
             if let error { Text(error).font(.ui(14)).foregroundStyle(Color.danger) }
             Button(action: submit) { if busy { ProgressView().tint(.white) } else { Text("Sign in") } }
-                .buttonStyle(Pill(wide: true)).disabled(!ready || busy).opacity(ready ? 1 : 0.5).padding(.top, 6)
+                .buttonStyle(Pill(wide: true)).disabled(!ready || busy).padding(.top, 6)
             if asksCode {
                 Button("Use another account") { session.partial = nil; code = ""; error = nil }.frame(maxWidth: .infinity, minHeight: 44)
             } else {

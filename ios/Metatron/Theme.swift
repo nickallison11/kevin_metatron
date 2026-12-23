@@ -70,6 +70,7 @@ struct Card<Content: View>: View {
 struct Pill: ButtonStyle {
     var primary = true
     var wide = false
+    @Environment(\.isEnabled) private var on
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.ui(15, "SemiBold")).lineLimit(1)
@@ -78,7 +79,7 @@ struct Pill: ButtonStyle {
             .frame(maxWidth: wide ? .infinity : nil, minHeight: 46)
             .background(primary ? Color.brand : Color.tint, in: .capsule)
             .contentShape(.capsule)
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .opacity(!on ? 0.5 : configuration.isPressed ? 0.7 : 1)
     }
 }
 

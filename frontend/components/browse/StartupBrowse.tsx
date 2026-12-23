@@ -82,7 +82,7 @@ export function StartupBrowse({
       name: m.firm_name || "Startup",
       place: [m.country, m.stage].filter(Boolean).join(" · ") || null,
       text: m.one_liner?.trim() || null,
-      chips: [m.sector, "Not on metatron"].filter(Boolean) as string[],
+      chips: [m.sector].filter(Boolean) as string[],
       onOpen: () => setOpenMatch(m.id),
       matchOnly: true,
       // LinkedIn's industry and country names differ from metatron's filter

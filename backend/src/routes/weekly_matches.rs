@@ -297,7 +297,7 @@ async fn refresh_matches(
 
     // Count currently unsent matches
     let unsent: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM kevin_matches WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at IS NULL AND intro_requested_at IS NULL",
+        "SELECT COUNT(*) FROM kevin_matches WHERE for_user_id = $1 AND match_type = $2 AND weekly_email_sent_at IS NULL AND intro_requested_at IS NULL AND NOT contact_unreachable(contact_id)",
     )
     .bind(user_id)
     .bind(match_type)
@@ -448,6 +448,7 @@ async fn weekly_matches_for_user(
         WHERE km.for_user_id = $1
           AND km.match_type = 'founder_investor'
           AND km.intro_requested_at IS NULL
+          AND NOT contact_unreachable(km.contact_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC
         LIMIT 20
@@ -601,6 +602,7 @@ async fn weekly_matches_for_investor(
         WHERE km.for_user_id = $1
           AND km.match_type = 'investor_founder'
           AND km.intro_requested_at IS NULL
+          AND NOT contact_unreachable(km.contact_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC
         LIMIT 20

@@ -157,6 +157,8 @@ const FETCH_SQL: &str = r#"
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
       AND km.owner_passed_at IS NULL
+      -- Never one Kevin can't introduce (no working email).
+      AND (km.intro_requested_at IS NOT NULL OR NOT contact_unreachable(km.contact_id))
       -- Only matches for the account's current role (a reset test account
       -- can keep rows from when it had the other role).
       AND km.match_type = CASE (SELECT role::text FROM users WHERE id = $1)
@@ -191,6 +193,7 @@ const FETCH_TYPED_SQL: &str = r#"
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
       AND km.owner_passed_at IS NULL
+      AND (km.intro_requested_at IS NOT NULL OR NOT contact_unreachable(km.contact_id))
     ORDER BY (km.intro_requested_at IS NOT NULL), km.score DESC, km.generated_at DESC
 "#;
 
@@ -918,6 +921,7 @@ pub(crate) async fn generate_for(
             WHERE km.for_user_id = $1 AND km.match_type <> 'own_contact'
               AND COALESCE(km.first_matched_at, km.generated_at) > NOW() - INTERVAL '7 days'
               AND NOT COALESCE(u.is_suspended, false)
+              AND (km.intro_requested_at IS NOT NULL OR NOT contact_unreachable(km.contact_id))
               AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL"#,
     )
     .bind(user.id)
@@ -1097,7 +1101,7 @@ pub(crate) async fn generate_for(
                  FROM connector_network_contacts
                  WHERE role = 'investor' AND is_archived = false
                    AND connector_user_id IN (SELECT id FROM users WHERE role = 'INTERMEDIARY')
-                   AND (email IS NULL OR LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions))
+                   AND NOT contact_unreachable(id)
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL
@@ -1301,10 +1305,9 @@ pub(crate) async fn generate_for(
         let outside: Vec<OutsideCandidate> = sqlx::query_as(
             r#"SELECT id, name, one_liner, sector_focus, stage_focus, geography
                  FROM connector_network_contacts
-                 WHERE role = 'founder' AND is_archived = false AND email IS NOT NULL
+                 WHERE role = 'founder' AND is_archived = false
                    AND connector_user_id IN (SELECT id FROM users WHERE role = 'INTERMEDIARY')
-                   AND COALESCE(email_status, 'ok') NOT IN ('invalid', 'no_mail', 'bounced')
-                   AND LOWER(TRIM(email)) NOT IN (SELECT email FROM contact_suppressions)
+                   AND NOT contact_unreachable(id)
                    AND CASE WHEN $2 THEN id IN (
                      SELECT contact_id FROM kevin_matches
                      WHERE for_user_id = $1 AND contact_id IS NOT NULL

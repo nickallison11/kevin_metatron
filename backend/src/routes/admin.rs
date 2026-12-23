@@ -504,9 +504,17 @@ async fn delete_user(
     }
 
     let deck_files = crate::deck_store::user_tokens(&state, id).await;
+    let db_error = |e: SqlxError| {
+        tracing::error!("delete_user: {e}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "database error".to_string(),
+        )
+    };
+    let mut tx = state.db.begin().await.map_err(db_error)?;
     let r = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             if let SqlxError::Database(ref d) = e {
@@ -517,16 +525,24 @@ async fn delete_user(
                     );
                 }
             }
-            tracing::error!("delete_user: {e}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "database error".to_string(),
-            )
+            db_error(e)
         })?;
 
     if r.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "user not found".to_string()));
     }
+    // Only once we know the user can be deleted: a cancelled subscription
+    // can't be brought back.
+    crate::routes::stripe_billing::cancel_all_subscriptions(&state, id)
+        .await
+        .map_err(|e| {
+            tracing::error!("delete_user: failed cancelling subscription for {id}: {e}");
+            (
+                StatusCode::BAD_GATEWAY,
+                "could not cancel the user's Stripe subscription, so the user was not deleted".to_string(),
+            )
+        })?;
+    tx.commit().await.map_err(db_error)?;
     crate::deck_store::remove_all(&state, &deck_files).await;
 
     Ok(StatusCode::NO_CONTENT)

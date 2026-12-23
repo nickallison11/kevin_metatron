@@ -75,6 +75,52 @@ async fn stripe_call(
     Ok(body)
 }
 
+/// Stripe says the object doesn't exist. Not when it exists in the other
+/// mode (test/live): that means our key is wrong, not that nothing is billed.
+fn is_gone(error: &ApiError) -> bool {
+    let msg = error.1["error"].as_str().unwrap_or("");
+    msg.starts_with("No such") && !msg.contains("similar object exists")
+}
+
+/// Ends every subscription this user could still be charged for, right away.
+/// Call before an account's deletion is committed, and keep the account if
+/// this fails: afterwards nothing links the user to the Stripe customer.
+pub(crate) async fn cancel_all_subscriptions(state: &AppState, user_id: Uuid) -> Result<(), String> {
+    let ids: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT stripe_customer_id, stripe_subscription_id FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| e.to_string())?;
+    let Some((customer, known)) = ids else { return Ok(()) };
+
+    // Ask Stripe rather than trust our copy: a webhook may have been missed.
+    // Without a status filter it lists everything that isn't cancelled.
+    let mut open: Vec<String> = Vec::new();
+    if let Some(customer) = customer {
+        let form = [("customer", customer), ("limit", "100".to_string())];
+        match stripe_call(state, reqwest::Method::GET, "subscriptions", &form).await {
+            Ok(list) => {
+                let subs = list["data"].as_array().ok_or("unexpected answer from Stripe")?;
+                open.extend(subs.iter().filter_map(|s| s["id"].as_str().map(str::to_string)));
+            }
+            Err(e) if is_gone(&e) => {}
+            Err(e) => return Err(e.1["error"].to_string()),
+        }
+    } else if let Some(known) = known {
+        open.push(known);
+    }
+
+    for id in open {
+        match stripe_call(state, reqwest::Method::DELETE, &format!("subscriptions/{id}"), &[]).await {
+            Ok(_) => tracing::info!("stripe: cancelled {id}, account {user_id} is being deleted"),
+            Err(e) if is_gone(&e) => {}
+            Err(e) => return Err(e.1["error"].to_string()),
+        }
+    }
+    Ok(())
+}
+
 fn role_path(role: &str) -> &'static str {
     match role {
         "INVESTOR" => "/investor",
@@ -768,6 +814,20 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod is_gone_tests {
+    use super::{err, is_gone, StatusCode};
+
+    #[test]
+    fn only_when_stripe_has_no_such_object() {
+        let gone = |m: &str| is_gone(&err(StatusCode::BAD_GATEWAY, m));
+        assert!(gone("No such customer: 'cus_1'"));
+        assert!(!gone("No such customer: 'cus_1'; a similar object exists in live mode, but a test mode key was used."));
+        assert!(!gone("Could not reach the payment provider."));
+        assert!(!gone("Payments are not configured."));
+    }
 }
 
 #[cfg(test)]

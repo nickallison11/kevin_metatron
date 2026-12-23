@@ -475,7 +475,7 @@ struct DeleteAccountView: View {
         Rows {
             Section {
                 Text("This removes your profile, \(session.me?.kind == .founder ? "pitch, " : "")matches, calls and messages. It can't be undone.")
-                if let me = session.me, me.isBasic || me.isPro { Text("Cancel your \(me.plan) plan first. Deleting your account doesn't stop its payments.").foregroundStyle(Color.danger) }
+                if let me = session.me, me.isBasic || me.isPro { Text("Your \(me.plan) plan is cancelled too and ends right away.").foregroundStyle(Color.danger) }
                 TextField("Type DELETE", text: $typed).textInputAutocapitalization(.characters).autocorrectionDisabled().accessibilityLabel("Type DELETE")
                 Button(role: .destructive, action: delete) { if busy { ProgressView() } else { Text("Delete account") } }.disabled(typed.trimmed != "DELETE" || busy)
                 Problem(problem)

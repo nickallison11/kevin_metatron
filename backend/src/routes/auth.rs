@@ -2617,17 +2617,18 @@ async fn delete_account(
         )
     })?;
 
-    let mut file_delete_failures = 0usize;
-    for stored_path in stored_paths {
-        match tokio::fs::remove_file(&stored_path).await {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                file_delete_failures += 1;
-                tracing::error!("delete account: failed deleting file {}: {e}", stored_path);
-            }
-        }
-    }
+    // Nothing is final until the commit below, so a failure at any step
+    // leaves the account as it was.
+    let failed = |e: sqlx::Error| {
+        tracing::error!("delete account: transaction failed for {}: {e}", authed.id);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: "internal error".to_string(),
+            }),
+        )
+    };
+    let mut tx = state.db.begin().await.map_err(failed)?;
 
     // investor_profiles, startup_profiles, and kyc_profiles predate the
     // ON DELETE CASCADE convention used elsewhere (e.g. connector_profiles)
@@ -2637,7 +2638,7 @@ async fn delete_account(
     // regardless.
     for table in ["investor_profiles", "startup_profiles", "kyc_profiles"] {
         let query = format!("DELETE FROM {table} WHERE user_id = $1");
-        if let Err(e) = sqlx::query(&query).bind(authed.id).execute(&state.db).await {
+        if let Err(e) = sqlx::query(&query).bind(authed.id).execute(&mut *tx).await {
             tracing::error!("delete account: failed deleting {table} for {}: {e}", authed.id);
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2653,7 +2654,7 @@ async fn delete_account(
     let deck_files = crate::deck_store::user_tokens(&state, authed.id).await;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(authed.id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             tracing::error!("delete account: failed deleting user {}: {e}", authed.id);
@@ -2664,6 +2665,30 @@ async fn delete_account(
                 }),
             )
         })?;
+    // A deleted account must not keep paying. Last before the commit: a
+    // cancelled subscription can't be brought back.
+    if let Err(e) = crate::routes::stripe_billing::cancel_all_subscriptions(&state, authed.id).await {
+        tracing::error!("delete account: failed cancelling subscription for {}: {e}", authed.id);
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            Json(ErrorResponse {
+                error: "We couldn't cancel your plan, so your account wasn't deleted. Please try again.".to_string(),
+            }),
+        ));
+    }
+    tx.commit().await.map_err(failed)?;
+
+    let mut file_delete_failures = 0usize;
+    for stored_path in stored_paths {
+        match tokio::fs::remove_file(&stored_path).await {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                file_delete_failures += 1;
+                tracing::error!("delete account: failed deleting file {}: {e}", stored_path);
+            }
+        }
+    }
     crate::deck_store::remove_all(&state, &deck_files).await;
 
     if file_delete_failures > 0 {

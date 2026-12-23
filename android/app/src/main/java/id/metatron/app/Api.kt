@@ -72,7 +72,14 @@ data class Me(
     val isPro: Boolean,
     val firstName: String? = null,
     val lastName: String? = null,
+    val telegramId: String? = null,
+    val whatsappNumber: String? = null,
+    /** App picked at sign-up; null for older accounts. */
+    val preferredChannel: String? = null,
+    @Serializable(with = Dates::class) val channelConnectedAt: Instant? = null,
 ) {
+    /** Kevin can reach them on WhatsApp or Telegram. */
+    val connected get() = channelConnectedAt != null && (telegramId.filled ?: whatsappNumber.filled) != null
     val kind get() = when (role) { "INVESTOR" -> Role.Investor; "STARTUP" -> Role.Founder; else -> Role.Connector }
     val name get() = listOfNotNull(firstName, lastName).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { email }
     val plan get() = if (isPro) "Pro" else if (isBasic) "Basic" else "Free"
@@ -125,7 +132,9 @@ class Api(private val vault: Vault, private val scope: CoroutineScope) {
     }
 
     suspend inline fun <reified T> get(path: String): T = read(authed("GET", path, null))
-    suspend inline fun <reified T> post(path: String, body: Map<String, String>): T = read(authed("POST", path, json(body)))
+    suspend inline fun <reified T> post(path: String, body: Map<String, String>? = null): T = read(run(path, body))
+    /** A POST whose answer doesn't matter. */
+    suspend fun run(path: String, body: Map<String, String>? = null) = authed("POST", path, body?.let(::json) ?: ByteArray(0).toRequestBody())
 
     fun json(body: Map<String, String>): RequestBody = format.encodeToString(body).toRequestBody(JSON)
 

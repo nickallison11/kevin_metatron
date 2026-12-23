@@ -54,6 +54,8 @@ private val InstrumentSerif = FontFamily(Font(R.font.instrument_serif), Font(R.f
 fun ui(size: Int, weight: Int = 400) = TextStyle(fontFamily = Geist, fontSize = size.sp, fontWeight = FontWeight(weight), lineHeight = 1.35.em)
 fun serif(size: Int) = TextStyle(fontFamily = InstrumentSerif, fontSize = size.sp, lineHeight = 1.1.em)
 fun mono(size: Int) = TextStyle(fontFamily = GeistMono, fontSize = size.sp)
+/** Small capitals above a card's title. */
+val eyebrow = mono(11).copy(letterSpacing = 1.4.sp)
 
 @Composable
 fun MetatronTheme(content: @Composable () -> Unit) {

@@ -3,16 +3,20 @@ package id.metatron.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Who is signed in. Lives as long as the app, so turning the phone keeps everything. */
-class Session(private val api: Api, private val scope: CoroutineScope) {
+class Session(private val api: Api, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     sealed interface Phase {
         data object Starting : Phase
         data object Unreachable : Phase
         data object SignedOut : Phase
-        data class SignedIn(val me: Me, val chat: Conversation) : Phase
+        data class SignedIn(val me: Me, val chat: Conversation, val book: Book) : Phase
     }
 
     var phase by mutableStateOf<Phase>(Phase.Starting)
@@ -20,6 +24,9 @@ class Session(private val api: Api, private val scope: CoroutineScope) {
 
     /** Set while a sign-in waits for its two-factor code. */
     var partial by mutableStateOf<String?>(null)
+
+    /** Work for the signed-in account; it stops when they sign out. */
+    private var work: CoroutineScope? = null
 
     init { start() }
 
@@ -31,7 +38,9 @@ class Session(private val api: Api, private val scope: CoroutineScope) {
 
     private suspend fun load() {
         phase = try {
-            Phase.SignedIn(api.get("/auth/me"), Conversation(api, this, scope))
+            val me: Me = api.get("/auth/me")
+            val work = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)).also { work = it }
+            Phase.SignedIn(me, Conversation(api, this, work), Book(me, api, this, prefs, work))
         } catch (e: ApiError) {
             if (e.status == 401) Phase.SignedOut else Phase.Unreachable
         }
@@ -48,11 +57,18 @@ class Session(private val api: Api, private val scope: CoroutineScope) {
         partial = null
     }
 
+    /** The account may have changed (a messaging app was linked). */
+    suspend fun refresh() {
+        val fresh: Me = try { api.get("/auth/me") } catch (_: ApiError) { return }
+        val now = phase
+        if (now is Phase.SignedIn && now.me.id == fresh.id) phase = now.copy(me = fresh)
+    }
+
     fun signOut() {
-        phase = Phase.SignedOut
+        expired()
         scope.launch { api.signOut() }
     }
 
     /** A request came back 401 even after a refresh. */
-    fun expired() { phase = Phase.SignedOut }
+    fun expired() { phase = Phase.SignedOut; work?.cancel(); work = null }
 }

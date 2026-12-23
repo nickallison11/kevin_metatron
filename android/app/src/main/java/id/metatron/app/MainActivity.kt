@@ -27,7 +27,7 @@ class MetatronApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val scope = MainScope()
-        session = Session(Api(Vault(this), scope), scope)
+        session = Session(Api(Vault(this), scope), getSharedPreferences("metatron", MODE_PRIVATE), scope)
     }
 }
 
@@ -51,7 +51,7 @@ private fun Root(session: Session) {
             Quiet("Sign out") { session.signOut() }
         }
         Session.Phase.SignedOut -> SignInScreen(session)
-        is Session.Phase.SignedIn -> key(phase.me.id) { KevinScreen(phase.me, phase.chat, session) }
+        is Session.Phase.SignedIn -> key(phase.me.id) { Main(phase, session) }
     }
 }
 

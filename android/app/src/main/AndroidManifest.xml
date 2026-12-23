@@ -6,7 +6,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
-        android:label="metatron"
+        android:label="${label}"
         android:supportsRtl="true"
         android:theme="@style/Metatron">
         <activity

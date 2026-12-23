@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +59,7 @@ fun Logo(height: Dp) = Image(painterResource(R.drawable.logo), "metatron", Modif
 
 @Composable
 fun Eyebrow(text: String, modifier: Modifier = Modifier) =
-    Text(text.uppercase(), modifier, color = palette.muted, style = mono(11).copy(letterSpacing = 1.4.sp))
+    Text(text.uppercase(), modifier, color = palette.muted, style = eyebrow)
 
 @Composable
 fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
@@ -73,7 +76,7 @@ fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = true, e
 /** A text button with a full-size touch area. */
 @Composable
 fun Quiet(text: String, modifier: Modifier = Modifier, color: Color = palette.brandText, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Kind.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp).padding(horizontal = 4.dp), Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Kind.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp), Alignment.Center) {
         Text(text, color = color, style = ui(15, 500))
     }
 }
@@ -140,3 +143,36 @@ fun Loader(label: String = "Loading") {
         }
     }
 }
+
+@Composable
+fun Card(modifier: Modifier = Modifier, fill: Color = palette.card, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, palette.line, shape).padding(18.dp), Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+fun Chip(text: String, color: Color = palette.muted) =
+    Text(text, Modifier.background(color.copy(alpha = 0.13f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp), color, maxLines = 1, style = ui(12, 500))
+
+@Composable
+fun Muted(text: String, modifier: Modifier = Modifier, size: Int = 14, maxLines: Int = Int.MAX_VALUE) =
+    Text(text, modifier, palette.muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = ui(size))
+
+@Composable
+fun ScoreRow(label: String, value: Double, max: Double, color: Color) = Row(
+    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Muted(label, Modifier.width(76.dp))
+    Box(Modifier.weight(1f).height(5.dp).background(palette.tint, CircleShape)) {
+        Box(Modifier.fillMaxWidth((value / max).toFloat().coerceIn(0f, 1f)).height(5.dp).background(color, CircleShape))
+    }
+    Text(if (max == 5.0) value.oneDecimal else "${value.toInt()}", Modifier.width(34.dp), textAlign = TextAlign.End, style = mono(13))
+}
+
+/** What went wrong, with a way to try again. */
+@Composable
+fun Problem(text: String, modifier: Modifier = Modifier, retry: () -> Unit) =
+    Column(modifier.fillMaxWidth().padding(30.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+        Text(text, color = palette.muted, textAlign = TextAlign.Center)
+        Pill("Try again", primary = false, onClick = retry)
+    }

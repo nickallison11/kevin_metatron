@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -28,17 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -65,17 +58,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.delay
 
-private fun Instant.day(): LocalDate = atZone(ZoneId.systemDefault()).toLocalDate()
-
 @Composable
-fun KevinScreen(me: Me, chat: Conversation, session: Session) {
+fun KevinScreen(me: Me, chat: Conversation) {
     val p = palette
     val list = rememberLazyListState()
     val owner = LocalLifecycleOwner.current
-    var account by rememberSaveable { mutableStateOf(false) }
 
     // Messages from WhatsApp or Telegram show up while the chat is open.
     LaunchedEffect(chat) {
@@ -90,13 +79,7 @@ fun KevinScreen(me: Me, chat: Conversation, session: Session) {
     LaunchedEffect(chat.messages.lastOrNull()?.id, chat.pending) { list.animateScrollToItem(0) }
 
     Column(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Alignment.Center) {
-            Logo(30.dp)
-            Box(
-                Modifier.align(Alignment.CenterEnd).size(48.dp).clip(CircleShape).clickable(role = Kind.Button) { account = true },
-                Alignment.Center,
-            ) { Icon(painterResource(R.drawable.account), "Account", tint = p.brandText) }
-        }
+        TopBar()
         Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth(), Alignment.Center) {
             val newest = remember(chat.messages) { chat.messages.asReversed() }
             LazyColumn(
@@ -111,7 +94,7 @@ fun KevinScreen(me: Me, chat: Conversation, session: Session) {
                     val next = newest.getOrNull(i - 1)
                     val before = newest.getOrNull(i + 1)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (before == null || before.createdAt.day() != m.createdAt.day()) Day(m.createdAt)
+                        if (before == null || before.createdAt.day != m.createdAt.day) Day(m.createdAt)
                         Bubble(m.text, m.mine, m.via.takeUnless { next?.via == it && next?.mine == m.mine })
                     }
                 }
@@ -125,7 +108,6 @@ fun KevinScreen(me: Me, chat: Conversation, session: Session) {
         }
         Composer(me, chat, Modifier.widthIn(max = 720.dp))
     }
-    if (account) AccountSheet(me, { account = false }, session)
 }
 
 @Composable
@@ -142,12 +124,12 @@ private fun Empty(chat: Conversation) {
 @Composable
 private fun Day(at: Instant) {
     val today = LocalDate.now()
-    val text = when (at.day()) {
+    val text = when (at.day) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         else -> DateUtils.formatDateTime(
             LocalContext.current, at.toEpochMilli(),
-            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or if (at.day().year == today.year) 0 else DateUtils.FORMAT_SHOW_YEAR,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or if (at.day.year == today.year) 0 else DateUtils.FORMAT_SHOW_YEAR,
         )
     }
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) { Eyebrow(text) }
@@ -213,20 +195,6 @@ private fun Composer(me: Me, chat: Conversation, modifier: Modifier) {
                     Icon(painterResource(R.drawable.send), "Send", Modifier.size(20.dp), tint = if (canSend) Color.White else p.bg)
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AccountSheet(me: Me, close: () -> Unit, session: Session) {
-    val p = palette
-    ModalBottomSheet(close, containerColor = p.bg, contentColor = p.ink) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(), Arrangement.spacedBy(6.dp)) {
-            Text(me.name, style = serif(30))
-            if (me.name != me.email) Text(me.email, color = p.muted)
-            Text("${me.plan} plan", color = p.muted)
-            Pill("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), primary = false) { close(); session.signOut() }
         }
     }
 }

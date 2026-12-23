@@ -28,6 +28,7 @@ use super::onboarding;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/conversation", get(super::conversation::list).post(super::conversation::send))
         .route("/chat/sessions", get(chat_sessions))
         .route("/chat/history", get(chat_history))
         .route("/chat", post(chat))
@@ -455,9 +456,21 @@ pub(crate) enum KevinReplyError {
 /// Added to Kevin's prompt on WhatsApp and Telegram.
 const MESSAGING_NOTE: &str = "\n\nYou're talking to this user on WhatsApp or Telegram, so keep replies short: a few lines, and one question per message.";
 
-/// The user's current WhatsApp/Telegram conversation, and whether it's new:
-/// one starts after 6 hours without a message.
-async fn messaging_session(state: &AppState, user_id: Uuid) -> Option<(Uuid, bool)> {
+const APP_NOTE: &str = "\n\nYou're talking to this user in the metatron app, so keep replies short: a few lines, and one question per message.";
+
+/// Where the user wrote to Kevin.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Via {
+    /// WhatsApp or Telegram, whichever is linked.
+    Messaging,
+    /// The iPhone and Android apps.
+    App,
+}
+
+/// The user's current conversation, shared by WhatsApp/Telegram and the app,
+/// and whether it's new: one starts after 6 hours without a message. Only
+/// messaging counts towards WhatsApp's 24-hour window.
+async fn messaging_session(state: &AppState, user_id: Uuid, via: Via) -> Option<(Uuid, bool)> {
     let current: Option<(Uuid, bool)> = sqlx::query_as(
         r#"SELECT session_id, last_message_at > now() - interval '6 hours'
              FROM kevin_messaging_sessions WHERE user_id = $1"#,
@@ -471,12 +484,14 @@ async fn messaging_session(state: &AppState, user_id: Uuid) -> Option<(Uuid, boo
         _ => (Uuid::new_v4(), true),
     };
     sqlx::query(
-        r#"INSERT INTO kevin_messaging_sessions (user_id, session_id, last_message_at)
-           VALUES ($1, $2, now())
-           ON CONFLICT (user_id) DO UPDATE SET session_id = EXCLUDED.session_id, last_message_at = now()"#,
+        r#"INSERT INTO kevin_messaging_sessions (user_id, session_id, last_message_at, last_messaging_at)
+           VALUES ($1, $2, now(), CASE WHEN $3 THEN now() END)
+           ON CONFLICT (user_id) DO UPDATE SET session_id = EXCLUDED.session_id, last_message_at = now(),
+               last_messaging_at = COALESCE(EXCLUDED.last_messaging_at, kevin_messaging_sessions.last_messaging_at)"#,
     )
     .bind(user_id)
     .bind(session_id)
+    .bind(via == Via::Messaging)
     .execute(&state.db)
     .await
     .ok()?;
@@ -536,7 +551,7 @@ async fn test_reply(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .ok_or((StatusCode::NOT_FOUND, "no such test account".to_string()))?;
-    match kevin_reply_for_linked_user(&state, user, body.message).await {
+    match kevin_reply_for_linked_user(&state, user, body.message, Via::Messaging).await {
         Ok(reply) => Ok(Json(serde_json::json!({ "reply": reply }))),
         Err(KevinReplyError::Limit(m)) => Err((StatusCode::TOO_MANY_REQUESTS, m)),
         Err(KevinReplyError::ServiceUnavailable) => Err((StatusCode::SERVICE_UNAVAILABLE, "no AI provider".to_string())),
@@ -545,13 +560,15 @@ async fn test_reply(
     }
 }
 
+/// With `Via::App` the caller saves both messages to the conversation.
 pub(crate) async fn kevin_reply_for_linked_user(
     state: &Arc<AppState>,
     user: UserForTelegram,
     message: String,
+    via: Via,
 ) -> Result<String, KevinReplyError> {
     if let Some(reply) =
-        handle_notify_me(state, user.id, user.is_basic || user.is_pro, &message, "messaging").await
+        handle_notify_me(state, user.id, user.is_basic || user.is_pro, &message, if via == Via::App { "app" } else { "messaging" }).await
     {
         return Ok(reply);
     }
@@ -607,7 +624,7 @@ pub(crate) async fn kevin_reply_for_linked_user(
     // the page rather than guessing from the address.
     let message = crate::inbound::expand_links(state, user.id, &message).await;
 
-    let Some((session_id, new_conversation)) = messaging_session(state, user.id).await else {
+    let Some((session_id, new_conversation)) = messaging_session(state, user.id, via).await else {
         tracing::error!("kevin linked user: messaging session failed");
         return Err(KevinReplyError::Internal);
     };
@@ -648,7 +665,10 @@ pub(crate) async fn kevin_reply_for_linked_user(
     let alerts = crate::channel::recent_alerts_section(state, user.id).await;
     let context = format!("{}{follow_ups}{alerts}", build_context(state, user.id, &user.role).await);
     let memory_section = memory_section_from_recalled(recalled);
-    let system = email::localize_links(&kevin_system_prompt(&format!("{context}{memory_section}"), MESSAGING_NOTE));
+    let system = email::localize_links(&kevin_system_prompt(
+        &format!("{context}{memory_section}"),
+        if via == Via::App { APP_NOTE } else { MESSAGING_NOTE },
+    ));
 
     // The same intro follow-up as web chat: ask on a greeting that opens a
     // conversation (at most every 3 days here, since people say hi often),
@@ -725,6 +745,9 @@ pub(crate) async fn kevin_reply_for_linked_user(
         });
     }
 
+    if via == Via::App {
+        return Ok(reply);
+    }
     let db2 = state.db.clone();
     let uid2 = user.id;
     let user_msg = message.clone();
@@ -1009,7 +1032,7 @@ async fn telegram_answer(
 ) -> axum::response::Response {
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
     let user_text = message.clone();
-    match kevin_reply_for_linked_user(state, user, message).await {
+    match kevin_reply_for_linked_user(state, user, message, Via::Messaging).await {
         Ok(mut reply) => {
             // Free accounts: 1 voice reply a week, then text (2026-12-16).
             let access = crate::voice::voice_access(state, user_id).await;

@@ -25,6 +25,7 @@ pub mod match_page;
 pub mod matches;
 pub mod mcp;
 pub mod mcp_auth;
+pub mod conversation;
 pub mod messages;
 pub mod notetaker_connections;
 pub mod oauth;

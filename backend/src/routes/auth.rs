@@ -1123,7 +1123,13 @@ async fn refresh(
         .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid refresh token".to_string()))?;
 
     // No new refresh token when another tab just rotated it; the cookie
-    // already holds the newer one.
+    // already holds the newer one. A caller without the cookie (the apps)
+    // lost the first answer, so it gets another token: the old one, sent
+    // again later, would look like theft and sign out every device.
+    let refresh_token = match refresh_token {
+        None if body_token => auth::reissue_after_race(&state, &presented).await.ok(),
+        t => t,
+    };
     let json = Json(match refresh_token {
         Some(refresh_token) => serde_json::json!({ "token": token, "refresh_token": refresh_token }),
         None => serde_json::json!({ "token": token }),

@@ -109,7 +109,7 @@ pub async fn alert_on(
     sent
 }
 
-/// Part of the open WhatsApp/Telegram conversation (6 hours) when it went out there.
+/// Part of the open conversation (6 hours) when it went out there.
 async fn save(state: &AppState, user_id: Uuid, text: &str, sent: Option<Sent>) {
     let r = sqlx::query(
         r#"INSERT INTO kevin_chat_turns (user_id, role, content, session_id, channel, kind)
@@ -154,7 +154,7 @@ async fn telegram_send(state: &AppState, chat_id: &str, text: &str) -> bool {
 /// hours? Only then may a business message be free text.
 async fn whatsapp_in_window(state: &AppState, digits: &str) -> bool {
     sqlx::query_scalar::<_, Option<bool>>(
-        r#"SELECT bool_or(s.last_message_at > now() - interval '23 hours')
+        r#"SELECT bool_or(s.last_messaging_at > now() - interval '23 hours')
              FROM users u JOIN kevin_messaging_sessions s ON s.user_id = u.id
             WHERE regexp_replace(COALESCE(u.whatsapp_number, ''), '\D', '', 'g') = $1"#,
     )

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-use super::kevin::{kevin_reply_for_linked_user, KevinReplyError, UserForTelegram};
+use super::kevin::{kevin_reply_for_linked_user, KevinReplyError, UserForTelegram, Via};
 use super::onboarding;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -731,7 +731,7 @@ async fn handle_whatsapp_message(
 
     let (user_id, role, tier) = (user.id, user.role.clone(), user.subscription_tier.clone());
     let user_text = text.clone();
-    match kevin_reply_for_linked_user(state, user, text).await {
+    match kevin_reply_for_linked_user(state, user, text, Via::Messaging).await {
         Ok(mut reply) => {
             // Free accounts: 1 voice reply a week, then text (2026-12-16).
             let access = crate::voice::voice_access(state, user_id).await;

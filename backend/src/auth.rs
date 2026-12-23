@@ -339,6 +339,29 @@ pub async fn rotate_refresh_token(
     Ok((user_id, role, access_token, Some(new_raw)))
 }
 
+/// Another refresh token for the session whose token was rotated within the
+/// grace window, for a client that never received the first one.
+pub async fn reissue_after_race(state: &AppState, raw_token: &str) -> Result<String, AuthError> {
+    let session_id: Uuid = sqlx::query_scalar(
+        r#"SELECT session_id FROM refresh_tokens
+            WHERE token_hash = $1 AND session_id IS NOT NULL AND replaced_by IS NOT NULL
+              AND revoked_at > now() - make_interval(secs => $2)"#,
+    )
+    .bind(sha256_hex(raw_token))
+    .bind(ROTATION_GRACE_SECS as f64)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| AuthError::Internal)?
+    .ok_or(AuthError::InvalidCredentials)?;
+    let user_id: Uuid = sqlx::query_scalar("SELECT user_id FROM auth_sessions WHERE id = $1 AND revoked_at IS NULL")
+        .bind(session_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|_| AuthError::Internal)?
+        .ok_or(AuthError::InvalidCredentials)?;
+    Ok(create_refresh_token(state, user_id, session_id).await?.1)
+}
+
 async fn revoke_session(state: &AppState, session_id: Uuid) -> Result<(), AuthError> {
     sqlx::query("UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
         .bind(session_id)

@@ -6,6 +6,8 @@ import SwiftUI
     private(set) var phase: Phase = .starting
     /// Set while a sign-in waits for its two-factor code.
     var partial: String?
+    /// Just signed up: start on the dashboard, with the first steps.
+    private(set) var isNew = false
 
     var me: Me? { if case .signedIn(let me) = phase { me } else { nil } }
 
@@ -45,8 +47,14 @@ import SwiftUI
         await load()
     }
 
+    func signUp(email: String, code: String, password: String) async throws {
+        _ = try await API.shared.signUp(email: email, code: code, password: password)
+        isNew = true
+        await load()
+    }
+
     func signOut() async {
-        phase = .signedOut
+        phase = .signedOut; isNew = false
         await API.shared.signOut()
     }
     /// A request came back 401 even after a refresh.
@@ -60,6 +68,8 @@ struct SignInView: View {
     @State private var code = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var forgot = false
+    @State private var signUp = false
     @FocusState private var focus: Field?
     private enum Field { case email, password, code }
     private var asksCode: Bool { session.partial != nil }
@@ -71,7 +81,7 @@ struct SignInView: View {
             (Text("Good to ").font(.serif(44)) + Text("see you.").font(.serif(44, italic: true)).foregroundStyle(Color.steel))
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
             if asksCode {
-                box("Code from your authenticator app") {
+                box("Code from your authenticator app, or a backup code") {
                     TextField("123456", text: $code).textContentType(.oneTimeCode).keyboardType(.asciiCapable)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .code)
                         .accessibilityLabel("Code")
@@ -94,13 +104,15 @@ struct SignInView: View {
                 Button("Use another account") { session.partial = nil; code = ""; error = nil }.frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 HStack {
-                    Link("Forgot password?", destination: Config.web.appending(path: "auth/forgot-password"))
+                    Button("Forgot password?") { forgot = true }
                     Spacer()
-                    Link("Create account", destination: Config.web.appending(path: "auth/signup"))
-                }.font(.ui(15, "Medium")).frame(minHeight: 44)
+                    Button("Create account") { signUp = true }
+                }.font(.ui(15, "Medium")).foregroundStyle(Color.brandText).frame(minHeight: 44)
             }
         }
         .font(.ui(16))
+        .sheet(isPresented: $forgot) { ForgotView(email: email) }
+        .fullScreenCover(isPresented: $signUp) { SignUpView() }
     }
 
     private func box(_ label: String, @ViewBuilder _ field: () -> some View) -> some View {

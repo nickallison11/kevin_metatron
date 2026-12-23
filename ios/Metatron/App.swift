@@ -52,7 +52,9 @@ struct MainView: View {
     @State private var book: Book
     init(me: Me, session: Session) {
         self.me = me
-        _store = State(initialValue: Store(role: me.kind))
+        let store = Store(role: me.kind)
+        if session.isNew { store.tab = .dashboard }
+        _store = State(initialValue: store)
         _chat = State(initialValue: Conversation(session: session))
         _book = State(initialValue: Book(role: me.kind, session: session))
     }
@@ -103,33 +105,6 @@ struct TopBar: ViewModifier {
 struct Rows<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View { Form { Group { content }.listRowBackground(Color.card) } }
-}
-
-struct AccountView: View {
-    @Environment(Session.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("theme") private var theme = "System"
-    var body: some View {
-        NavigationStack {
-            Rows {
-                if let me = session.me {
-                    Section {
-                        LabeledContent("Email", value: me.email)
-                        LabeledContent("Plan", value: me.plan)
-                        LabeledContent("Kevin also on", value: me.messagingApp ?? "Email")
-                    }
-                }
-                Section {
-                    Picker("Theme", selection: $theme) { ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) } }
-                    Link("Settings on the website", destination: Config.web.appending(path: "login"))
-                }
-                Section { Button("Sign out", role: .destructive) { dismiss(); Task { await session.signOut() } } }
-            }
-            .font(.ui(16)).scrollContentBackground(.hidden).background(Color.bg)
-            .navigationTitle(session.me?.name ?? "Account").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close") } }
-        }
-    }
 }
 
 struct FieldBox: ViewModifier {

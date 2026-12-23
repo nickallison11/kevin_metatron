@@ -304,7 +304,6 @@ struct GetStarted: View {
     let ready: Bool
     @State private var link: URL?
     @State private var aiConnected = false
-    private struct Code: Decodable { let code: String? }
     private struct Connection: Decodable {}
     private var app: String { me.preferredChannel == "telegram" ? "Telegram" : "WhatsApp" }
 
@@ -343,11 +342,7 @@ struct GetStarted: View {
 
     /// The app sends a one-time code, so the number or account is the user's own.
     private func prepare() async {
-        let telegram = app == "Telegram"
-        guard let code = (try? await API.shared.post(telegram ? "/auth/telegram/link-token" : "/auth/whatsapp/link-code") as Code)?.code else { return }
-        var u = URLComponents(string: telegram ? Config.telegram : Config.whatsapp)!
-        u.queryItems = [telegram ? .init(name: "start", value: code) : .init(name: "text", value: "Hi Kevin, I just signed up on metatron. Link my metatron account: \(code)")]
-        link = u.url
+        link = try? await KevinLink.make(app, hello: "Hi Kevin, I just signed up on metatron. ")
     }
 
     private func step(_ n: Int, _ title: String, done: Bool, @ViewBuilder _ action: () -> some View) -> some View {

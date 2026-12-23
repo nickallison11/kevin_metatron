@@ -43,6 +43,8 @@ struct EditSheet<Content: View>: View {
     let title: String
     var action = "Save"
     var ready = true
+    /// Off when another step follows in the same sheet.
+    var last = true
     let save: () async throws -> Void
     @ViewBuilder var content: Content
     @State private var busy = false
@@ -67,7 +69,7 @@ struct EditSheet<Content: View>: View {
     private func run() {
         busy = true; problem = nil
         Task {
-            do { try await save(); dismiss() }
+            do { try await save(); if last { dismiss() } }
             catch { problem = error.localizedDescription }
             busy = false
         }

@@ -35,6 +35,8 @@ struct Me: Decodable, Equatable {
     /// App picked at sign-up; nil for older accounts.
     let preferredChannel: String?
     let channelConnectedAt: Date?
+    let totpEnabled: Bool
+    let backupCodesRemaining: Int
 
     var kind: Role { role == "INVESTOR" ? .investor : role == "STARTUP" ? .founder : .connector }
     var name: String {
@@ -54,19 +56,8 @@ struct Me: Decodable, Equatable {
 struct LoginAnswer: Decodable {
     let token, refreshToken, partialToken: String?
     let requires2fa: Bool?
-    enum CodingKeys: String, CodingKey {
-        case token, refreshToken, partialToken
-        case requires2fa = "requires_2fa"
-        init?(stringValue s: String) {
-            switch s {
-            case "token": self = .token
-            case "refreshToken", "refresh_token": self = .refreshToken
-            case "partialToken", "partial_token": self = .partialToken
-            case "requires2fa", "requires_2fa", "requires2Fa": self = .requires2fa
-            default: return nil
-            }
-        }
-    }
+    /// The decoder turns "requires_2fa" into "requires2Fa".
+    enum CodingKeys: String, CodingKey { case token, refreshToken, partialToken, requires2fa = "requires2Fa" }
 }
 
 /// Talks to the backend. Access tokens last 20 minutes and stay in memory;
@@ -91,6 +82,26 @@ actor API {
     }
     func signIn(code: String, partial: String) async throws -> LoginAnswer {
         try keep(await send("POST", "/auth/2fa/login", ["code": code, "partial_token": partial], token: nil))
+    }
+    func signUp(email: String, code: String, password: String) async throws -> LoginAnswer {
+        try keep(await send("POST", "/auth/signup/verify", ["email": email, "code": code, "password": password], token: nil))
+    }
+    /// A request from someone who isn't signed in.
+    func visitor(_ path: String, _ body: [String: String]) async throws { _ = try await raw("POST", path, Payload(json: body), token: nil) }
+
+    /// Signs out the other devices; this one gets new tokens.
+    func changePassword(_ current: String, to new: String) async throws {
+        _ = try keep(Self.read(await confirmed("/auth/change-password", ["current_password": current, "new_password": new])))
+    }
+    func changeEmail(to new: String, password: String) async throws {
+        _ = try await confirmed("/auth/change-email", ["current_password": password, "new_email": new])
+    }
+    /// Here a 401 means the typed password is wrong, not that the sign-in
+    /// ended, so the token is checked first.
+    private func confirmed(_ path: String, _ body: [String: String]) async throws -> Data {
+        let _: Data = try await authed("GET", "/auth/me", nil)
+        do { return try await raw("PUT", path, Payload(json: body), token: access) }
+        catch let e as APIError where e.status == 401 { throw APIError(status: 403, message: "That's not your current password.") }
     }
     private func keep(_ a: LoginAnswer) throws -> LoginAnswer {
         if let t = a.token, let r = a.refreshToken { try Keychain.write(r); access = t }

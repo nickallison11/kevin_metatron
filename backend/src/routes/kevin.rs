@@ -3653,6 +3653,7 @@ async fn run_kevin_routed(
 /// Free accounts' model for money/runway questions (see `needs_reasoning`).
 const REASONING_GEMINI_MODEL: &str = "gemini-3.8-flash";
 
+/// Kevin's text as it's sent and saved: no markdown, match links kept short.
 fn strip_markdown(text: &str) -> String {
     let mut result = String::new();
     let mut chars = text.chars().peekable();
@@ -3674,7 +3675,7 @@ fn strip_markdown(text: &str) -> String {
         }
         result.push(c);
     }
-    result
+    super::match_page::tidy_links(&result)
 }
 
 pub(crate) fn format_check_size(n: i64) -> String {

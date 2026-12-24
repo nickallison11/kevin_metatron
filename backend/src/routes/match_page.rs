@@ -129,6 +129,30 @@ pub(crate) fn key_in(text: &str) -> Option<&str> {
     (is_code(key) || Uuid::parse_str(key).is_ok()).then_some(key)
 }
 
+/// Short links without anything after the code. Kevin added a made-up
+/// "?v=…&t=…" to them, copying older links in the conversation (2026-12-24).
+pub(crate) fn tidy_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("/m/") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        rest = after;
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        if !is_code(&rest[..end]) || !rest[end..].starts_with('?') {
+            continue;
+        }
+        let (code, tail) = rest.split_at(end);
+        out.push_str(code);
+        let stop = tail.find(|c: char| !c.is_ascii_alphanumeric() && !"?&=%.-_".contains(c)).unwrap_or(tail.len());
+        // "…?" or "….": the sentence's own full stop or question mark stays.
+        let extra = tail[..stop].trim_end_matches(['.', '?']);
+        rest = &tail[extra.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The match and the viewer a short link was made for.
 async fn by_code(state: &AppState, code: &str) -> Result<(Uuid, Uuid), (StatusCode, String)> {
     if !is_code(code) {
@@ -766,6 +790,24 @@ mod tests {
         assert_eq!(key_in("see /m/short"), None);
         assert_eq!(key_in("see /m/ééééééééééééééééééééééé"), None);
         assert_eq!(key_in("nothing here"), None);
+    }
+
+    // Regression: Kevin put an old link's signature after a short code.
+    #[test]
+    fn nothing_after_a_short_code() {
+        use super::tidy_links;
+        let l = "https://kevin.metatron.id/m/Ab3dE5gH7jK9";
+        let tail = "?v=79b628c4-917f-46da-99ac-cbf28b478797&t=1800717249.e8d8f0";
+        assert_eq!(tidy_links(&format!("A ({l}{tail}) é, B {l}{tail}. C: {l}{tail}")), format!("A ({l}) é, B {l}. C: {l}"));
+        for same in [
+            format!("Have you seen {l}? Yes."),
+            format!("{l}\n{l}"),
+            // A long link needs its signature.
+            format!("https://kevin.metatron.id/m/8b1b9a02-1111-4222-8333-444455556666{tail}"),
+            "see /m/ or /m/é?".to_string(),
+        ] {
+            assert_eq!(tidy_links(&same), same);
+        }
     }
 
     #[test]

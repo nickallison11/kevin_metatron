@@ -45,6 +45,7 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .merge(routes::mcp::router())
         .merge(routes::mcp_auth::router())
         .nest("/kevin", routes::kevin::router())
+        .nest("/push", crate::push::router())
         .nest("/kevin-matches", routes::kevin_matches::router())
         .nest("/match-page", routes::match_page::router())
         .nest("/linkedin", crate::linkedin::router())

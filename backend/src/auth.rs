@@ -184,7 +184,7 @@ pub const SESSION_MAX_SECS: i64 = 30 * 24 * 3600;
 /// A device not used for this long is signed out. Activity is counted per
 /// device (`auth_sessions.last_active_at`, touched by `require_user`); the
 /// background token refresh doesn't count.
-const IDLE_TIMEOUT_SECS: i64 = 7 * 24 * 3600;
+pub const IDLE_TIMEOUT_SECS: i64 = 7 * 24 * 3600;
 
 /// Two tabs can refresh with the same token at once. The loser presents a
 /// token rotated moments ago; within this window that's a race, not theft.
@@ -409,6 +409,18 @@ pub async fn revoke_all_refresh_tokens(state: &AppState, user_id: Uuid) -> Resul
         .await
         .map_err(|_| AuthError::Internal)?;
     Ok(())
+}
+
+/// The session (signed-in device) an access token belongs to.
+pub fn session_of(state: &AppState, access_token: &str) -> Option<Uuid> {
+    let claims = jsonwebtoken::decode::<Claims>(
+        access_token,
+        &state.jwt_decoding,
+        &jsonwebtoken::Validation::new(Algorithm::HS256),
+    )
+    .ok()?
+    .claims;
+    Uuid::parse_str(claims.sid.as_deref()?).ok()
 }
 
 /// Records activity on the device behind an access token, and reports

@@ -109,6 +109,7 @@ private fun Content(me: Me, book: Book, session: Session, seeAll: () -> Unit) {
     if (!founder) Box(side) { Summary(book) }
     book.claim?.let { key(it.id) { Box(side) { ClaimCard(it, book) } } }
     if (starting) Box(side) { GetStarted(me, ready, book, session, seeAll) }
+    if (session.push.offer(me)) Box(side) { PushCard(me, session.push, book.push) }
     book.requests.forEachIndexed { i, r -> key(r.id) { Box(side) { Request(r, i == 0, book) } } }
     if (founder && book.requests.isEmpty() && !starting) Card(side, p.feature) {
         Text("NEXT STEP FROM KEVIN", color = p.steel, style = eyebrow)

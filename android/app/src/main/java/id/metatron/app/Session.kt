@@ -11,7 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Who is signed in. Lives as long as the app, so turning the phone keeps everything. */
-class Session(val api: Api, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
+class Session(val api: Api, val push: Push, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     sealed interface Phase {
         data object Starting : Phase
         data object Unreachable : Phase
@@ -79,6 +79,12 @@ class Session(val api: Api, private val prefs: SharedPreferences, private val sc
         (phase as? Phase.SignedIn)?.let { if (it.book.role != Role.Connector) it.book.nav.tab = Tab.Dashboard }
     }
 
+    /** A notification was tapped; it opens once the account is there. */
+    var opened by mutableStateOf<Opened?>(null)
+
+    /** Work that outlives a screen, such as answering a notification. */
+    fun launch(work: suspend Session.() -> Unit) { scope.launch { work() } }
+
     /** The account may have changed (a messaging app was linked). */
     suspend fun refresh() {
         val fresh: Me = try { api.get("/auth/me") } catch (_: ApiError) { return }
@@ -92,5 +98,5 @@ class Session(val api: Api, private val prefs: SharedPreferences, private val sc
     }
 
     /** A request came back 401 even after a refresh. */
-    fun expired() { phase = Phase.SignedOut; work?.cancel(); work = null }
+    fun expired() { phase = Phase.SignedOut; work?.cancel(); work = null; push.signedOut() }
 }

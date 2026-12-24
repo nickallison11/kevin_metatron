@@ -1,7 +1,7 @@
 //! Kevin writing first: every alert goes through `alert` (2026-12-22), which
-//! picks the user's one messaging channel and saves the message to their
-//! conversation. The app's push notifications will be the first choice here
-//! once it exists. Emails are sent by the caller.
+//! sends it once and saves the message to their conversation: as a
+//! notification in the app (`push`) when a phone has those on, otherwise on
+//! the user's one messaging channel. Emails are sent by the caller.
 //! WhatsApp only allows free text within 24 hours of the user's last message;
 //! after that it takes an approved template, or nothing is sent.
 
@@ -18,6 +18,8 @@ pub struct Template<'a> {
 /// How an alert reached the user.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sent {
+    /// A notification from the app.
+    App,
     Telegram,
     WhatsApp,
     /// Outside the 24-hour window: they got the template, not the text.
@@ -27,6 +29,7 @@ pub enum Sent {
 impl Sent {
     pub fn app_name(self) -> &'static str {
         match self {
+            Sent::App => "the metatron app",
             Sent::Telegram => "Telegram",
             Sent::WhatsApp | Sent::WhatsAppTemplate => "WhatsApp",
         }
@@ -35,6 +38,7 @@ impl Sent {
     /// As stored in kevin_chat_turns.channel.
     fn column(self) -> &'static str {
         match self {
+            Sent::App => "app",
             Sent::Telegram => "telegram",
             Sent::WhatsApp | Sent::WhatsAppTemplate => "whatsapp",
         }
@@ -82,16 +86,17 @@ pub async fn user_by_email(state: &AppState, email: &str) -> Option<Uuid> {
         .flatten()
 }
 
-/// Sends `text` as Kevin on the user's channel and saves it to their
+/// Sends `text` as Kevin in the app or on the user's channel and saves it to their
 /// conversation, also when no channel could carry it. None when it wasn't
-/// sent (no channel linked, it failed, or WhatsApp needed a template).
+/// sent (no app or channel linked, it failed, or WhatsApp needed a template).
 pub async fn alert(state: &AppState, user_id: Uuid, text: &str, template: Option<Template<'_>>) -> Option<Sent> {
     let route = route(state, user_id).await;
     alert_on(state, user_id, route, text, text, template).await
 }
 
 /// `alert` for a caller that already looked up the route, saving `saved`
-/// instead of `text` (e.g. with details that go out as a contact card).
+/// instead of `text` (e.g. with details that go out as a contact card). The
+/// app shows `saved`: it has no contact cards.
 pub async fn alert_on(
     state: &AppState,
     user_id: Uuid,
@@ -101,6 +106,7 @@ pub async fn alert_on(
     template: Option<Template<'_>>,
 ) -> Option<Sent> {
     let sent = match route {
+        _ if crate::push::send(state, user_id, saved).await => Some(Sent::App),
         Some(Route::Telegram(chat)) => telegram_send(state, &chat, text).await.then_some(Sent::Telegram),
         Some(Route::WhatsApp(number)) => whatsapp_send(state, &number, text, template).await,
         None => None,

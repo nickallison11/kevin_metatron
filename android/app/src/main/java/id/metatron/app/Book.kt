@@ -24,6 +24,9 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     private val myId = me.id
     val founder get() = role == Role.Founder
 
+    /** Turning notifications on or off. */
+    val push = Work(scope)
+
     /** Null until loaded. */
     var picks by mutableStateOf<List<Pick>?>(null); private set
     var finding by mutableStateOf(false); private set

@@ -413,7 +413,12 @@ private fun About(label: String, value: String?, why: String?, modifier: Modifie
 @Serializable private data class Emails(val weeklyMatches: Boolean, val unsubscribedAll: Boolean)
 
 @Composable
-fun NotificationsPage(book: Book) = SwitchesPage("Notifications", book, "/subscriptions/email-preferences", "/subscriptions/email-preferences", Emails.serializer()) { e, change ->
+fun NotificationsPage(me: Me, book: Book, session: Session) = SwitchesPage("Notifications", book, "/subscriptions/email-preferences", "/subscriptions/email-preferences", Emails.serializer()) { e, change ->
+    val push = session.push
+    val turnOn = rememberPushSwitch(me, push, book.push)
+    Rows(if (push.on(me)) null else "Kevin uses ${me.messagingApp ?: "email"} instead.",
+        { SwitchLine("Notifications on this phone", push.on(me), book.push.busy == null) { if (it) turnOn() else book.push.run { push.turnOff(me) } } })
+    book.push.problem?.let { Bad(it) }
     Rows("Every Tuesday", { SwitchLine("Weekly matches email", e.weeklyMatches && !e.unsubscribedAll, !e.unsubscribedAll) { change(e.copy(weeklyMatches = it)) } })
     Rows("Receipts and security emails still send.", { SwitchLine("Unsubscribe from all emails", e.unsubscribedAll) { change(e.copy(unsubscribedAll = it)) } })
 }

@@ -354,7 +354,9 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         let t = crate::channel::Template { name: "intro_update", params: vec![company.clone(), link] };
         let sent = crate::channel::alert_on(state, investor_user_id, route.clone(), text, &inv_msg_with_contact, Some(t)).await;
 
-        if let (Some(crate::channel::Route::Telegram(tg)), Some(bot)) = (&route, state.telegram_bot_token.as_deref()) {
+        if let (Some(crate::channel::Route::Telegram(tg)), Some(bot), false) =
+            (&route, state.telegram_bot_token.as_deref(), sent == Some(crate::channel::Sent::App))
+        {
             if let Some(phone) = telegram_card_phone {
                 match state
                     .http_client

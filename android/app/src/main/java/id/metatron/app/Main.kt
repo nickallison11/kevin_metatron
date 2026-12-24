@@ -67,6 +67,16 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
             }
         }
     }
+    WhileShown(who.me.id) { session.push.check(who.me) }
+    LaunchedEffect(session.opened) {
+        val o = session.opened ?: return@LaunchedEffect
+        session.opened = null
+        if (o.user != who.me.id) return@LaunchedEffect
+        nav.pages.clear()
+        nav.tab = Tab.Kevin
+        book.opened = o.match.takeIf { book.role != Role.Connector }
+        who.chat.reload()
+    }
     // What was typed on a page is forgotten once it closes.
     val known = remember { mutableSetOf<String>() }
     val open = nav.pages.map { it.id }
@@ -126,7 +136,7 @@ private fun PageContent(page: Page, me: Me, book: Book, session: Session) = when
     Page.KevinOn -> KevinOnPage(me, book, session)
     Page.Security -> SecurityPage(me, book, session)
     is Page.TwoFactor -> TwoFactorPage(page.job, me, book, session)
-    Page.Notifications -> NotificationsPage(book)
+    Page.Notifications -> NotificationsPage(me, book, session)
     Page.Sharing -> SharingPage(me, book)
     Page.Listing -> ListingPage(book)
     Page.DeleteAccount -> DeleteAccountPage(me, book, session)

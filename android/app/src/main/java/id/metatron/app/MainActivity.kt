@@ -1,6 +1,7 @@
 package id.metatron.app
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,15 +28,25 @@ class MetatronApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val scope = MainScope()
-        session = Session(Api(Vault(this), scope), getSharedPreferences("metatron", MODE_PRIVATE), scope)
+        val prefs = getSharedPreferences("metatron", MODE_PRIVATE)
+        val api = Api(Vault(this), scope)
+        session = Session(api, Push(this, api, prefs, scope), prefs, scope)
     }
 }
 
 class MainActivity : ComponentActivity() {
+    private val session get() = (application as MetatronApp).session
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Opened.from(intent)?.let { session.opened = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val session = (application as MetatronApp).session
+        // Turning the phone starts this again with the same tap.
+        if (savedInstanceState == null) Opened.from(intent)?.let { session.opened = it }
         setContent { MetatronTheme(session.theme) { Root(session) } }
     }
 }

@@ -1,9 +1,10 @@
 //! Match page (2026-12-12): a simple, Boardy-style card for one match that
-//! Kevin links to on WhatsApp/Telegram. The link is signed for one person
-//! and one match, so it opens without signing in. The match's owner can ask
+//! Kevin links to on WhatsApp/Telegram. A link is for one person and one
+//! match, so it opens without signing in. The match's owner can ask
 //! for the intro or pass; the person an intro was requested from can accept
 //! or decline. The web app itself is mostly settings now.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -27,11 +28,11 @@ const LINK_DAYS: i64 = 30;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/:match_id", get(show))
-        .route("/:match_id/act", post(act))
+        .route("/:key", get(show))
+        .route("/:key/act", post(act))
         // The same card inside the web app, for the signed-in user.
-        .route("/:match_id/me", get(show_me))
-        .route("/:match_id/me/act", post(act_me))
+        .route("/:key/me", get(show_me))
+        .route("/:key/me/act", post(act_me))
 }
 
 fn mac(state: &AppState, match_id: Uuid, viewer: Uuid, expires: i64) -> String {
@@ -40,9 +41,78 @@ fn mac(state: &AppState, match_id: Uuid, viewer: Uuid, expires: i64) -> String {
     hex::encode(m.finalize().into_bytes())
 }
 
+/// Letters and digits in a short link's code: about 71 bits, since the code
+/// alone opens the match.
+const CODE_LEN: usize = 12;
+
+fn new_code() -> String {
+    use rand::{distributions::Alphanumeric, rngs::OsRng, Rng};
+    OsRng.sample_iter(&Alphanumeric).take(CODE_LEN).map(char::from).collect()
+}
+
+fn is_code(key: &str) -> bool {
+    key.len() == CODE_LEN && key.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 /// The match page link for `viewer` (the match's owner, or the person an
 /// intro was requested from).
-pub(crate) fn url(state: &AppState, match_id: Uuid, viewer: Uuid) -> String {
+pub(crate) async fn url(state: &AppState, match_id: Uuid, viewer: Uuid) -> String {
+    urls(state, &[match_id], viewer).await.remove(&match_id).unwrap_or_else(|| signed_url(state, match_id, viewer))
+}
+
+/// The same for several matches at once.
+pub(crate) async fn urls(state: &AppState, matches: &[Uuid], viewer: Uuid) -> HashMap<Uuid, String> {
+    let codes = codes(state, matches, viewer).await.unwrap_or_else(|e| {
+        tracing::warn!("match links for {viewer}: {e}");
+        HashMap::new()
+    });
+    let base = state.frontend_url.trim_end_matches('/');
+    matches
+        .iter()
+        .map(|id| (*id, codes.get(id).map_or_else(|| signed_url(state, *id, viewer), |c| format!("{base}/m/{c}"))))
+        .collect()
+}
+
+/// A code is given out again for its first week, then replaced, so every
+/// link works for three to four weeks and none past LINK_DAYS.
+async fn codes(state: &AppState, matches: &[Uuid], viewer: Uuid) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    if matches.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut codes: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT match_id, code FROM match_links
+          WHERE viewer_id = $1 AND match_id = ANY($2) AND expires_at > NOW() + make_interval(days => $3)",
+    )
+    .bind(viewer)
+    .bind(matches)
+    .bind(LINK_DAYS as i32 - 7)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .collect();
+    let new: Vec<(Uuid, String)> = matches.iter().filter(|id| !codes.contains_key(id)).map(|id| (*id, new_code())).collect();
+    if new.is_empty() {
+        return Ok(codes);
+    }
+    let (ids, fresh): (Vec<Uuid>, Vec<String>) = new.iter().cloned().unzip();
+    sqlx::query("DELETE FROM match_links WHERE expires_at < NOW()").execute(&state.db).await?;
+    sqlx::query(
+        "INSERT INTO match_links (code, match_id, viewer_id, expires_at)
+         SELECT n.code, n.match_id, $3, NOW() + make_interval(days => $4) FROM UNNEST($1::uuid[], $2::text[]) AS n(match_id, code)",
+    )
+    .bind(&ids)
+    .bind(&fresh)
+    .bind(viewer)
+    .bind(LINK_DAYS as i32)
+    .execute(&state.db)
+    .await?;
+    codes.extend(new);
+    Ok(codes)
+}
+
+/// The long link, signed instead of stored: links sent before 2026-12-24, and
+/// when a short one can't be saved.
+fn signed_url(state: &AppState, match_id: Uuid, viewer: Uuid) -> String {
     let expires = (chrono::Utc::now() + chrono::Duration::days(LINK_DAYS)).timestamp();
     format!(
         "{}/m/{match_id}?v={viewer}&t={expires}.{}",
@@ -51,23 +121,73 @@ pub(crate) fn url(state: &AppState, match_id: Uuid, viewer: Uuid) -> String {
     )
 }
 
-#[derive(Deserialize)]
+/// The part after /m/ in the first match link in a text: a code, or a match ID.
+pub(crate) fn key_in(text: &str) -> Option<&str> {
+    let after = text.split("/m/").nth(1)?;
+    let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(after.len());
+    let key = &after[..end];
+    (is_code(key) || Uuid::parse_str(key).is_ok()).then_some(key)
+}
+
+/// The match and the viewer a short link was made for.
+async fn by_code(state: &AppState, code: &str) -> Result<(Uuid, Uuid), (StatusCode, String)> {
+    if !is_code(code) {
+        return Err(bad_link());
+    }
+    sqlx::query_as("SELECT match_id, viewer_id FROM match_links WHERE code = $1 AND expires_at > NOW()")
+        .bind(code)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .ok_or_else(bad_link)
+}
+
+/// The match a link's key stands for. Says nothing about who may see it.
+pub(crate) async fn match_of(state: &AppState, key: &str) -> Result<Uuid, (StatusCode, String)> {
+    match Uuid::parse_str(key) {
+        Ok(id) => Ok(id),
+        Err(_) => by_code(state, key).await.map(|(id, _)| id),
+    }
+}
+
+/// A person looking at a match.
 struct Signed {
     v: Uuid,
+}
+
+/// The signature on a long link; empty on a short one.
+#[derive(Deserialize)]
+struct Signature {
+    #[serde(default)]
+    v: String,
+    #[serde(default)]
     t: String,
 }
 
-fn verify(state: &AppState, match_id: Uuid, s: &Signed) -> Result<(), (StatusCode, String)> {
-    let bad = || (StatusCode::FORBIDDEN, "This link has expired or isn't valid. Ask Kevin for a new one.".to_string());
-    let (exp, sig) = s.t.split_once('.').ok_or_else(bad)?;
-    let expires: i64 = exp.parse().map_err(|_| bad())?;
+fn bad_link() -> (StatusCode, String) {
+    (StatusCode::FORBIDDEN, "This link has expired or isn't valid. Ask Kevin for a new one.".to_string())
+}
+
+/// The match and viewer of a link opened without signing in.
+async fn open(state: &AppState, key: &str, s: &Signature) -> Result<(Uuid, Uuid), (StatusCode, String)> {
+    let Ok(match_id) = Uuid::parse_str(key) else {
+        return by_code(state, key).await;
+    };
+    let viewer = Uuid::parse_str(&s.v).map_err(|_| bad_link())?;
+    verify(state, match_id, viewer, &s.t)?;
+    Ok((match_id, viewer))
+}
+
+fn verify(state: &AppState, match_id: Uuid, viewer: Uuid, t: &str) -> Result<(), (StatusCode, String)> {
+    let (exp, sig) = t.split_once('.').ok_or_else(bad_link)?;
+    let expires: i64 = exp.parse().map_err(|_| bad_link())?;
     if expires < chrono::Utc::now().timestamp() {
-        return Err(bad());
+        return Err(bad_link());
     }
-    let expected = mac(state, match_id, s.v, expires);
+    let expected = mac(state, match_id, viewer, expires);
     let same = expected.len() == sig.len()
         && expected.bytes().zip(sig.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
-    if same { Ok(()) } else { Err(bad()) }
+    if same { Ok(()) } else { Err(bad_link()) }
 }
 
 fn internal<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
@@ -365,30 +485,31 @@ fn card_for(p: &Person) -> Card {
     }
 }
 
-/// GET /match-page/:match_id?v=&t= — the card, why it fits, and what the
+/// GET /match-page/:key — a short link's code, or a match ID with ?v=&t=: the card, why it fits, and what the
 /// viewer can do.
 async fn show(
     State(state): State<Arc<AppState>>,
-    Path(match_id): Path<Uuid>,
-    Query(s): Query<Signed>,
+    Path(key): Path<String>,
+    Query(s): Query<Signature>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    verify(&state, match_id, &s)?;
-    view(&state, match_id, s.v).await.map(Json)
+    let (match_id, viewer) = open(&state, &key, &s).await?;
+    view(&state, match_id, viewer).await.map(Json)
 }
 
-/// GET /match-page/:match_id/me — the card for the signed-in user.
+/// GET /match-page/:key/me — the card for the signed-in user.
 async fn show_me(
     State(state): State<Arc<AppState>>,
-    Path(match_id): Path<Uuid>,
+    Path(key): Path<String>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = crate::identity::require_user(&state, bearer.token()).await?;
+    let match_id = match_of(&state, &key).await?;
     view(&state, match_id, user.id).await.map(Json)
 }
 
 async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Value, (StatusCode, String)> {
     let state = state.clone();
-    let s = Signed { v: viewer, t: String::new() };
+    let s = Signed { v: viewer };
     let m = load_match(&state, match_id).await?;
     let side = side(&m, s.v)?;
     let other = match side {
@@ -508,6 +629,8 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
     };
 
     Ok(json!({
+        // For the apps, which may have opened it by a short link.
+        "id": match_id,
         "viewer_name": viewer_name,
         "viewer_role": viewer_role,
         "other_user_id": other,
@@ -530,31 +653,32 @@ struct Act {
     reason: Option<String>,
 }
 
-/// POST /match-page/:match_id/act?v=&t= {action: intro|pass|accept|decline, reason?}
+/// POST /match-page/:key/act {action: intro|pass|accept|decline, reason?}
 async fn act(
     State(state): State<Arc<AppState>>,
-    Path(match_id): Path<Uuid>,
-    Query(s): Query<Signed>,
+    Path(key): Path<String>,
+    Query(s): Query<Signature>,
     Json(body): Json<Act>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    verify(&state, match_id, &s)?;
-    do_act(&state, match_id, s.v, body).await.map(Json)
+    let (match_id, viewer) = open(&state, &key, &s).await?;
+    do_act(&state, match_id, viewer, body).await.map(Json)
 }
 
-/// POST /match-page/:match_id/me/act — the same actions, signed in.
+/// POST /match-page/:key/me/act — the same actions, signed in.
 async fn act_me(
     State(state): State<Arc<AppState>>,
-    Path(match_id): Path<Uuid>,
+    Path(key): Path<String>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Json(body): Json<Act>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = crate::identity::require_user(&state, bearer.token()).await?;
+    let match_id = match_of(&state, &key).await?;
     do_act(&state, match_id, user.id, body).await.map(Json)
 }
 
 async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) -> Result<Value, (StatusCode, String)> {
     let state = state.clone();
-    let s = Signed { v: viewer, t: String::new() };
+    let s = Signed { v: viewer };
     let m = load_match(&state, match_id).await?;
     let side = side(&m, s.v)?;
     let reason = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
@@ -624,6 +748,25 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
 #[cfg(test)]
 mod tests {
     use super::{international, money, stage_name};
+
+    #[test]
+    fn link_codes() {
+        let (a, b) = (super::new_code(), super::new_code());
+        assert!(super::is_code(&a) && super::is_code(&b) && a != b);
+        assert!(!super::is_code("short") && !super::is_code("Ab3dE5gH7jK-") && !super::is_code("ééééééabcdef"));
+    }
+
+    #[test]
+    fn finds_the_link_in_a_text() {
+        use super::key_in;
+        let id = "8b1b9a02-1111-4222-8333-444455556666";
+        assert_eq!(key_in("Accept: https://kevin.metatron.id/m/Ab3dE5gH7jK9"), Some("Ab3dE5gH7jK9"));
+        assert_eq!(key_in("(https://kevin.metatron.id/m/Ab3dE5gH7jK9). Bye"), Some("Ab3dE5gH7jK9"));
+        assert_eq!(key_in(&format!("https://kevin.metatron.id/m/{id}?v=1&t=2.3")), Some(id));
+        assert_eq!(key_in("see /m/short"), None);
+        assert_eq!(key_in("see /m/ééééééééééééééééééééééé"), None);
+        assert_eq!(key_in("nothing here"), None);
+    }
 
     #[test]
     fn stage_names() {

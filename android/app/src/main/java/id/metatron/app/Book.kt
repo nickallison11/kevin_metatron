@@ -167,7 +167,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
 
     /** Shows up in the founder's deck views. */
     fun deckOpened(id: String, page: MatchPage) {
-        val path = if (page.side == "recipient") "/kevin-matches/$id/view-deck" else "/deck-views/${page.otherUserId ?: return}"
+        val path = if (page.side == "recipient") "/kevin-matches/${page.id ?: id}/view-deck" else "/deck-views/${page.otherUserId ?: return}"
         scope.launch { try { api.run(path) } catch (_: ApiError) {} }
     }
 

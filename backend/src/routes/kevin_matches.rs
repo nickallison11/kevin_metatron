@@ -1825,9 +1825,10 @@ async fn send_strong_match_alert(state: &AppState, user_id: Uuid, match_type: &s
     .await
     .ok()
     .flatten();
-    let link = page
-        .map(|id| crate::routes::match_page::url(state, id, user_id))
-        .unwrap_or_else(|| matches_href.clone());
+    let link = match page {
+        Some(id) => crate::routes::match_page::url(state, id, user_id).await,
+        None => matches_href.clone(),
+    };
     let text = format!(
         "Kevin found a strong match for you: {} ({}% fit){detail}\n\nAsk for the intro or pass: {link}",
         m.name, m.score
@@ -2010,7 +2011,7 @@ pub(crate) async fn request_intro_for(
 
         if let Some((founder_email, company_name)) = founder {
             let company = company_name.unwrap_or_else(|| "your company".to_string());
-            let review_url = crate::routes::match_page::url(&state, match_id, founder_id);
+            let review_url = crate::routes::match_page::url(&state, match_id, founder_id).await;
             let subject = format!("{} would like an intro", investor_name);
             let html = email::intro_requested_founder_html(&investor_name, &company, &review_url);
             let msg = format!("{} would like an intro to {}. Accept or decline here: {}", investor_name, company, review_url);
@@ -2272,6 +2273,7 @@ pub(crate) async fn request_intro_for(
 
             let to_email = intro_test_email().unwrap_or_else(|| investor_email.clone());
 
+            let link = crate::routes::match_page::url(&state, match_id, investor_user_id).await;
             // Investor email
             let deck_url = founder_deck_url.as_deref();
             let reasoning_str: &str = if reasoning.trim().is_empty() {
@@ -2293,7 +2295,7 @@ pub(crate) async fn request_intro_for(
                     &founder_sector,
                     reasoning_str,
                     deck_url,
-                    Some(&crate::routes::match_page::url(&state, match_id, investor_user_id)),
+                    Some(&link),
                 ),
             )
             .await;
@@ -2305,7 +2307,6 @@ pub(crate) async fn request_intro_for(
             };
             let mut sent = None;
             if let Some(alert_to) = alert_to {
-                let link = crate::routes::match_page::url(&state, match_id, investor_user_id);
                 let msg = format!(
                     "👋 {}, Kevin here.\n\nI've matched you with a founder I think you should meet.\n\nHere's why:\n{}\n\n🏢 {}\n💡 {}\n📍 Stage: {} · Sector: {}{}\n\nAccept or decline: {}",
                     investor_name,

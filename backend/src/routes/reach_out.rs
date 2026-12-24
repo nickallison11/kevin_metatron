@@ -668,7 +668,7 @@ async fn notify(state: &Arc<AppState>, r: &Ready, member: Uuid, match_id: Uuid, 
         .as_deref()
         .filter(|_| share_deck)
         .map(|u| crate::deck_store::signed_url(state, u, chrono::Duration::days(30)));
-    let url = super::match_page::url(state, match_id, member);
+    let url = super::match_page::url(state, match_id, member).await;
     let html = email::reach_out_html(&email::ReachOut {
         from_name: &s.name,
         from_person: s.person.as_deref(),

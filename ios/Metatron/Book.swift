@@ -228,16 +228,16 @@ struct Claim: Decodable, Identifiable { let id, name, domain: String; let instan
     }
 
     private struct Status: Decodable { let status: String }
-    func act(_ id: UUID, _ action: String, _ reason: String?) async throws {
+    func act(_ id: String, _ action: String, _ reason: String?) async throws {
         var body = ["action": action]
         body["reason"] = reason
-        let _: Status = try await request { try await API.shared.post("/match-page/\(id.path)/me/act", body) }
+        let _: Status = try await request { try await API.shared.post("/match-page/\(id)/me/act", body) }
         await loadIntros()
     }
 
     /// Shows up in the founder's deck views.
-    func deckOpened(_ id: UUID, _ page: MatchPage) async {
-        let path = page.side == "recipient" ? "/kevin-matches/\(id.path)/view-deck" : page.otherUserId.map { "/deck-views/\($0.path)" }
+    func deckOpened(_ id: String, _ page: MatchPage) async {
+        let path = page.side == "recipient" ? "/kevin-matches/\(page.id?.path ?? id)/view-deck" : page.otherUserId.map { "/deck-views/\($0.path)" }
         if let path { try? await API.shared.run("POST", path) }
     }
 

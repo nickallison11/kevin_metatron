@@ -1907,6 +1907,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                 earlier.len()
             ));
         }
+        let intros: Vec<_> = intros.into_iter().take(10).collect();
+        let ids: Vec<Uuid> = top.iter().chain(&intros).map(|m| m.id).collect();
+        let links = crate::routes::match_page::urls(state, &ids, user_id).await;
         let describe = |m: crate::routes::kevin_matches::KevinMatch| {
                     let status = intro_status(&m);
                     let name = m
@@ -1938,7 +1941,9 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     if let Some(v) = m.deck_url {
                         s.push_str(&format!("\n  Deck: {v}"));
                     }
-                    s.push_str(&format!("\n  Match page: {}", crate::routes::match_page::url(state, m.id, user_id)));
+                    if let Some(link) = links.get(&m.id) {
+                        s.push_str(&format!("\n  Match page: {link}"));
+                    }
                     s
         };
         if !top.is_empty() {
@@ -1949,7 +1954,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             ));
         }
         if !intros.is_empty() {
-            let lines: Vec<String> = intros.into_iter().take(10).map(describe).collect();
+            let lines: Vec<String> = intros.into_iter().map(describe).collect();
             parts.push(format!(
                 "The user's intros (already asked for; never suggest these as new or other matches, and never ask for an intro again). Talk about them only when the user asks about their intros or names one, and confirm the status exactly as written; while one waits, say you'll let them know when the other side answers:\n{}",
                 lines.join("\n\n")
@@ -2353,7 +2358,7 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
             s.push_str(&format!("\n{label}: {v}"));
         }
     }
-    s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id)));
+    s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id).await));
     s
 }
 

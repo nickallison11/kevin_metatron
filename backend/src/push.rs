@@ -131,9 +131,14 @@ pub async fn send(state: &AppState, user_id: Uuid, text: &str) -> bool {
             return false;
         }
     };
+    // The match a link in the text opens.
+    let opens = match crate::routes::match_page::key_in(text) {
+        Some(k) => crate::routes::match_page::match_of(state, k).await.ok(),
+        None => None,
+    };
     let mut shown = false;
     for (device, platform) in &devices {
-        shown |= send_one(state, key, &access, device, message(device, platform, user_id, text)).await;
+        shown |= send_one(state, key, &access, device, message(device, platform, user_id, text, opens)).await;
     }
     shown
 }
@@ -174,9 +179,9 @@ fn gone(answer: &Value) -> bool {
 
 /// On Android the app shows the notification itself, and only to the account
 /// it is for; an iPhone shows what it gets.
-fn message(device: &str, platform: &str, user_id: Uuid, text: &str) -> Value {
+fn message(device: &str, platform: &str, user_id: Uuid, text: &str, opens: Option<Uuid>) -> Value {
     let mut data = json!({ "user": user_id, "text": body(text) });
-    if let Some(id) = match_in(text) {
+    if let Some(id) = opens {
         data["match"] = json!(id);
     }
     if platform == "android" {
@@ -190,12 +195,6 @@ fn message(device: &str, platform: &str, user_id: Uuid, text: &str) -> Value {
         "data": data,
         "apns": { "payload": { "aps": { "sound": "default" } } },
     }})
-}
-
-/// The match a link in the text opens.
-fn match_in(text: &str) -> Option<Uuid> {
-    let after = text.split("/m/").nth(1)?;
-    Uuid::parse_str(after.get(..36)?).ok()
 }
 
 /// The text without its links: tapping the notification opens the app, where
@@ -312,17 +311,16 @@ mod tests {
 
     #[test]
     fn opens_the_match_in_the_text() {
-        let text = format!("Lion Rock would like an intro to Acme. Accept or decline here: https://kevin.metatron.id/m/{ID}?sig=abc");
+        let text = "Lion Rock would like an intro to Acme. Accept or decline here: https://kevin.metatron.id/m/Ab3dE5gH7jK9";
+        let id = Uuid::parse_str(ID).ok();
         let shown = "Lion Rock would like an intro to Acme. Accept or decline here";
-        let m = message("t", "android", Uuid::nil(), &text);
+        let m = message("t", "android", Uuid::nil(), text, id);
         assert_eq!(m["message"]["data"], json!({ "user": Uuid::nil(), "text": shown, "match": ID }));
         assert_eq!(m["message"]["notification"], Value::Null);
-        let m = message("t", "ios", Uuid::nil(), &text);
+        let m = message("t", "ios", Uuid::nil(), text, id);
         assert_eq!(m["message"]["data"], json!({ "user": Uuid::nil(), "match": ID }));
         assert_eq!(m["message"]["notification"]["body"], shown);
-        assert_eq!(message("t", "android", Uuid::nil(), "Hi.")["message"]["data"], json!({ "user": Uuid::nil(), "text": "Hi." }));
-        assert_eq!(match_in("see /m/short"), None);
-        assert_eq!(match_in("see /m/ééééééééééééééééééééééé"), None);
+        assert_eq!(message("t", "android", Uuid::nil(), "Hi.", None)["message"]["data"], json!({ "user": Uuid::nil(), "text": "Hi." }));
     }
 
     #[test]

@@ -66,6 +66,8 @@ struct Deal: Decodable, Identifiable, Equatable {
 
 /// The match card (GET /match-page/:id/me), the same one the website shows.
 struct MatchPage: Decodable {
+    /// The match's own ID: the page may have been opened by a short link.
+    let id: UUID?
     struct Card: Decodable {
         let kind, name: String
         let person, headline, location, logoUrl, website, linkedinUrl, personHeadline, personPhoto: String?
@@ -127,22 +129,26 @@ extension Date {
 // MARK: - The match page
 
 struct OpenMatch: Identifiable, Equatable {
-    let id: UUID
-    /// The match in a link Kevin sends: /m/<id>, or a dashboard link with ?match=<id>.
+    /// The match's ID, or the code of a short link.
+    let id: String
+    /// The match in a link Kevin sends: /m/<code>, /m/<id>, or a dashboard link with ?match=<id>.
     init?(url: URL) {
         guard [Config.web.host(), "kevin.metatron.id"].contains(url.host()) else { return nil }
         let parts = url.pathComponents
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "match" }?.value
-        guard let id = UUID(uuidString: parts.count == 3 && parts[1] == "m" ? parts[2] : query ?? "") else { return nil }
-        self.id = id
+        let short = parts.count == 3 && parts[1] == "m"
+        let key = short ? parts[2] : query ?? ""
+        if let id = UUID(uuidString: key) { self.id = id.path }
+        else if short, key.wholeMatch(of: /[A-Za-z0-9]{12}/) != nil { id = key }
+        else { return nil }
     }
-    init(_ id: UUID) { self.id = id }
+    init(_ id: UUID) { self.id = id.path }
 }
 
 struct MatchSheet: View {
     @Environment(Book.self) private var book
     @Environment(\.dismiss) private var dismiss
-    let id: UUID
+    let id: String
     @State private var page: MatchPage?
     @State private var problem: String?
     @State private var busy = false
@@ -171,7 +177,7 @@ struct MatchSheet: View {
 
     private func load() async {
         problem = nil
-        do { page = try await book.request { try await API.shared.get("/match-page/\(id.path)/me") } }
+        do { page = try await book.request { try await API.shared.get("/match-page/\(id)/me") } }
         catch { if page == nil { problem = error.localizedDescription } }
     }
 

@@ -80,6 +80,8 @@ private val reasons = mapOf(
 /** The match card (GET /match-page/:id/me), the same one the website shows. */
 @Serializable
 data class MatchPage(
+    /** The match's own ID: the page may have been opened by a short link. */
+    val id: String? = null,
     val card: Card, val side: String, val status: String, val score: Int? = null, val ownContact: Boolean,
     val why: String? = null, val deckUrl: String? = null, val otherUserId: String? = null,
     val actions: List<String>, val contact: Contact? = null,
@@ -94,12 +96,14 @@ data class MatchPage(
     @Serializable data class Contact(val email: String, val phone: String? = null)
 }
 
-/** The match in a link Kevin sends: /m/<id>, or a dashboard link with ?match=<id>. */
+/** The match in a link Kevin sends: /m/<code>, /m/<id>, or a dashboard link with ?match=<id>. */
 fun matchIn(url: String): String? {
     val u = Uri.parse(url)
     if (u.host != Uri.parse(BuildConfig.WEB).host && u.host != "kevin.metatron.id") return null
     val parts = u.pathSegments
-    val id = if (parts.size == 2 && parts[0] == "m") parts[1] else if (u.isHierarchical) u.getQueryParameter("match") else null
+    val short = parts.size == 2 && parts[0] == "m"
+    if (short && Regex("[A-Za-z0-9]{12}").matches(parts[1])) return parts[1]
+    val id = if (short) parts[1] else if (u.isHierarchical) u.getQueryParameter("match") else null
     return id?.let { runCatching { UUID.fromString(it).toString() }.getOrNull() }
 }
 

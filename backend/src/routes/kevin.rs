@@ -988,6 +988,35 @@ fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> 
     Some(format!("intro requested {when}, waiting for their answer"))
 }
 
+fn match_name(m: &crate::routes::kevin_matches::KevinMatch) -> &str {
+    m.company_name.as_deref().or(m.firm_name.as_deref()).unwrap_or("")
+}
+
+/// What Kevin told the user in the last two weeks, latest first, lowercase.
+async fn recent_replies(state: &AppState, user_id: Uuid) -> Vec<String> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT LOWER(content) FROM kevin_chat_turns
+          WHERE user_id = $1 AND role = 'assistant' AND created_at > NOW() - INTERVAL '14 days'
+          ORDER BY created_at DESC LIMIT 60",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default()
+}
+
+/// How many replies ago Kevin last named this match (0 = the latest one).
+fn last_named(replies: &[String], name: &str) -> Option<usize> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    let edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    replies.iter().position(|r| {
+        r.match_indices(&name).any(|(at, _)| edge(r[..at].chars().next_back()) && edge(r[at + name.len()..].chars().next()))
+    })
+}
+
 async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
     sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
         .bind(user_id)
@@ -1898,6 +1927,13 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         let (top, earlier): (Vec<_>, Vec<_>) = open.into_iter().partition(|m| {
             !free || m.first_matched_at.is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::days(7))
         });
+        // Kevin saw only the best 8, so once it had suggested those it offered
+        // intros already asked for as new (2026-12-24). Now the 8 are ones it
+        // hasn't named lately; those it has are listed apart.
+        let replies = recent_replies(state, user_id).await;
+        let (mut suggested, top): (Vec<_>, Vec<_>) = top.into_iter().partition(|m| last_named(&replies, match_name(m)).is_some());
+        suggested.sort_by_key(|m| last_named(&replies, match_name(m)));
+        suggested.truncate(8);
         let top: Vec<_> = top.into_iter().take(8).collect();
         // Free: earlier matches are left out of Kevin's list (the model listed
         // them anyway when only told not to); they stay on the dashboard.
@@ -1908,7 +1944,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             ));
         }
         let intros: Vec<_> = intros.into_iter().take(10).collect();
-        let ids: Vec<Uuid> = top.iter().chain(&intros).map(|m| m.id).collect();
+        let ids: Vec<Uuid> = top.iter().chain(&suggested).chain(&intros).map(|m| m.id).collect();
         let links = crate::routes::match_page::urls(state, &ids, user_id).await;
         let describe = |m: crate::routes::kevin_matches::KevinMatch| {
                     let status = intro_status(&m);
@@ -1916,10 +1952,10 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         .company_name
                         .or(m.firm_name)
                         .unwrap_or_else(|| "Unnamed match".to_string());
-                    let mut s = format!("Match: {name} ({}% fit)\n  Match ID: {}", m.score, m.id);
-                    if let Some(status) = status {
-                        s.push_str(&format!("\n  Intro: {status}"));
-                    }
+                    let mut s = match status {
+                        Some(status) => format!("Intro already asked for: {name}\n  Match ID: {}\n  Intro: {status}", m.id),
+                        None => format!("Match: {name} ({}% fit)\n  Match ID: {}", m.score, m.id),
+                    };
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));
                     }
@@ -1946,10 +1982,20 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     }
                     s
         };
+        if top.is_empty() && !suggested.is_empty() {
+            parts.push("New matches: none left that you haven't already suggested. If they ask for more, say so plainly, and that new ones come every week; never fill in with their intros.".to_string());
+        }
         if !top.is_empty() {
             let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "Current top matches, none with an intro yet (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with a few words on why it fits them and its Match page link; list more only if they ask for more. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with a few words on why it fits them and its Match page link; list more only if they ask for more. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                lines.join("\n\n")
+            ));
+        }
+        if !suggested.is_empty() {
+            let lines: Vec<String> = suggested.into_iter().map(describe).collect();
+            parts.push(format!(
+                "Matches you already suggested lately, latest first, none with an intro yet. Use these when they come back to one, want an intro to one, or ask what their matches are; never offer them as new, more or other matches:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -3730,6 +3776,23 @@ mod reasoning_tests {
         // Pro keeps Claude.
         assert_eq!(paid_model(&QueryComplexity::Moderate, true, None), Some(HAIKU));
         assert_eq!(paid_model(&QueryComplexity::Reasoning, true, None), Some("claude-sonnet-4-6"));
+    }
+}
+
+#[cfg(test)]
+mod suggested_tests {
+    use super::last_named;
+
+    // Regression: with its 8 matches used up, Kevin offered one already asked for.
+    #[test]
+    fn knows_what_it_already_suggested() {
+        let r: Vec<String> = ["here are more: magic fund (https://x/m/ab).", "try base10, or salesforce ventures é"].map(String::from).to_vec();
+        assert_eq!(last_named(&r, "MAGIC Fund"), Some(0));
+        assert_eq!(last_named(&r, "Base10"), Some(1));
+        assert_eq!(last_named(&r, "Salesforce"), Some(1));
+        assert_eq!(last_named(&r, "Base1"), None);
+        assert_eq!(last_named(&r, "Almaz Capital"), None);
+        assert_eq!(last_named(&r, " "), None);
     }
 }
 

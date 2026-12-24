@@ -450,6 +450,7 @@ async fn weekly_matches_for_user(
           AND km.intro_requested_at IS NULL
           AND km.owner_passed_at IS NULL
           AND NOT contact_unreachable(km.contact_id)
+          AND NOT users_connected(km.for_user_id, km.matched_user_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC
         LIMIT 20
@@ -605,6 +606,7 @@ async fn weekly_matches_for_investor(
           AND km.intro_requested_at IS NULL
           AND km.owner_passed_at IS NULL
           AND NOT contact_unreachable(km.contact_id)
+          AND NOT users_connected(km.for_user_id, km.matched_user_id)
           AND km.weekly_email_sent_at IS NULL
         ORDER BY (km.first_sent_at IS NOT NULL), km.score DESC
         LIMIT 20

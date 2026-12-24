@@ -189,7 +189,7 @@ async fn compose_and_send(state: &Arc<AppState>, address: &str, ids: &[Uuid]) ->
 /// people who wrote them, along with the week's allowance.
 async fn hand_back(state: &Arc<AppState>, address: &str) -> Result<(), sqlx::Error> {
     let rows: Vec<(Uuid, bool, String, String)> = sqlx::query_as(
-        r#"SELECT km.id, km.match_type = 'own_contact', u.email, COALESCE(NULLIF(TRIM(c.firm_or_company), ''), c.name)
+        r#"SELECT km.id, km.match_type = 'own_contact', u.email, contact_label(c.firm_or_company, c.name)
              FROM outside_queue q JOIN kevin_matches km ON km.id = q.match_id JOIN users u ON u.id = km.for_user_id
              JOIN connector_network_contacts c ON c.id = q.contact_id
             WHERE q.email = $1 AND q.sent_at IS NULL"#,

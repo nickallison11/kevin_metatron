@@ -998,16 +998,20 @@ async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
         .unwrap_or_else(|| "STARTUP".to_string())
 }
 
-/// What Kevin says when asked how to upgrade: the link and what each plan
-/// gives. Prices as in frontend/lib/pricing.ts (keep in step).
-fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
+/// What the paid plans cost. Prices as in frontend/lib/pricing.ts (keep in step).
+const BASIC_PRICE: &str = "Basic costs $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year)";
+const PRO_PRICE: &str = "Pro costs $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year)";
+
+/// What Kevin says when asked about plans: both prices on every plan (with
+/// only Pro's, Kevin told a Basic user a made-up Basic price, 2026-12-22),
+/// and the link and what's new only for plans above their own.
+fn upgrade_context(state: &AppState, role: &str, is_basic: bool, is_pro: bool) -> String {
     let link = crate::email::localize_links("https://kevin.metatron.id/pricing");
     if !state.payments_enabled {
         return format!(
-            "Paid plans are not open yet. If the user asks about upgrading, say so and give {link}, where they can ask to be told when Basic and Pro open."
+            "Paid plans are not open yet. If the user asks about upgrading, say so and give {link}, where they can ask to be told when Basic and Pro open. Never state a price."
         );
     }
-    let list = |plan: &str| crate::routes::stripe_billing::plan_includes(state, role, plan).join("; ");
     // Pro is named by what it adds to Basic, as on the pricing page: listing
     // its whole plan made Kevin call Basic features (voice) Pro only.
     let basic_items = crate::routes::stripe_billing::plan_includes(state, role, "basic");
@@ -1015,11 +1019,24 @@ fn upgrade_context(state: &AppState, role: &str, is_basic: bool) -> String {
         .into_iter()
         .filter(|i| !basic_items.contains(i))
         .collect();
-    let basic = format!("Basic: $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year). It includes: {}", list("basic"));
-    let pro = format!("Pro: $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year). Everything in Basic, plus: {}", pro_adds.join("; "));
-    let plans = if is_basic { pro } else { format!("{basic}. {pro}") };
+    plan_note(&link, &basic_items.join("; "), &pro_adds.join("; "), is_basic, is_pro)
+}
+
+fn plan_note(link: &str, basic_items: &str, pro_adds: &str, is_basic: bool, is_pro: bool) -> String {
+    let prices = format!("Prices: {BASIC_PRICE}. {PRO_PRICE}. These are the only right prices: never state another one, even if one was given earlier in the conversation.");
+    if is_pro {
+        return format!("{prices} The user already has Pro, the top plan: say \"you're on Pro\", and never tell them to sign up, pick a plan or upgrade.");
+    }
+    let (own, plans) = if is_basic {
+        (
+            "The user already has Basic: when they ask what it includes, say \"you're on Basic\" and what it gives them, and never tell them to sign up for it or pick a plan. The only upgrade is Pro. ",
+            format!("Pro has everything in Basic, plus: {pro_adds}"),
+        )
+    } else {
+        ("", format!("Basic includes: {basic_items}. Pro has everything in Basic, plus: {pro_adds}"))
+    };
     format!(
-        "Upgrading: when the user asks how to upgrade, what a plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
+        "{prices} {own}Upgrading: only when the user asks how to upgrade, what a higher plan costs or what it adds, give this link, where they pick a plan and pay by card: {link}. Name only what the plan adds, in a sentence or two. {plans}."
     )
 }
 
@@ -1540,9 +1557,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         // for something Basic has (2026-12-17: told Basic voice was Pro only).
         let own = crate::routes::stripe_billing::plan_includes(state, &role_for_plans(state, user_id).await, &plan.to_lowercase()).join("; ");
         parts.push(format!("Their {plan} plan includes: {own}. Never say something on this list needs an upgrade."));
-        if !is_pro {
-            parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic));
-        }
+        parts.push(upgrade_context(state, &role_for_plans(state, user_id).await, is_basic, is_pro));
     }
     if let Ok(Some((phone, linkedin, name, email))) =
         sqlx::query_as::<_, (bool, bool, bool, bool)>(
@@ -1929,7 +1944,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         if !top.is_empty() {
             let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "Current top matches, none with an intro yet (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                "Current top matches, none with an intro yet (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with a few words on why it fits them and its Match page link; list more only if they ask for more. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -2298,6 +2313,24 @@ async fn find_match<'a>(
     })
 }
 
+/// Is someone with this name (or user ID) already connected with the user?
+/// They're left out of the matches, so the intro tool can't find them there.
+async fn connected_name(state: &AppState, user_id: Uuid, key: &str) -> bool {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM users u
+               LEFT JOIN profiles p ON p.user_id = u.id
+               LEFT JOIN investor_profiles ip ON ip.user_id = u.id
+              WHERE users_connected($1, u.id)
+                AND LOWER(TRIM($2)) IN (LOWER(TRIM(p.company_name)), LOWER(TRIM(ip.firm_name)), u.id::text))"#,
+    )
+    .bind(user_id)
+    .bind(key)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false)
+}
+
 /// Kevin's lookup tool (rewritten 2026-12-17): it searched one name column
 /// and failed outright on matches outside metatron, so Kevin said
 /// "not found" and gave up. Now the same loader as the list.
@@ -2344,6 +2377,9 @@ async fn request_intro_tool(state: &AppState, user_id: Uuid, role: &str, input: 
     };
     let found = find_match(state, user_id, &matches, &key).await;
     let Some(m) = found else {
+        if connected_name(state, user_id, &key).await {
+            return format!("Not done: the user and {key} are already connected; both sides have each other's contact details.");
+        }
         return format!("Not done: \"{key}\" isn't one of the user's matches. Use a Match ID from the matches list, or reach_out_to_contact if they're in the user's own list.");
     };
     let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "this match".to_string());
@@ -3688,6 +3724,24 @@ mod reasoning_tests {
         // Pro keeps Claude.
         assert_eq!(paid_model(&QueryComplexity::Moderate, true, None), Some(HAIKU));
         assert_eq!(paid_model(&QueryComplexity::Reasoning, true, None), Some("claude-sonnet-4-6"));
+    }
+}
+
+#[cfg(test)]
+mod plan_note_tests {
+    use super::plan_note;
+
+    // Regression: a Basic user was told Basic costs $8.99 and to sign up.
+    #[test]
+    fn every_plan_knows_both_prices() {
+        for (basic, pro) in [(false, false), (true, false), (false, true)] {
+            let n = plan_note("LINK", "b", "p", basic, pro);
+            for price in ["$19.99", "€17.99", "$199.99", "€179.99", "$39.99", "€35.99", "$399.99", "€359.99"] {
+                assert!(n.contains(price), "{price}: {n}");
+            }
+            assert_eq!(n.contains("LINK"), !pro);
+            assert_eq!(n.contains("already has Basic"), basic);
+        }
     }
 }
 

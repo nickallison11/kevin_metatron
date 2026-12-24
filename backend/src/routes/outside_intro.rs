@@ -234,7 +234,7 @@ async fn answer(
         .map_err(internal)?;
 
     // Tell the person who asked.
-    let name = l.contact_firm.as_deref().filter(|f| !f.trim().is_empty()).unwrap_or(&l.contact_name).to_string();
+    let name = super::kevin_matches::contact_label(l.contact_firm.as_deref(), &l.contact_name).to_string();
     let html = email::outside_answer_html(&name, meet, l.contact_email.as_deref());
     email::send_email(
         &state.http_client,
@@ -370,7 +370,7 @@ async fn claim(
     let contact_email = l.contact_email.clone().unwrap_or_default();
     if !may_claim(&account_email, &contact_email, test_inbox.as_deref()) {
         tracing::warn!("outside contact {} claim refused for {}", l.contact_id, user.id);
-        let firm = l.contact_firm.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| l.contact_name.clone());
+        let firm = super::kevin_matches::contact_label(l.contact_firm.as_deref(), &l.contact_name).to_string();
         let how = match claim_domain(&contact_email) {
             Some(d) if test_inbox.is_none() => format!("an @{d} email"),
             _ => "the email address this intro was sent to".to_string(),

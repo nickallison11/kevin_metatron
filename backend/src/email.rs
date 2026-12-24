@@ -1219,10 +1219,10 @@ pub fn deck_viewed_html(investor_name: &str, company_name: &str) -> String {
         &format!("{} viewed your pitch deck", investor_name),
         &format!(
             r#"
-<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> just viewed your pitch deck for <strong>{company_name}</strong>.</p>
+<p style="margin:0 0 16px 0;font-size:14px;color:#15151a;"><strong>{investor_name}</strong> viewed your pitch deck for <strong>{company_name}</strong>.</p>
 
 <div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
-  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">They're actively reviewing your raise — keep the momentum going. If they're interested, you'll hear from them via the metatron messaging centre shortly.</p>
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">If they ask for an intro, I'll let you know.</p>
 </div>
 
 <p style="margin:0 0 24px 0;">

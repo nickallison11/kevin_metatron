@@ -611,7 +611,7 @@ async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: b
         .bind(if r.member.is_some() { None } else { Some(contact.id) })
         .bind(OWN_CONTACT)
         .bind(&message)
-        .bind(clean(contact.firm.clone()).unwrap_or_else(|| contact.name.clone()))
+        .bind(super::kevin_matches::contact_label(contact.firm.as_deref(), &contact.name))
         .bind(&contact.one_liner)
         .bind(&contact.sector)
         .bind(&contact.stage)
@@ -756,7 +756,7 @@ pub async fn execute(state: &AppState, user_id: Uuid, role: &str, input: &Value)
             // Spelled slightly differently: offer what starts the same way.
             let start: String = name.chars().take(4).collect();
             let close: Vec<String> = sqlx::query_scalar(
-                r#"SELECT COALESCE(NULLIF(TRIM(firm_or_company), ''), name) FROM connector_network_contacts
+                r#"SELECT contact_label(firm_or_company, name) FROM connector_network_contacts
                     WHERE connector_user_id = $1 AND NOT is_archived AND role = $2
                       AND (STARTS_WITH(LOWER(name), LOWER($3)) OR STARTS_WITH(LOWER(firm_or_company), LOWER($3)))
                     ORDER BY name LIMIT 5"#,

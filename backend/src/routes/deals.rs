@@ -147,6 +147,7 @@ async fn request_intro(
         ));
     }
 
+    crate::routes::kevin_matches::not_connected_yet(&state, investor_id, body.startup_user_id).await?;
     connections::upsert_connect_request(&state.db, investor_id, body.startup_user_id)
         .await
         .map_err(internal)?;

@@ -159,6 +159,8 @@ const FETCH_SQL: &str = r#"
       AND km.owner_passed_at IS NULL
       -- Never one Kevin can't introduce (no working email).
       AND (km.intro_requested_at IS NOT NULL OR NOT contact_unreachable(km.contact_id))
+      -- Nor someone they're already connected with (the other side asked first).
+      AND (km.intro_requested_at IS NOT NULL OR NOT users_connected(km.for_user_id, km.matched_user_id))
       -- Only matches for the account's current role (a reset test account
       -- can keep rows from when it had the other role).
       AND km.match_type = CASE (SELECT role::text FROM users WHERE id = $1)
@@ -194,6 +196,7 @@ const FETCH_TYPED_SQL: &str = r#"
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
       AND km.owner_passed_at IS NULL
       AND (km.intro_requested_at IS NOT NULL OR NOT contact_unreachable(km.contact_id))
+      AND (km.intro_requested_at IS NOT NULL OR NOT users_connected(km.for_user_id, km.matched_user_id))
     ORDER BY (km.intro_requested_at IS NOT NULL), km.score DESC, km.generated_at DESC
 "#;
 
@@ -277,7 +280,7 @@ async fn get_deals(
                            ELSE 'requested' END,
                       COALESCE(q.sent_at, km.intro_requested_at),
                       COALESCE(km.intro_passed_at, km.intro_accepted_at, q.sent_at, km.intro_requested_at),
-                      NULLIF(TRIM(COALESCE(km.display_name, cnc.firm_or_company, cnc.name)), '')
+                      NULLIF(TRIM(COALESCE(km.display_name, contact_label(cnc.firm_or_company, cnc.name))), '')
                  FROM kevin_matches km
                  LEFT JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
                  LEFT JOIN outside_queue q ON q.match_id = km.id
@@ -464,7 +467,7 @@ async fn view_deck(
             let subject = format!("{} viewed your pitch deck", investor_name);
             let html = email::deck_viewed_html(&investor_name, &company);
             let msg = format!(
-                "👀 {} just viewed your pitch deck for {}! They're actively reviewing your raise — keep up the momentum!",
+                "👀 {} viewed your pitch deck for {}.",
                 investor_name, company
             );
             email::send_email(
@@ -737,6 +740,20 @@ fn parse_amount(text: &str) -> Option<f64> {
         i += 1;
     }
     None
+}
+
+/// What to call a listed investor: their firm, or their own name when the
+/// firm only says what they are ("Angel Investor"). Keep in step with the SQL
+/// contact_label (migration 0147).
+pub(crate) fn contact_label<'a>(firm: Option<&'a str>, person: &'a str) -> &'a str {
+    const GENERIC: [&str; 11] = [
+        "angel", "angel investor", "business angel", "investor", "private investor", "independent investor",
+        "individual investor", "independent", "self-employed", "n/a", "none",
+    ];
+    match firm.map(str::trim) {
+        Some(f) if !f.is_empty() && !GENERIC.contains(&f.to_lowercase().as_str()) => f,
+        _ => person,
+    }
 }
 
 fn repair_double_encoded_utf8(input: &str) -> String {
@@ -1069,7 +1086,7 @@ pub(crate) async fn generate_for(
                    AND ip.user_id NOT IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
-                   ) END
+                   ) AND NOT users_connected($3, ip.user_id) END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'INVESTOR'
                  ORDER BY RANDOM() LIMIT $5"#,
@@ -1152,11 +1169,7 @@ pub(crate) async fn generate_for(
 
         for c in contacts.iter().take(if rescore { usize::MAX } else { 20 }) {
             let id = c.id.to_string();
-            let display_name = repair_double_encoded_utf8(
-                c.firm_or_company
-                    .as_deref()
-                    .unwrap_or(c.name.as_str()),
-            );
+            let display_name = repair_double_encoded_utf8(contact_label(c.firm_or_company.as_deref(), &c.name));
             // Truncate long fields to keep prompt compact
             let sector = c.sector_focus.as_deref().map(|s| &s[..s.len().min(60)]).map(str::to_owned);
             let stage = c.stage_focus.as_deref().map(|s| &s[..s.len().min(40)]).map(str::to_owned);
@@ -1277,7 +1290,7 @@ pub(crate) async fn generate_for(
                    AND p.user_id NOT IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
-                   ) END
+                   ) AND NOT users_connected($4, p.user_id) END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'STARTUP'
                    AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
@@ -1919,6 +1932,15 @@ pub(crate) fn intro_test_email() -> Option<String> {
     std::env::var("INTRO_TEST_EMAIL").ok().filter(|s| !s.trim().is_empty())
 }
 
+/// Stops a second intro between two people who already have each other's
+/// details, whichever of them asked the first time.
+pub(crate) async fn not_connected_yet(state: &AppState, a: Uuid, b: Uuid) -> Result<(), (StatusCode, String)> {
+    if connections::already_connected(&state.db, a, b).await.map_err(internal)? {
+        return Err((StatusCode::CONFLICT, "You're already connected.".to_string()));
+    }
+    Ok(())
+}
+
 pub(crate) async fn request_intro_for(
     state: &Arc<AppState>,
     user_id: Uuid,
@@ -1949,6 +1971,10 @@ pub(crate) async fn request_intro_for(
 
         if intro_requested_at.is_some() {
             return Err((StatusCode::CONFLICT, "introduction already requested".to_string()));
+        }
+
+        if let Some(other) = matched_user_id {
+            not_connected_yet(&state, user.id, other).await?;
         }
 
         let Some(founder_id) = matched_user_id else {
@@ -2037,6 +2063,10 @@ pub(crate) async fn request_intro_for(
 
     if intro_requested_at.is_some() {
         return Err((StatusCode::CONFLICT, "introduction already requested".to_string()));
+    }
+
+    if let Some(other) = matched_user_id {
+        not_connected_yet(&state, user.id, other).await?;
     }
 
     // `reasoning` is what Kevin tells the investor (and the connector);
@@ -2129,7 +2159,7 @@ pub(crate) async fn request_intro_for(
         // connectors pass the intro on themselves.
         let is_metatron_connect = crate::outside_founders::is_metatron_address(&connector_email);
 
-        let investor_name: String = contact_firm.clone().unwrap_or_else(|| contact_name.clone());
+        let investor_name: String = contact_label(contact_firm.as_deref(), &contact_name).to_string();
         investor_display_name = investor_name.clone();
 
         if is_metatron_connect {
@@ -2182,7 +2212,7 @@ pub(crate) async fn request_intro_for(
             .bind(connector_user_id)
             .bind(&company_name)
             .bind(&founder_email)
-            .bind(contact_firm.as_deref().unwrap_or(contact_name.as_str()))
+            .bind(&investor_name)
             .bind(contact_email.as_deref().unwrap_or(""))
             .bind(format!(
                 "Introduction requested via Kevin Matches. Founder: {} — {}\n\nKevin's reasoning:\n{}",
@@ -2545,6 +2575,19 @@ async fn decline_suggestion(
 #[cfg(test)]
 mod tests {
     use super::{parse_amount, ticket_fit, MatchFit, TicketFit};
+
+    // Regression: several angels were all offered as "Angel Investor".
+    #[test]
+    fn generic_firms_show_the_person() {
+        use super::contact_label;
+        assert_eq!(contact_label(Some("Angel Investor"), "Ire Aderinokun"), "Ire Aderinokun");
+        assert_eq!(contact_label(Some(" angel investor "), "Ire Aderinokun"), "Ire Aderinokun");
+        assert_eq!(contact_label(Some(""), "Ire Aderinokun"), "Ire Aderinokun");
+        assert_eq!(contact_label(None, "Ire Aderinokun"), "Ire Aderinokun");
+        // Real firms with similar names.
+        assert_eq!(contact_label(Some("Angel Invest"), "Jane"), "Angel Invest");
+        assert_eq!(contact_label(Some("PEAK6"), "Jenny Just"), "PEAK6");
+    }
 
     // Regression: Basic got 3 new matches every 6-hour refresh, not 3 a week.
     #[test]

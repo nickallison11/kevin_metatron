@@ -70,6 +70,11 @@ pub async fn upsert_connect_request(
     Ok(())
 }
 
+/// Connected through an intro, whichever of the two asked.
+pub async fn already_connected(pool: &PgPool, a: Uuid, b: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT users_connected($1, $2)").bind(a).bind(b).fetch_one(pool).await
+}
+
 pub async fn mark_connect_declined_for_pair(
     pool: &PgPool,
     from_user_id: Uuid,
@@ -585,6 +590,9 @@ async fn create_connection(
         .map(str::to_lowercase);
 
     if type_key.is_none() || type_key.as_deref() == Some("connect") {
+        if already_connected(&state.db, u.id, body.to_user_id).await.map_err(internal)? {
+            return Err((StatusCode::CONFLICT, "You're already connected.".to_string()));
+        }
         upsert_connect_request(&state.db, u.id, body.to_user_id)
             .await
             .map_err(internal)?;

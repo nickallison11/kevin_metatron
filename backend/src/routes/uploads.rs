@@ -367,12 +367,64 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
     }
 }
 
+/// Moves decks uploaded before private storage (2026-12-06) off IPFS. The
+/// Pinata copy stays; a deck that can't be fetched keeps its old address and
+/// is tried again at the next start.
+async fn move_old_decks(state: &AppState) {
+    let old: Vec<(Uuid, String)> = match sqlx::query_as(
+        "SELECT user_id, pitch_deck_url FROM profiles \
+         WHERE pitch_deck_url LIKE '%/deck/%' AND pitch_deck_url !~ '/deck/[0-9a-f]{32}$' LIMIT 200",
+    )
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("old decks: {e}");
+            return;
+        }
+    };
+    for (id, before) in old {
+        let raw = match fetch_own_deck(state, id).await {
+            // Replaced by the founder since the list was read.
+            Ok((url, _)) if url != before => continue,
+            Ok((_, raw)) => raw,
+            Err((_, e)) => {
+                tracing::warn!("old decks: skip {id}: {e}");
+                continue;
+            }
+        };
+        let token = match deck_store::save(state, &raw).await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::error!("old decks: {id}: {e}");
+                continue;
+            }
+        };
+        let moved = sqlx::query("UPDATE profiles SET pitch_deck_url = $3, deck_sha256 = $4 WHERE user_id = $1 AND pitch_deck_url = $2")
+            .bind(id)
+            .bind(&before)
+            .bind(format!("{}/deck/{token}", crate::email::frontend_url()))
+            .bind(deck_store::sha256_hex(&raw))
+            .execute(&state.db)
+            .await;
+        match moved {
+            Ok(r) if r.rows_affected() == 1 => tracing::info!("old decks: moved {id}"),
+            other => {
+                deck_store::remove(state, &token).await;
+                tracing::warn!("old decks: {id} not moved: {other:?}");
+            }
+        }
+    }
+}
+
 /// At startup, reads decks uploaded before Free founders' decks were read
 /// (2026-12-08), so Kevin and matching know about them. Only founders with a
 /// deck and no deck text; one at a time, so it never competes with live use.
 pub(crate) fn start_deck_text_backfill(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        move_old_decks(&state).await;
         let ids: Vec<Uuid> = match sqlx::query_scalar(
             "SELECT p.user_id FROM profiles p JOIN users u ON u.id = p.user_id \
              WHERE u.role::text = 'STARTUP' AND NULLIF(TRIM(p.pitch_deck_url), '') IS NOT NULL \
@@ -459,7 +511,10 @@ async fn read_deck(
     }
 }
 
-/// The founder's current deck as (url, PDF bytes), fetched back from IPFS.
+const DECK_UNAVAILABLE: &str = "Your deck can't be opened right now. Try again later.";
+const FILE_UNAVAILABLE: &str = "This file can't be opened right now. Try again later.";
+
+/// The founder's current deck as (url, PDF bytes), fetched back from storage.
 async fn fetch_own_deck(state: &AppState, id: Uuid) -> Result<(String, Vec<u8>), (StatusCode, String)> {
     let url: Option<String> = sqlx::query_scalar("SELECT pitch_deck_url FROM profiles WHERE user_id = $1")
         .bind(id)
@@ -479,16 +534,21 @@ async fn fetch_own_deck(state: &AppState, id: Uuid) -> Result<(String, Vec<u8>),
             .map(|(_, c)| c.trim_end_matches('/').to_string())
             .filter(|c| c.len() >= 32 && c.chars().all(|ch| ch.is_ascii_alphanumeric()))
             .ok_or((StatusCode::BAD_REQUEST, "Kevin can only re-read decks uploaded here. Upload it again.".into()))?;
+        let unavailable = |why: String| {
+            tracing::warn!("deck for {id}: could not fetch {cid}: {why}");
+            (StatusCode::BAD_GATEWAY, DECK_UNAVAILABLE.to_string())
+        };
         let res = state
             .http_client
             .get(format!("{}/{cid}", ipfs_gateway_base(state)))
+            .timeout(std::time::Duration::from_secs(90))
             .send()
             .await
-            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not fetch deck: {e}")))?;
+            .map_err(|e| unavailable(e.to_string()))?;
         if !res.status().is_success() {
-            return Err((StatusCode::BAD_GATEWAY, format!("could not fetch deck: {}", res.status())));
+            return Err(unavailable(res.status().to_string()));
         }
-        res.bytes().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not fetch deck: {e}")))?.to_vec()
+        res.bytes().await.map_err(|e| unavailable(e.to_string()))?.to_vec()
     };
     if !raw.starts_with(b"%PDF") {
         return Err((StatusCode::BAD_REQUEST, "Kevin can only read PDF decks. Upload a PDF.".into()));
@@ -942,16 +1002,16 @@ async fn serve_ipfs_file(
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             tracing::warn!("serve_file: gateway {} for {cid}", r.status());
-            return (StatusCode::BAD_GATEWAY, "File unavailable").into_response();
+            return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response();
         }
         Err(e) => {
             tracing::warn!("serve_file: gateway error for {cid}: {e}");
-            return (StatusCode::BAD_GATEWAY, "File unavailable").into_response();
+            return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response();
         }
     };
     let bytes = match upstream.bytes().await {
         Ok(b) if b.len() <= MAX_SERVED_BYTES => b,
-        _ => return (StatusCode::BAD_GATEWAY, "File unavailable").into_response(),
+        _ => return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response(),
     };
 
     let (mime, is_pdf) = if bytes.starts_with(b"%PDF") {
@@ -1010,7 +1070,10 @@ async fn serve_private_deck_file(state: &AppState, token: &str, t: Option<&str>,
         return (StatusCode::FORBIDDEN, "This deck is private. Request access on metatron.").into_response();
     }
 
-    let Some(bytes) = deck_store::read(state, token).await else { return not_found() };
+    let Some(bytes) = deck_store::read(state, token).await else {
+        tracing::error!("serve_file: stored file {token} of {startup_id} is missing or unreadable");
+        return (StatusCode::NOT_FOUND, FILE_UNAVAILABLE).into_response();
+    };
     let (mime, is_pdf) = if bytes.starts_with(b"%PDF") {
         ("application/pdf", true)
     } else if let Some((_, mime)) = crate::net::sniff_image(&bytes) {

@@ -48,7 +48,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     var loaded by mutableStateOf(false); private set
     var problem by mutableStateOf<String?>(null); private set
 
-    val nav = Nav(scope)
+    val nav = Nav(scope, if (role == Role.Connector) Tab.Kevin else Tab.Dashboard)
     val directory = Directory(this, prefs)
     val network = Network(this, scope)
     /** Changing the deck and logo goes on when the user looks at another screen. */

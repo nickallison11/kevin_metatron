@@ -101,8 +101,8 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
         }) { inner ->
             // The top is left to each screen; only the bar's height is taken here.
             Box(Modifier.padding(bottom = inner.calculateBottomPadding()).consumeWindowInsets(inner.onlyBottom())) {
-                // Back goes to Kevin first, as in other Android apps with tabs.
-                BackHandler(nav.tab != Tab.Kevin) { nav.tab = Tab.Kevin }
+                // Back goes to the first screen first, as in other Android apps with tabs.
+                BackHandler(nav.tab != nav.home) { nav.tab = nav.home }
                 kept.SaveableStateProvider(nav.tab) {
                     when (nav.tab) {
                         Tab.Kevin -> KevinScreen(who.me, who.chat)

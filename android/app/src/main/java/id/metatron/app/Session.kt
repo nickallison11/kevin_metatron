@@ -75,8 +75,6 @@ class Session(val api: Api, val push: Push, private val prefs: SharedPreferences
             try { signIn(email, password) } catch (_: ApiError) { throw e }
         }
         guest = null
-        // Start on the dashboard, with the first steps.
-        (phase as? Phase.SignedIn)?.let { if (it.book.role != Role.Connector) it.book.nav.tab = Tab.Dashboard }
     }
 
     /** A notification was tapped; it opens once the account is there. */

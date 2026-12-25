@@ -71,8 +71,8 @@ class Work(private val scope: CoroutineScope) {
     }
 }
 
-/** Which screen is showing. Lives as long as the sign-in. */
-class Nav(private val scope: CoroutineScope) {
+/** Which screen is showing, starting on [home]. Lives as long as the sign-in. */
+class Nav(private val scope: CoroutineScope, val home: Tab) {
     class Shown(val page: Page, scope: CoroutineScope) {
         val id = UUID.randomUUID().toString()
         val work = Work(scope)
@@ -80,7 +80,7 @@ class Nav(private val scope: CoroutineScope) {
         var data by mutableStateOf<Any?>(null)
     }
 
-    var tab by mutableStateOf(Tab.Kevin)
+    var tab by mutableStateOf(home)
     val pages = mutableStateListOf<Shown>()
 
     fun open(page: Page) {

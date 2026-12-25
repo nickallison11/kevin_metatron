@@ -53,7 +53,7 @@ struct MainView: View {
     init(me: Me, session: Session) {
         self.me = me
         let store = Store(role: me.kind)
-        if session.isNew { store.tab = .dashboard }
+        if me.kind != .connector { store.tab = .dashboard }
         _store = State(initialValue: store)
         _chat = State(initialValue: Conversation(session: session))
         _book = State(initialValue: Book(role: me.kind, session: session))

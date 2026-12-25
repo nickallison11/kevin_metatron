@@ -6,8 +6,6 @@ import SwiftUI
     private(set) var phase: Phase = .starting
     /// Set while a sign-in waits for its two-factor code.
     var partial: String?
-    /// Just signed up: start on the dashboard, with the first steps.
-    private(set) var isNew = false
 
     var me: Me? { if case .signedIn(let me) = phase { me } else { nil } }
 
@@ -49,12 +47,11 @@ import SwiftUI
 
     func signUp(email: String, code: String, password: String) async throws {
         _ = try await API.shared.signUp(email: email, code: code, password: password)
-        isNew = true
         await load()
     }
 
     func signOut() async {
-        phase = .signedOut; isNew = false
+        phase = .signedOut
         await API.shared.signOut()
     }
     /// A request came back 401 even after a refresh.

@@ -2395,10 +2395,11 @@ pub(crate) async fn request_intro_for(
         .await;
 
         let kevin_msg = format!(
-            "Your intro request to {} {}\n\nWhy Kevin matched you:\n{}\n\nI'll let you know when they respond. Keep building!",
+            "Your intro request to {} {}{}\n\nI'll let you know when they respond. Keep building!",
             investor_display_name,
             waiting.unwrap_or_else(|| format!("has been sent via {investor_channels}.")),
-            founder_reasoning
+            // Some matches have no saved reason.
+            if founder_reasoning.trim().is_empty() { String::new() } else { format!("\n\nWhy Kevin matched you:\n{founder_reasoning}") }
         );
 
         // A confirmation only, so no template outside WhatsApp's window.

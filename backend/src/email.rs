@@ -1199,16 +1199,23 @@ pub fn intro_founder_confirmation_html(
         Some(when) => ("is on its way", format!("{when} They can accept or pass.")),
         None => ("has been sent", format!("They've been notified via {investor_channels} and can accept or pass.")),
     };
+    let told = if reasoning.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
+  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">What Kevin told them</p>
+  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
+</div>"#
+        )
+    };
     shell_html(
         &format!("Intro requested: {}", investor_name),
         &format!(
             r#"
 <p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Your intro request to <strong>{investor_name}</strong> {sent}.</p>
 
-<div style="margin:0 0 20px 0;padding:14px 18px;background:#f3f1fb;border-radius:12px;">
-  <p style="margin:0 0 6px 0;font-size:11px;font-family:'Geist Mono',ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:0.12em;color:#66656e;">What Kevin told them</p>
-  <p style="margin:0;font-size:14px;color:#15151a;line-height:1.6;">{reasoning}</p>
-</div>
+{told}
 
 <p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">{next} I'll tell you as soon as they answer.</p>
 <p style="margin:0 0 20px 0;font-size:14px;color:#15151a;">In the meantime, make sure your profile and pitch deck are up to date so they have everything they need.</p>

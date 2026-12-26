@@ -35,13 +35,15 @@ struct KevinView: View {
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
                 .overlay { empty }
+                // A tap on the messages closes the keyboard, which covers the tabs. Links still open.
+                .simultaneousGesture(TapGesture().onEnded { focused = false })
                 .onChange(of: chat.messages.last?.id) { withAnimation { proxy.scrollTo("end") } }
                 // Older messages were added above: stay where the reader was.
                 .onChange(of: chat.messages.first?.id) { old, _ in
                     if let old, chat.messages.contains(where: { $0.id == old }) { proxy.scrollTo(old, anchor: .top) }
                 }
                 .onChange(of: chat.pending) { withAnimation { proxy.scrollTo("end") } }
-                .onChange(of: focused) { withAnimation { proxy.scrollTo("end") } }
+                .onChange(of: focused) { if focused { withAnimation { proxy.scrollTo("end") } } }
             }
             .safeAreaInset(edge: .bottom) { composer }
             .background(Color.bg).foregroundStyle(Color.ink)

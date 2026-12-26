@@ -4,6 +4,9 @@ import android.text.format.DateUtils
 import android.util.Patterns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role as Kind
@@ -66,6 +72,7 @@ fun KevinScreen(me: Me, chat: Conversation, nav: Nav) {
     val p = palette
     val list = rememberLazyListState()
     val owner = LocalLifecycleOwner.current
+    val focus = LocalFocusManager.current
 
     // Messages from WhatsApp or Telegram show up while the chat is open.
     LaunchedEffect(chat) {
@@ -81,7 +88,15 @@ fun KevinScreen(me: Me, chat: Conversation, nav: Nav) {
 
     Column(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         TopBar()
-        Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth(), Alignment.Center) {
+        // A tap on the messages closes the keyboard, which covers the tabs. Links still open; scrolling and selecting text don't count.
+        val closeKeyboard = Modifier.pointerInput(focus) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) focus.clearFocus()
+            }
+        }
+        Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth().then(closeKeyboard), Alignment.Center) {
             val newest = remember(chat.messages) { chat.messages.asReversed() }
             LazyColumn(
                 Modifier.fillMaxSize(), list, PaddingValues(horizontal = 16.dp, vertical = 8.dp), reverseLayout = true,

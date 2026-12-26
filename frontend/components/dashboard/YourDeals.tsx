@@ -33,7 +33,7 @@ export type Deal = {
   outcome_reason: string | null;
   /** From the user's own list (My Investors, My Founders). */
   own_contact?: boolean;
-  /** Waiting for Kevin's Monday email to someone outside metatron. */
+  /** Held back because Kevin emailed them this week: when it goes out. */
   goes_out?: string | null;
 };
 

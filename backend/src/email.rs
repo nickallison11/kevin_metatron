@@ -1024,9 +1024,9 @@ pub fn reach_out_html(r: &ReachOut<'_>) -> String {
         .replace(SHELL_QUESTIONS, &format!("Sent by metatron on behalf of {name}."))
 }
 
-/// The weekly email to someone outside metatron: everyone who wants to meet
+/// The email to someone outside metatron: everyone who wants to meet
 /// them, each with their own answer buttons.
-pub fn monday_email_html(title: &str, people: &[ReachOut<'_>], privacy_url: &str, block_url: &str) -> String {
+pub fn outside_email_html(title: &str, people: &[ReachOut<'_>], privacy_url: &str, block_url: &str) -> String {
     let names: Vec<String> = people.iter().map(|p| html_escape(p.from_name)).collect();
     let names = match names.as_slice() {
         [] => String::new(),
@@ -1054,13 +1054,21 @@ pub fn monday_email_html(title: &str, people: &[ReachOut<'_>], privacy_url: &str
     shell_html(&html_escape(title), &body).replace(SHELL_QUESTIONS, &format!("Sent by metatron on behalf of {names}."))
 }
 
-/// A message that waited for Monday, to an address that stopped working.
-pub fn not_delivered_html(name: &str) -> String {
+/// A waiting message that was never sent: the address stopped working, or
+/// they are being left alone (`resting`).
+pub fn not_delivered_html(name: &str, resting: bool) -> String {
     let name = html_escape(name);
+    let why = if resting {
+        "They haven't answered my last three emails, so I've stopped writing to them for now. This one didn't count towards your week."
+    } else {
+        "Their email address doesn't work any more. Add another one to try again; this one didn't count towards your week."
+    };
     shell_html(
         &format!("Your message to {name} wasn't sent"),
-        r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">Their email address doesn't work any more. Add another one to try again; this one didn't count towards your week.</p>
-<p style="margin:0;font-size:14px;color:#66656e;">— Kevin</p>"#,
+        &format!(
+            r#"<p style="margin:0 0 12px 0;font-size:14px;color:#15151a;">{why}</p>
+<p style="margin:0;font-size:14px;color:#66656e;">— Kevin</p>"#
+        ),
     )
 }
 
@@ -1183,11 +1191,12 @@ pub fn intro_founder_confirmation_html(
     company_name: &str,
     reasoning: &str,
     investor_channels: &str,
-    goes_out: Option<&str>,
+    // "It goes out …" while it's still waiting.
+    waiting: Option<&str>,
 ) -> String {
     let _ = company_name;
-    let (sent, next) = match goes_out {
-        Some(day) => ("is on its way", format!("It goes out on {day}, in my weekly email to them. They can accept or pass.")),
+    let (sent, next) = match waiting {
+        Some(when) => ("is on its way", format!("{when} They can accept or pass.")),
         None => ("has been sent", format!("They've been notified via {investor_channels} and can accept or pass.")),
     };
     shell_html(

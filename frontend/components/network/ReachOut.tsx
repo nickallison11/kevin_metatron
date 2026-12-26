@@ -11,7 +11,7 @@ export type ReachStatus = { contact_id: string; status: "scheduled" | "waiting" 
 export type ReachOuts = { sent: ReachStatus[]; used: number; limit: number };
 
 export const REACH_LABEL: Record<ReachStatus["status"], string> = {
-  scheduled: "Goes out Monday",
+  scheduled: "Scheduled",
   waiting: "Waiting",
   connected: "Connected",
   passed: "Passed",
@@ -210,7 +210,7 @@ export function ReachOut({
         </label>
       </div>
       <p className="text-[13px] text-[var(--text-muted)]">
-        {draft.goes_out ? `Goes out ${draft.goes_out}, in Kevin's weekly email to them. ` : draft.replies_to ? `Replies go to ${draft.replies_to}. ` : ""}One message per person. {left} left this week.
+        {draft.goes_out ? `Goes out ${draft.goes_out}. Kevin emails each person at most once a week. ` : draft.replies_to ? `Replies go to ${draft.replies_to}. ` : ""}One message per person. {left} left this week.
       </p>
       {problem}
       <div className="flex flex-wrap gap-2">

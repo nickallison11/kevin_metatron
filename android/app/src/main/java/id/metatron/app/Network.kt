@@ -151,7 +151,7 @@ private val Int.grouped get() = String.format(Locale.UK, "%,d", this)
 
 @Composable
 private fun StatusChip(status: String) = when (status) {
-    "scheduled" -> Chip("Goes out Monday", palette.brandText)
+    "scheduled" -> Chip("Scheduled", palette.brandText)
     "connected" -> Chip("Connected", palette.good)
     "passed" -> Chip("Passed")
     "no_reply" -> Chip("No reply")

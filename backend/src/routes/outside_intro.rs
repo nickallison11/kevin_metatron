@@ -232,6 +232,9 @@ async fn answer(
         .execute(&state.db)
         .await
         .map_err(internal)?;
+    if let Some(address) = l.contact_email.as_deref() {
+        super::outside_email::answered(&state.db, address).await;
+    }
 
     // Tell the person who asked.
     let name = super::kevin_matches::contact_label(l.contact_firm.as_deref(), &l.contact_name).to_string();

@@ -67,7 +67,7 @@ pub struct KevinMatch {
     /// only when the viewer is on Basic/Pro).
     #[sqlx(skip)]
     pub investor_score: Option<crate::investor_score::InvestorScore>,
-    /// An intro still waiting for Kevin's Monday email: when it goes out.
+    /// An intro held back because Kevin emailed them this week: when it goes out.
     #[sqlx(skip)]
     pub goes_out: Option<String>,
 }
@@ -120,7 +120,7 @@ pub struct Deal {
     pub outcome_reason: Option<String>,
     /// From the user's own list (reach_out.rs), not one of Kevin's matches.
     pub own_contact: bool,
-    /// Waiting for Kevin's Monday email: when it goes out.
+    /// Held back because Kevin emailed them this week: when it goes out.
     pub goes_out: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -219,18 +219,18 @@ pub(crate) async fn fetch_kevin_matches_for_user(
     }
     .map_err(internal)?;
     let mut rows = rows;
-    let waiting: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT q.match_id FROM outside_queue q JOIN kevin_matches km ON km.id = q.match_id WHERE km.for_user_id = $1 AND q.sent_at IS NULL",
+    let waiting: HashMap<Uuid, chrono::DateTime<chrono::Utc>> = sqlx::query_as::<_, (Uuid, chrono::DateTime<chrono::Utc>)>(
+        "SELECT q.match_id, outside_send_at(q.email) FROM outside_queue q JOIN kevin_matches km ON km.id = q.match_id
+          WHERE km.for_user_id = $1 AND q.sent_at IS NULL AND outside_send_at(q.email) > now()",
     )
     .bind(user_id)
     .fetch_all(&state.db)
     .await
-    .map_err(internal)?;
-    if !waiting.is_empty() {
-        let day = super::monday_email::next_date(&state.db).await;
-        for r in rows.iter_mut().filter(|r| waiting.contains(&r.id)) {
-            r.goes_out = Some(day.clone());
-        }
+    .map_err(internal)?
+    .into_iter()
+    .collect();
+    for r in &mut rows {
+        r.goes_out = waiting.get(&r.id).copied().map(super::outside_email::day);
     }
     let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.matched_user_id).collect();
     let mut scores = crate::investor_score::for_users(&state.db, &ids).await;
@@ -310,7 +310,7 @@ async fn get_deals(
                   a.score AS angel_score, COALESCE(u.icon_url, u.logo_url) AS logo_url,
                   f.outcome, f.reason AS outcome_reason,
                   d.direction = 'sent' AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = d.id) AS own_contact,
-                  CASE WHEN d.status = 'requested' AND EXISTS (SELECT 1 FROM outside_queue q WHERE q.match_id = d.id AND q.sent_at IS NULL) THEN next_outside_slot() END AS goes_out
+                  CASE WHEN d.status = 'requested' THEN (SELECT NULLIF(outside_send_at(q.email), now()) FROM outside_queue q WHERE q.match_id = d.id AND q.sent_at IS NULL) END AS goes_out
              FROM one d
              LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
@@ -1433,8 +1433,8 @@ For each candidate, return:
 Both texts:
 - Be specific (stage, sector, problem, region, ticket size) and use only facts in the data above. Never be generic.
 - Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
-- Don't mention missing data (e.g. "ticket size is unstated").
-- A funding ask or round size is the raise, never traction. Traction is revenue, users, customers, growth or money already raised.
+- Never mention missing data, for either side (e.g. "ticket size is unstated", "region is unknown", "your thesis is not stated"): leave it out.
+- Traction is revenue, users, customers or growth. Money already raised is funding, never traction ("$280K raised to date", not "$280K traction"), even when it's listed under Traction. A funding ask or round size is the raise.
 - No hype words (massive, huge, incredible, game-changing).
 - Always include currency symbols for amounts (e.g. $100K, $1M).
 
@@ -1482,8 +1482,9 @@ Return ONLY a valid JSON array, no markdown, no code fences:
         let mut fit = MatchFit::from_item(item);
         fit.ticket = info.ticket_fit.points();
         let score = fit.total();
-        let reasoning = item["reasoning"].as_str().map(str::to_owned);
-        let intro_reasoning = item["intro_reasoning"].as_str().map(str::to_owned);
+        let name = info.display_name.as_deref().unwrap_or_default();
+        let reasoning = item["reasoning"].as_str().map(|r| crate::match_reason::tidy(r, name));
+        let intro_reasoning = item["intro_reasoning"].as_str().map(|r| crate::match_reason::tidy(r, name));
         let hard_fit = fit.hard_fit();
 
         let id_column = if info.source == "user" { "matched_user_id" } else { "contact_id" };
@@ -1907,16 +1908,18 @@ async fn intro_outside_founder(
         return Err((StatusCode::CONFLICT, "We don't have a working email for this startup.".to_string()));
     }
 
-    // Waits for Kevin's Monday email to them.
+    super::outside_email::not_resting(&state.db, &email).await?;
+
+    let goes_out = super::outside_email::held_until(&state.db, &email).await;
     let mut tx = state.db.begin().await.map_err(internal)?;
-    super::monday_email::queue(&mut *tx, match_id, contact_id, &email).await.map_err(internal)?;
+    super::outside_email::queue(&mut *tx, match_id, contact_id, &email).await.map_err(internal)?;
     sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
         .bind(match_id)
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    Ok(serde_json::json!({"ok": true, "goes_out": super::monday_email::next_date(&state.db).await}))
+    Ok(serde_json::json!({"ok": true, "soon": goes_out.is_none(), "goes_out": goes_out}))
 }
 
 /// "email", or "email and WhatsApp": how an intro request reached them.
@@ -2127,8 +2130,9 @@ pub(crate) async fn request_intro_for(
     // Default investor_channels reflects what we dispatched to the investor.
     // For external-connector intros, the investor is reached via their connector (email).
     let mut investor_channels = String::from("email");
-    // Set when the email waits for Monday.
+    // The day, when the email has to wait; `waiting` says so in words.
     let mut goes_out: Option<String> = None;
+    let mut waiting: Option<String> = None;
     let mut investor_display_name = String::from("the investor");
 
     // When a branch sends the founder-side confirmation + messaging itself,
@@ -2176,9 +2180,13 @@ pub(crate) async fn request_intro_for(
             if real_email.trim().is_empty() || contact_email_bad(&state, contact_id).await {
                 return Err((StatusCode::CONFLICT, "We don't have a working email for this investor yet.".to_string()));
             }
-            // The email waits for Kevin's Monday email to them.
-            super::monday_email::queue(&state.db, match_id, contact_id, &real_email).await.map_err(internal)?;
-            goes_out = Some(super::monday_email::next_date(&state.db).await);
+            super::outside_email::not_resting(&state.db, &real_email).await?;
+            super::outside_email::queue(&state.db, match_id, contact_id, &real_email).await.map_err(internal)?;
+            goes_out = super::outside_email::held_until(&state.db, &real_email).await;
+            waiting = Some(match &goes_out {
+                Some(day) => format!("goes out on {day}. I emailed them recently, and I write to them at most once a week."),
+                None => "goes out in the next few minutes.".to_string(),
+            });
 
             // The contact may have an account too. Looked up by their own
             // address: with INTRO_TEST_EMAIL set this used to find the test
@@ -2366,6 +2374,7 @@ pub(crate) async fn request_intro_for(
         let _ = connections::upsert_connect_request(&state.db, user.id, to_uid).await;
     }
 
+    let soon = waiting.is_some() && goes_out.is_none();
     if !founder_notified_in_branch {
         // Email confirmation to founder — includes reasoning and channels used
         let confirmation_html = email::intro_founder_confirmation_html(
@@ -2373,25 +2382,22 @@ pub(crate) async fn request_intro_for(
             &company_name,
             &reasoning,
             &investor_channels,
-            goes_out.as_deref(),
+            waiting.as_ref().map(|w| format!("It {w}")).as_deref(),
         );
         email::send_email(
             &state.http_client,
             state.resend_api_key.as_deref(),
             &state.email_from,
             &founder_email,
-            &format!("Intro request sent — {}", company_name),
+            &format!("Intro requested: {}", investor_display_name),
             &confirmation_html,
         )
         .await;
 
         let kevin_msg = format!(
-            "Your intro request for {} {}.\n\nWhy Kevin matched you:\n{}\n\nI'll let you know when they respond. Keep building!",
-            company_name,
-            match &goes_out {
-                Some(day) => format!("goes out on {day}, in my weekly email to them"),
-                None => format!("has been submitted via {investor_channels}"),
-            },
+            "Your intro request to {} {}\n\nWhy Kevin matched you:\n{}\n\nI'll let you know when they respond. Keep building!",
+            investor_display_name,
+            waiting.unwrap_or_else(|| format!("has been sent via {investor_channels}.")),
             founder_reasoning
         );
 
@@ -2399,7 +2405,7 @@ pub(crate) async fn request_intro_for(
         crate::channel::alert(&state, user.id, &kevin_msg, None).await;
     }
 
-    Ok(serde_json::json!({"ok": true, "goes_out": goes_out}))
+    Ok(serde_json::json!({"ok": true, "soon": soon, "goes_out": goes_out}))
 }
 
 

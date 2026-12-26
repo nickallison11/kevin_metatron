@@ -36,7 +36,7 @@ struct ReachOuts: Decodable {
     let used, limit: Int
     static func label(_ status: String) -> (text: String, color: Color) {
         switch status {
-        case "scheduled": ("Goes out Monday", .brandText)
+        case "scheduled": ("Scheduled", .brandText)
         case "connected": ("Connected", .good)
         case "passed": ("Passed", .muted)
         case "no_reply": ("No reply", .muted)

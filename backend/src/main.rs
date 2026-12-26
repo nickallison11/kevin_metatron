@@ -28,6 +28,7 @@ mod outside_investors;
 mod logo;
 mod monid;
 mod spend_console;
+mod match_reason;
 mod memory;
 mod net;
 mod push;
@@ -64,7 +65,10 @@ async fn main() {
     routes::uploads::start_deck_text_backfill(shared_state.clone());
     routes::notetaker_connections::start_notetaker_sync_task(shared_state.clone());
     spend_console::start_task(shared_state.clone());
-    routes::monday_email::start_task(shared_state.clone());
+    if let Err(e) = match_reason::tidy_saved(&shared_state.db).await {
+        tracing::warn!("match reasons not tidied: {e}");
+    }
+    routes::outside_email::start_task(shared_state.clone());
 
     let port = settings.port;
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));

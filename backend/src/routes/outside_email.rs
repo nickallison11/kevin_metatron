@@ -1,21 +1,24 @@
-//! Kevin's Monday email to people outside metatron (2026-12-22).
+//! Kevin's emails to people outside metatron (2026-12-22, rule 2026-12-26).
 //!
-//! Everyone who wants to meet the same person goes into one email a week,
-//! whether they asked through a match or their own list. The recipient
-//! answers each of them separately, or stops all of it with one link or by
-//! replying "stop". Members don't wait: they hear straight away.
+//! A request goes out within minutes, unless Kevin wrote to that person in
+//! the last 7 days: then it waits, and everyone who asked meanwhile goes into
+//! one email. After three emails in a row without an answer Kevin leaves them
+//! alone for 90 days. The recipient answers each request separately, or stops
+//! all of it with one link or by replying "stop". Members always hear
+//! straight away. The dates are worked out in SQL (migration 0149).
 
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use uuid::Uuid;
 
 use super::{kevin_matches::intro_test_email, reach_out};
 use crate::{email, state::AppState};
 
-/// The most people in one email; the rest go the week after.
+/// The most people in one email; the rest go in the next one.
 const MAX_PER_EMAIL: i64 = 10;
 
-/// Puts a requested intro in the next Monday email.
+/// Puts a requested intro in the next email to them.
 pub async fn queue<'e>(db: impl sqlx::PgExecutor<'e>, match_id: Uuid, contact_id: Uuid, email: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO outside_queue (match_id, contact_id, email) VALUES ($1, $2, LOWER(TRIM($3)))
@@ -30,38 +33,79 @@ pub async fn queue<'e>(db: impl sqlx::PgExecutor<'e>, match_id: Uuid, contact_id
     .map(|_| ())
 }
 
-/// "Monday 28 December": when a message approved now goes out.
-pub async fn next_date(db: &sqlx::PgPool) -> String {
-    sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("SELECT next_outside_slot()")
+/// "Monday 28 December" when a request to them has to wait; None when it goes
+/// out within minutes.
+pub async fn held_until(db: &sqlx::PgPool, address: &str) -> Option<String> {
+    sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>("SELECT NULLIF(outside_send_at($1), now())")
+        .bind(address)
         .fetch_one(db)
         .await
-        .map(|d| d.format("%A %-d %B").to_string())
-        .unwrap_or_else(|_| "Monday".into())
+        .map_err(|e| tracing::error!("outside email: {e}"))
+        .ok()
+        .flatten()
+        .map(day)
+}
+
+pub fn day(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%A %-d %B").to_string()
+}
+
+/// Until when Kevin leaves this address alone, if it does.
+async fn paused_until(db: &sqlx::PgPool, address: &str) -> Result<Option<String>, sqlx::Error> {
+    let until: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT outside_paused_until($1)").bind(address).fetch_one(db).await?;
+    Ok(until.map(day))
+}
+
+/// Why nobody can be introduced to this address right now, if so.
+pub async fn resting(db: &sqlx::PgPool, address: &str) -> Result<Option<String>, sqlx::Error> {
+    Ok(paused_until(db, address).await?.map(|d| format!("They haven't answered my last three emails, so I'm not writing to them again before {d}.")))
+}
+
+/// The same, as the error for a refused intro request.
+pub async fn not_resting(db: &sqlx::PgPool, address: &str) -> Result<(), (StatusCode, String)> {
+    match resting(db, address).await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err((StatusCode::CONFLICT, why)),
+        Err(e) => {
+            tracing::error!("outside email: {e}");
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Try again in a moment.".into()))
+        }
+    }
+}
+
+/// They answered, so earlier emails no longer count as ignored.
+pub async fn answered(db: &sqlx::PgPool, address: &str) {
+    if let Err(e) = sqlx::query("UPDATE outside_emails SET answered_at = NOW() WHERE address_hash = outside_hash($1) AND answered_at IS NULL")
+        .bind(address)
+        .execute(db)
+        .await
+    {
+        tracing::error!("outside email: {e}");
+    }
 }
 
 pub fn start_task(state: Arc<AppState>) {
-    let every = std::env::var("MONDAY_EMAIL_CHECK_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let every = std::env::var("OUTSIDE_EMAIL_CHECK_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(every)).await;
             if let Err(e) = run(&state).await {
-                tracing::error!("monday email: {e}");
+                tracing::error!("outside email: {e}");
             }
         }
     });
 }
 
-/// Sends what was waiting at the last Monday 09:00. Runs all week, so a
-/// server that was down on Monday, or a failed send, catches up.
+/// Sends what may go out now, and hands back what can't.
 async fn run(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     let due: Vec<String> = sqlx::query_scalar(
         r#"SELECT DISTINCT q.email FROM outside_queue q
              JOIN kevin_matches km ON km.id = q.match_id
              JOIN users u ON u.id = km.for_user_id AND NOT COALESCE(u.is_suspended, false)
-            WHERE q.sent_at IS NULL AND q.created_at < last_outside_slot()
+            WHERE q.sent_at IS NULL
               AND (q.tried_at IS NULL OR q.tried_at < NOW() - INTERVAL '1 hour')
               AND km.intro_requested_at IS NOT NULL AND km.intro_accepted_at IS NULL AND km.intro_passed_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM outside_queue o WHERE o.email = q.email AND o.sent_at >= last_outside_slot())"#,
+              AND (outside_send_at(q.email) <= now() OR outside_paused_until(q.email) IS NOT NULL)"#,
     )
     .fetch_all(&state.db)
     .await?;
@@ -70,9 +114,13 @@ async fn run(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
             super::unsubscribe::opt_out(&state.db, &address).await?;
             continue;
         }
+        if resting(&state.db, &address).await?.is_some() {
+            hand_back(state, &address, true).await?;
+            continue;
+        }
         match crate::email_check::check_address(state, &address).await {
             Some("ok") => send(state, &address).await?,
-            Some(_) => hand_back(state, &address).await?,
+            Some(_) => hand_back(state, &address, false).await?,
             None => continue,
         }
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
@@ -94,28 +142,37 @@ struct Entry {
 async fn send(state: &Arc<AppState>, address: &str) -> Result<(), sqlx::Error> {
     // Marked as sent first: a crash half way loses one email rather than
     // sending it twice.
+    let mut tx = state.db.begin().await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         r#"UPDATE outside_queue SET sent_at = NOW() WHERE sent_at IS NULL AND match_id IN (
                SELECT q.match_id FROM outside_queue q
                  JOIN kevin_matches km ON km.id = q.match_id
                  JOIN users u ON u.id = km.for_user_id AND NOT COALESCE(u.is_suspended, false)
-                WHERE q.email = $1 AND q.sent_at IS NULL AND q.created_at < last_outside_slot()
+                WHERE q.email = $1 AND q.sent_at IS NULL
                   AND km.intro_requested_at IS NOT NULL AND km.intro_accepted_at IS NULL AND km.intro_passed_at IS NULL
                 ORDER BY q.created_at LIMIT $2)
            RETURNING match_id"#,
     )
     .bind(address)
     .bind(MAX_PER_EMAIL)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
     if ids.is_empty() {
         return Ok(());
     }
+    let log: Uuid = sqlx::query_scalar("INSERT INTO outside_emails (address_hash) VALUES (outside_hash($1)) RETURNING id")
+        .bind(address)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
     if compose_and_send(state, address, &ids).await {
-        tracing::info!("monday email: {} intro(s) in one email", ids.len());
+        tracing::info!("outside email: {} intro(s) in one email", ids.len());
     } else {
-        tracing::warn!("monday email: not sent, trying again in an hour");
-        sqlx::query("UPDATE outside_queue SET sent_at = NULL, tried_at = NOW() WHERE match_id = ANY($1)").bind(&ids).execute(&state.db).await?;
+        tracing::warn!("outside email: not sent, trying again in an hour");
+        let mut tx = state.db.begin().await?;
+        sqlx::query("UPDATE outside_queue SET sent_at = NULL, tried_at = NOW() WHERE match_id = ANY($1)").bind(&ids).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM outside_emails WHERE id = $1").bind(log).execute(&mut *tx).await?;
+        tx.commit().await?;
     }
     Ok(())
 }
@@ -134,7 +191,7 @@ async fn compose_and_send(state: &Arc<AppState>, address: &str, ids: &[Uuid]) ->
     {
         Ok(e) => e,
         Err(e) => {
-            tracing::error!("monday email: {e}");
+            tracing::error!("outside email: {e}");
             return false;
         }
     };
@@ -178,16 +235,17 @@ async fn compose_and_send(state: &Arc<AppState>, address: &str, ids: &[Uuid]) ->
         [one] => format!("{} would like to meet you", one.from_name),
         many => format!("{} {who} would like to meet you", many.len()),
     };
-    let html = email::monday_email_html(&title, &cards, &format!("{}/privacy", state.frontend_url), &block_url);
+    let html = email::outside_email_html(&title, &cards, &format!("{}/privacy", state.frontend_url), &block_url);
     // With the test inbox set, nothing reaches the real person.
     let to = intro_test_email().unwrap_or_else(|| address.to_string());
     // Replies come to Kevin, not to one of the senders: `answer_reply`.
     email::send_on_behalf(&state.http_client, state.resend_api_key.as_deref(), &state.email_from, &to, &title, &html, None).await
 }
 
-/// The address stopped working before Monday: the messages go back to the
-/// people who wrote them, along with the week's allowance.
-async fn hand_back(state: &Arc<AppState>, address: &str) -> Result<(), sqlx::Error> {
+/// The address stopped working, or its owner is being left alone: the
+/// messages go back to the people who wrote them, along with the week's
+/// allowance.
+async fn hand_back(state: &Arc<AppState>, address: &str, resting: bool) -> Result<(), sqlx::Error> {
     let rows: Vec<(Uuid, bool, String, String)> = sqlx::query_as(
         r#"SELECT km.id, km.match_type = 'own_contact', u.email, contact_label(c.firm_or_company, c.name)
              FROM outside_queue q JOIN kevin_matches km ON km.id = q.match_id JOIN users u ON u.id = km.for_user_id
@@ -204,13 +262,13 @@ async fn hand_back(state: &Arc<AppState>, address: &str) -> Result<(), sqlx::Err
         let undo = if own { "DELETE FROM kevin_matches WHERE id = $1" } else { "UPDATE kevin_matches SET intro_requested_at = NULL WHERE id = $1" };
         sqlx::query(undo).bind(match_id).execute(&mut *tx).await?;
         tx.commit().await?;
-        let html = email::not_delivered_html(&name);
+        let html = email::not_delivered_html(&name, resting);
         email::send_email(&state.http_client, state.resend_api_key.as_deref(), &state.email_from, &owner, &format!("Your message to {name} wasn't sent"), &html).await;
     }
     Ok(())
 }
 
-/// Someone answered a Monday email by replying. Returns Kevin's answer, or
+/// Someone answered one of these emails by replying. Returns Kevin's answer, or
 /// None when this address never got one.
 pub async fn answer_reply(state: &AppState, from: &str, text: &str) -> Option<&'static str> {
     let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM outside_queue WHERE email = LOWER(TRIM($1)) AND sent_at IS NOT NULL)")
@@ -222,15 +280,16 @@ pub async fn answer_reply(state: &AppState, from: &str, text: &str) -> Option<&'
         return None;
     }
     if !wants_to_stop(text) {
+        answered(&state.db, from).await;
         return Some("Hi, I can't pass on email replies. To answer someone, use \"I'd like to meet\" or \"Not for us\" under their message in my email.\n\nTo stop these emails, reply STOP.");
     }
     match super::unsubscribe::opt_out(&state.db, from).await {
         Ok(()) => {
-            tracing::info!("monday email: opted out by reply");
+            tracing::info!("outside email: opted out by reply");
             Some("Done. I won't email you again, for anyone.")
         }
         Err(e) => {
-            tracing::error!("monday email: opt-out by reply failed: {e}");
+            tracing::error!("outside email: opt-out by reply failed: {e}");
             Some("Sorry, that didn't work. Please use the \"Don't contact me again\" link in my email.")
         }
     }

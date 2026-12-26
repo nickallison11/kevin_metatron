@@ -4,7 +4,7 @@
 //!
 //! These people usually don't know the user, so: one message per person, a
 //! weekly limit by plan, and nothing to anyone who opted out. Members hear
-//! straight away; everyone else gets Kevin's Monday email (`monday_email.rs`). The recipient answers
+//! straight away; so does everyone else, at most one email a week (`outside_email.rs`). The recipient answers
 //! like any other intro (`outside_intro.rs`, or the match page for members):
 //! what was sent is a `kevin_matches` row of type `own_contact`, which never
 //! counts as one of Kevin's own matches.
@@ -203,7 +203,7 @@ async fn load_sender(state: &AppState, user_id: Uuid, role: &str) -> Result<Send
     })
 }
 
-/// For the Monday email: an incomplete profile still gets an entry. None
+/// For the email to people outside metatron: an incomplete profile still gets an entry. None
 /// when it couldn't be read.
 pub async fn sender_for_email(state: &AppState, user_id: Uuid, role: &str) -> Option<Sender> {
     match load_sender(state, user_id, role).await {
@@ -315,6 +315,9 @@ async fn prepare(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid) 
     }
 
     if member.is_none() {
+        if let Some(why) = super::outside_email::resting(&state.db, &email).await? {
+            return block("resting", why);
+        }
         match crate::email_check::check_address(state, &email).await {
             Some("ok") => {}
             Some(_) => return block("bad_email", "That email address doesn't work. Add another one."),
@@ -350,7 +353,7 @@ async fn list(
         r#"SELECT r.contact_id, r.sent_at,
                   CASE WHEN km.intro_accepted_at IS NOT NULL THEN 'connected'
                        WHEN km.intro_passed_at IS NOT NULL THEN 'passed'
-                       WHEN q.match_id IS NOT NULL AND q.sent_at IS NULL THEN 'scheduled'
+                       WHEN q.match_id IS NOT NULL AND q.sent_at IS NULL AND outside_send_at(q.email) > now() THEN 'scheduled'
                        WHEN COALESCE(q.sent_at, r.sent_at) < NOW() - INTERVAL '14 days' THEN 'no_reply'
                        ELSE 'waiting' END AS status
              FROM contact_reach_outs r LEFT JOIN kevin_matches km ON km.id = r.match_id
@@ -416,8 +419,8 @@ async fn draft_for(state: &AppState, user_id: Uuid, role: &str, contact_id: Uuid
             m
         }
     };
-    // Outside metatron it waits for the Monday email; members get it now.
-    let goes_out = if ready.member.is_none() { Some(super::monday_email::next_date(&state.db).await) } else { None };
+    // Outside metatron it waits when Kevin wrote to them in the last 7 days.
+    let goes_out = if ready.member.is_none() { super::outside_email::held_until(&state.db, &ready.email).await } else { None };
     Ok(json!({
         "message": message,
         "has_deck": ready.sender.deck_url.is_some(),
@@ -550,7 +553,7 @@ async fn send(
 }
 
 /// Saves it, then sends it to a member (undoing the save when that fails) or
-/// puts it in the Monday email for anyone else.
+/// puts it in the next email to anyone else.
 async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: bool) -> Result<(), Fail> {
     let (user_id, contact) = (r.sender.id, &r.contact);
     let plan = crate::contact_enrich::plan_of(state, user_id).await;
@@ -638,9 +641,9 @@ async fn deliver(state: &Arc<AppState>, r: Ready, message: String, share_deck: b
     .await
     .map_err(internal)?;
     let Some(member) = r.member else {
-        super::monday_email::queue(&mut *tx, match_id, contact.id, &r.email).await.map_err(internal)?;
+        super::outside_email::queue(&mut *tx, match_id, contact.id, &r.email).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
-        tracing::info!("reach out {id} waits for the Monday email");
+        tracing::info!("reach out {id} queued for the next email to them");
         return Ok(());
     };
     tx.commit().await.map_err(internal)?;
@@ -786,7 +789,7 @@ pub async fn execute(state: &AppState, user_id: Uuid, role: &str, input: &Value)
         }
         Ok(v) => format!(
             "Draft ready for {who}. NOT sent. Show the user this draft, then give them the link to edit, approve and send it: {link}{}\n\nDraft:\n{}",
-            v["goes_out"].as_str().map(|d| format!("\nOnce approved, it goes out on {d} in Kevin's weekly email to them.")).unwrap_or_default(),
+            v["goes_out"].as_str().map(|d| format!("\nOnce approved, it goes out on {d}: Kevin emailed them recently and writes at most once a week.")).unwrap_or_default(),
             v["message"].as_str().unwrap_or_default()
         ),
         Err((_, e)) => format!("Not done: {e}"),

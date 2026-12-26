@@ -108,8 +108,10 @@ async fn linkedin_logo(state: &AppState, user_id: Uuid, company_slug: &str, who:
     let o = if v.is_array() { &v[0] } else { &v };
     let Some(src) = o["logoUrl"].as_str().filter(|s| s.starts_with("https://")) else { return false };
     let Ok(img) = crate::net::safe_get(src, 1024 * 1024, false).await else { return false };
-    let Some((ext, mime)) = crate::net::sniff_image(&img.bytes) else { return false };
-    match crate::routes::uploads::store_logo(state, user_id, img.bytes, ext, mime, "linkedin").await {
+    if crate::net::sniff_image(&img.bytes).is_none() {
+        return false;
+    }
+    match crate::routes::uploads::store_logo(state, user_id, img.bytes, "linkedin").await {
         Ok(_) => true,
         Err((_, e)) => {
             tracing::warn!("linkedin logo {user_id}: {e}");
@@ -390,8 +392,8 @@ async fn refresh_inner(state: &AppState, user_id: Uuid) -> Result<(), String> {
     }
     if !logo_done {
         if let Some(d) = found.domain.as_deref().or(site.as_deref()) {
-            if let Ok((bytes, ext, mime)) = crate::logo::find_logo(&format!("https://{d}")).await.map_err(|_| ()).and_then(|r| if r.1 == "ico" { Err(()) } else { Ok(r) }) {
-                if let Err((_, e)) = crate::routes::uploads::store_logo(state, user_id, bytes, ext, mime, "linkedin").await {
+            if let Ok((bytes, _, _)) = crate::logo::find_logo(&format!("https://{d}")).await.map_err(|_| ()).and_then(|r| if r.1 == "ico" { Err(()) } else { Ok(r) }) {
+                if let Err((_, e)) = crate::routes::uploads::store_logo(state, user_id, bytes, "linkedin").await {
                     tracing::warn!("linkedin logo {user_id}: {e}");
                 }
             }

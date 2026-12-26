@@ -82,7 +82,6 @@ const connectorFreeFeatures = [
 
 const connectorBasicFeatures = [
   "Unlimited contacts",
-  "IPFS network storage",
   "Connect tracker",
 ];
 

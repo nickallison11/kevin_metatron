@@ -11,7 +11,7 @@ production; shared checks run once.
 
   1a. All 7 dev test accounts log in.
   1b. Production /auth/login is up and rejects a wrong password.
-  2a. Founder deck opens (shown = 200, hidden = 403) + IPFS profile snapshot.
+  2a. Founder deck opens (shown = 200, hidden = 403).
   5a. Investor profile loads.
   8.  A weekly-matches email reached the test inbox in the last 8 days (IMAP).
   9a/10a. Kevin replies to the Pro test account through the WhatsApp/Telegram
@@ -44,12 +44,11 @@ Setup on KVM2:
   1. Copy to /root/e2e_monitor.py
   2. Crontab runs it daily at 18:00 Europe/Vienna (16+17 UTC with a TZ guard), sourcing /root/.env
   3. Ensure /root/.env exports: GMAIL_APP_PASSWORD, CRON_SECRET
-     (PINATA_GATEWAY, BACKEND_URL, PLATFORM_URL have sensible defaults)
+     (BACKEND_URL, PLATFORM_URL have sensible defaults)
 
 Required env vars:
   GMAIL_APP_PASSWORD  — Gmail app password for kevin.metatron.testing@gmail.com
   CRON_SECRET         — Bearer token for /api/cron/* endpoints (from Vercel env)
-  PINATA_GATEWAY      — Pinata gateway hostname (default: gateway.pinata.cloud)
   BACKEND_URL         — Backend API base URL, production (default: http://localhost:4000)
   FRONTEND_URL        — Vercel frontend URL for cron endpoints (default: https://kevin.metatron.id)
 
@@ -75,7 +74,6 @@ from email.mime.multipart import MIMEMultipart
 from email.utils import parsedate_to_datetime
 
 # ── CONFIG ────────────────────────────────────────────────────────────────────
-PINATA_GATEWAY     = os.environ.get("PINATA_GATEWAY", "gateway.pinata.cloud")
 BACKEND_URL        = os.environ.get("BACKEND_URL", "http://localhost:4000")
 CRON_SECRET        = os.environ["CRON_SECRET"]
 # No production equivalent of TEST_PASSWORD/DEV_ACCOUNTS on purpose as of
@@ -152,13 +150,6 @@ STRIPE_LADDER = {
 NGINX_ACCESS_LOGS = ["/var/log/nginx/access.log", "/var/log/nginx/access.log.1"]
 
 
-def pinata_url(cid):
-    gateway = PINATA_GATEWAY.rstrip("/")
-    if not gateway.startswith("http"):
-        gateway = f"https://{gateway}"
-    return f"{gateway}/ipfs/{cid}"
-
-
 def get_dev_jwt(email):
     return get_jwt(email, base_url=DEV_BACKEND_URL, password=DEV_TEST_PASSWORD)
 
@@ -179,14 +170,6 @@ def get_jwt(email, password, base_url=None):
     if "token" not in d:
         raise RuntimeError(f"login returned no token (keys: {sorted(d)})")
     return d["token"]
-
-
-def check_pinata(cid):
-    try:
-        r = requests.get(pinata_url(cid), timeout=15)
-        return r.status_code, len(r.content)
-    except Exception as e:
-        return None, str(e)
 
 
 def check_profile(jwt, base_url=None):
@@ -552,8 +535,7 @@ def render_na_check(lines, number, tag, title):
 
 
 def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts):
-    """Check 2a: the free founder's deck opens (shown = 200, hidden = 403)
-    and their IPFS profile snapshot is reachable."""
+    """Check 2a: the free founder's deck opens (shown = 200, hidden = 403)."""
     lines.append(f"## Check {number} — Founder deck + profile [{tag}]")
     founder_profile = {}
     days_since = 0
@@ -563,13 +545,12 @@ def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts)
             deck_url = founder_profile.get("pitch_deck_url", "—")
             lines.append(f"- pitch_deck_url: {deck_url}")
             if deck_url and deck_url != "—":
-                # Decks are stored as {site}/deck/<token>. Since 2026-12-06 the
-                # token is a private file (32 hex) served by the backend; older
-                # decks are IPFS CIDs (or gateway /ipfs/<cid>).
-                cid = deck_url.split("/deck/")[-1].split("/ipfs/")[-1].split("?")[0]
-                if re.fullmatch(r"[0-9a-f]{32}", cid):
+                # Decks are {site}/deck/<token>: a private file (32 hex)
+                # served by the backend.
+                token = deck_url.split("/deck/")[-1].split("?")[0]
+                if re.fullmatch(r"[0-9a-f]{32}", token):
                     try:
-                        r = requests.get(f"{base_url or BACKEND_URL}/uploads/file/{cid}", timeout=30)
+                        r = requests.get(f"{base_url or BACKEND_URL}/uploads/file/{token}", timeout=30)
                         s1, sz1 = r.status_code, len(r.content)
                     except Exception as e:
                         s1, sz1 = None, str(e)
@@ -581,25 +562,8 @@ def render_free_founder_check(lines, drifts, today, number, tag, base_url, jwts)
                         lines.append(f"- private deck: ⚠ DRIFT — HTTP {s1}, expected {want}: {sz1}")
                         drifts.append(f"private deck unreachable ({tag}): {s1}")
                 else:
-                    s1, sz1 = check_pinata(cid)
-                    if s1 == 200:
-                        lines.append(f"- deck CID: HTTP {s1}, {sz1}B ✓")
-                    else:
-                        lines.append(f"- deck CID: ⚠ DRIFT — HTTP {s1}: {sz1}")
-                        drifts.append(f"deck Pinata unreachable ({tag}): {s1}")
-
-            context_url = founder_profile.get("context_ipfs_url")
-            if context_url:
-                cid = context_url.split("/ipfs/")[-1]
-                s2, sz2 = check_pinata(cid)
-                if s2 == 200:
-                    lines.append(f"- context CID: HTTP {s2}, {sz2}B ✓")
-                else:
-                    lines.append(f"- context CID: ⚠ DRIFT — HTTP {s2}: {sz2}")
-                    drifts.append(f"context Pinata unreachable ({tag}): {s2}")
-            else:
-                lines.append("- context CID: ⚠ DRIFT — no context_ipfs_url in profile")
-                drifts.append(f"no context_ipfs_url ({tag})")
+                    lines.append("- ⚠ DRIFT — the deck isn't in private storage")
+                    drifts.append(f"deck not in private storage ({tag})")
         except Exception as e:
             lines.append(f"- ⚠ DRIFT — profile fetch failed: {e}")
             drifts.append(f"founder profile failed ({tag}): {e}")

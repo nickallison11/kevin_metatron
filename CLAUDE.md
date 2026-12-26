@@ -151,18 +151,17 @@ The production server runs:
 - `wallet_webhook.py` (port 8857) — wallet registration webhook
 - `nadirclaw` (port 8856) — Kevin AI backend
 - `openclaw` — web interface only (Telegram disabled)
-- `ipfs.py` — Pinata IPFS helper module
 - Whisper API Docker container (port 9000) — audio transcription
 - nginx serving kevin.metatron.id (port 8080, `/var/www/platform`)
 - Key data files: `/root/.metatron_profiles.json`, `/root/.metatron_investors.json`, `/root/.metatron_intros.json`
-- Env: `/root/.env` (contains `PINATA_JWT`, `ANTHROPIC_API_KEY`, etc.)
+- Env: `/root/.env` (contains `ANTHROPIC_API_KEY`, etc.)
 
-## IPFS / Data Architecture
+## Data Storage (no IPFS since 2026-12-26)
 
-Founder data is stored on IPFS linked to wallet and (future) NFT:
-1. Founder completes onboarding → profile JSON + deck uploaded to Pinata IPFS → gets CID
-2. (Phase 2) Mint metatron Founder NFT on Solana with metadata URI pointing to IPFS CID
-3. Founders own their data in their wallet — decentralised, verifiable on-chain
+metatron no longer uses IPFS or Pinata. Older mentions in the roadmap lists above are history.
+- Decks, deck covers, logos and icons: our own server, encrypted at rest (`backend/src/deck_store.rs`)
+- Profiles, pitches and Kevin's notes: PostgreSQL
+- Nothing is written to Solana; never claim on-chain or IPFS storage in the product or marketing
 
 ## Crossmint Integration (ON HOLD)
 
@@ -232,7 +231,6 @@ Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-l
 
 ### Pitch Deck Expiry
 - Decks never expire, on any plan (decided 2026-10-21): uploads set `deck_expires_at = NULL`. The day-7/day-13/expired emails were removed 2026-11-05.
-- **Do NOT unpin from Pinata** — IPFS is public network, unpinning only removes from our account. Just hide the URL.
 - Legacy: a deck with a past `deck_expires_at` is still hidden from investors by a CASE expression in SQL (returns NULL if expired), in `deals.rs`, `connections.rs`, `kevin_matches.rs`.
 
 ### Prices (doubled 2026-12-16, `frontend/lib/pricing.ts`; Stripe lookup keys `{plan}_{billing}_{currency}`)

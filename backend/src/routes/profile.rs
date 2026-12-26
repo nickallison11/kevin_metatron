@@ -12,7 +12,6 @@ use axum_extra::{
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{require_role, require_user, AuthedUser};
-use crate::ipfs_snapshot::snapshot_user_context;
 use crate::state::AppState;
 use uuid::Uuid;
 
@@ -36,7 +35,6 @@ pub struct ProfileDto {
     pub country: Option<String>,
     pub website: Option<String>,
     pub pitch_deck_url: Option<String>,
-    pub ipfs_visibility: Option<String>,
     /// Deck shown in the directory (founder's choice); hidden decks can be requested.
     #[serde(default = "default_true")]
     pub deck_public: bool,
@@ -46,13 +44,10 @@ pub struct ProfileDto {
     /// Number of times the founder has uploaded a deck (free tier limited to one).
     #[serde(default)]
     pub deck_upload_count: i32,
-    /// IPFS gateway URL for the latest JSON context snapshot (profile + pitches + memory summary).
-    #[serde(default)]
-    pub context_ipfs_url: Option<String>,
     /// Public startup directory listing -- opt-out, defaults TRUE.
     #[serde(default = "default_true")]
     pub is_publicly_listed: bool,
-    /// Company logo ({FRONTEND_URL}/media/<cid>); read-only here, set via /uploads/logo*.
+    /// Company logo ({FRONTEND_URL}/media/<token>); read-only here, set via /uploads/logo*.
     #[serde(default)]
     pub logo_url: Option<String>,
     /// 'website' (found automatically) or 'upload'.
@@ -81,11 +76,9 @@ impl Default for ProfileDto {
             country: None,
             website: None,
             pitch_deck_url: None,
-            ipfs_visibility: None,
             deck_public: true,
             deck_expires_at: None,
             deck_upload_count: 0,
-            context_ipfs_url: None,
             is_publicly_listed: true,
             logo_url: None,
             logo_source: None,
@@ -110,11 +103,11 @@ async fn fetch_profile(
     let row = sqlx::query_as::<_, ProfileRow>(
         r#"
         SELECT p.company_name, p.legal_name, p.one_liner, p.stage, p.sector, p.country::text as country,
-               p.website, p.pitch_deck_url, p.ipfs_visibility,
+               p.website, p.pitch_deck_url,
                COALESCE(p.deck_public, TRUE) AS deck_public,
                p.deck_expires_at::text as deck_expires_at,
                COALESCE(p.deck_upload_count, 0)::int as deck_upload_count,
-               p.context_ipfs_url, COALESCE(p.is_publicly_listed, TRUE) as is_publicly_listed,
+               COALESCE(p.is_publicly_listed, TRUE) as is_publicly_listed,
                u.logo_url, u.logo_source, u.icon_url
         FROM users u LEFT JOIN profiles p ON p.user_id = u.id
         WHERE u.id = $1
@@ -143,11 +136,9 @@ struct ProfileRow {
     country: Option<String>,
     website: Option<String>,
     pitch_deck_url: Option<String>,
-    ipfs_visibility: Option<String>,
     deck_public: bool,
     deck_expires_at: Option<String>,
     deck_upload_count: i32,
-    context_ipfs_url: Option<String>,
     is_publicly_listed: bool,
     logo_url: Option<String>,
     logo_source: Option<String>,
@@ -165,11 +156,9 @@ impl From<ProfileRow> for ProfileDto {
             country: r.country,
             website: r.website,
             pitch_deck_url: r.pitch_deck_url,
-            ipfs_visibility: r.ipfs_visibility,
             deck_public: r.deck_public,
             deck_expires_at: r.deck_expires_at,
             deck_upload_count: r.deck_upload_count,
-            context_ipfs_url: r.context_ipfs_url,
             is_publicly_listed: r.is_publicly_listed,
             logo_url: r.logo_url,
             logo_source: r.logo_source,
@@ -279,10 +268,6 @@ async fn put_profile(
     sync_pitch_titles(&state.db, id, old_name.as_deref(), body.company_name.as_deref()).await;
 
     let out = fetch_profile(&state, id).await?;
-    let snap_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        snapshot_user_context(snap_state, id).await;
-    });
     // A new or changed website: look for the company logo there (never
     // replaces a logo the founder uploaded).
     if out.logo_source.as_deref() != Some("upload") && body.website.as_deref().is_some_and(|w| !w.trim().is_empty()) {

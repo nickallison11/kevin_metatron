@@ -48,7 +48,6 @@ export const PLAN_COPY: Record<PlanRole, { basicName: string; basicFeatures: str
     basicName: "Basic for Connectors",
     basicFeatures: [
       "Unlimited contacts",
-      "IPFS network storage",
       "Introductions tracker",
       "Referral programme",
     ],

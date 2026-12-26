@@ -20,7 +20,6 @@ use uuid::Uuid;
 use crate::ai;
 use crate::deck_store;
 use crate::identity::require_user;
-use crate::ipfs_snapshot::snapshot_user_context;
 use crate::routes::pitches::{ensure_user_org, pitch_response_for_org_pitch, PitchResponse};
 use crate::state::AppState;
 
@@ -32,11 +31,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/pitch-deck/reimport", post(reimport_pitch_deck))
         .route("/pitch-deck/cover", post(deck_cover))
         .route("/pitch-deck/visibility", put(set_deck_visibility))
-        .route("/file/:cid", get(serve_ipfs_file))
+        .route("/file/:token", get(serve_stored_file))
         .route("/logo", get(get_logo).post(upload_logo))
         .route("/logo/from-website", post(logo_from_website))
         .route("/icon", post(upload_icon).delete(delete_icon))
-        .route("/ipfs-visibility", put(set_ipfs_visibility))
 }
 
 fn sanitize_upload_filename(raw: &str) -> String {
@@ -60,87 +58,7 @@ fn sanitize_upload_filename(raw: &str) -> String {
     }
 }
 
-/// Pins bytes to IPFS via Pinata (v3 upload, falling back to v2 pinFileToIPFS)
-/// and returns the CID.
-async fn pin_to_ipfs(
-    state: &AppState,
-    pinata_jwt: &str,
-    raw: Vec<u8>,
-    filename: &str,
-    display_name: &str,
-    mime: &str,
-    pinata_group: Option<String>,
-) -> Result<String, (StatusCode, String)> {
-    // v3 (uploads.pinata.cloud) has no body-size limit and supports group_id.
-    let file_part = reqwest::multipart::Part::bytes(raw.clone())
-        .file_name(filename.to_string())
-        .mime_str(mime)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let mut v3_form = reqwest::multipart::Form::new()
-        .text("name", display_name.to_string())
-        .text("network", "public")
-        .part("file", file_part);
-    if let Some(ref gid) = pinata_group {
-        v3_form = v3_form.text("group_id", gid.clone());
-    }
-
-    let v3_res = state
-        .http_client
-        .post("https://uploads.pinata.cloud/v3/files")
-        .bearer_auth(pinata_jwt)
-        .multipart(v3_form)
-        .send()
-        .await;
-
-    match v3_res {
-        Ok(r) if r.status().is_success() => {
-            let text = r.text().await.unwrap_or_default();
-            let j: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|_| (StatusCode::BAD_GATEWAY, "pinata v3 parse failed".into()))?;
-            let c = j.pointer("/data/cid").and_then(|v| v.as_str())
-                .ok_or((StatusCode::BAD_GATEWAY, "pinata v3 missing data.cid".into()))?
-                .to_string();
-            tracing::info!("pinata: v3 uploaded CID {} group {:?}", c, pinata_group);
-            Ok(c)
-        }
-        Ok(r) => {
-            let status = r.status();
-            let body = r.text().await.unwrap_or_default();
-            tracing::warn!("pinata: v3 upload returned {} — falling back to v2: {}", status, body.chars().take(200).collect::<String>());
-            let meta = json!({ "name": display_name });
-            let part2 = reqwest::multipart::Part::bytes(raw)
-                .file_name(filename.to_string())
-                .mime_str(mime)
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            let form2 = reqwest::multipart::Form::new()
-                .text("pinataMetadata", meta.to_string())
-                .part("file", part2);
-            let res2 = state.http_client
-                .post("https://api.pinata.cloud/pinning/pinFileToIPFS")
-                .bearer_auth(pinata_jwt)
-                .multipart(form2)
-                .send()
-                .await
-                .map_err(|e| (StatusCode::BAD_GATEWAY, format!("pinata v2 failed: {e}")))?;
-            let s2 = res2.status();
-            let t2 = res2.text().await.unwrap_or_default();
-            if !s2.is_success() {
-                tracing::error!("pinata v2 failed: status={} body={}", s2, t2.chars().take(300).collect::<String>());
-                return Err((StatusCode::BAD_GATEWAY, format!("pinata upload failed: {t2}")));
-            }
-            let j2: serde_json::Value = serde_json::from_str(&t2)
-                .map_err(|_| (StatusCode::BAD_GATEWAY, "pinata v2 parse failed".into()))?;
-            let c = j2.get("IpfsHash").and_then(|v| v.as_str())
-                .ok_or((StatusCode::BAD_GATEWAY, "pinata v2 missing IpfsHash".into()))?
-                .to_string();
-            tracing::info!("pinata: v2 fallback uploaded CID {}", c);
-            Ok(c)
-        }
-        Err(e) => Err((StatusCode::BAD_GATEWAY, format!("pinata upload failed: {e}"))),
-    }
-}
-
-/// Multipart pitch deck upload: Pinata `pinFileToIPFS`, profile deck fields, Gemini extraction, pitch insert.
+/// Multipart pitch deck upload: private storage, profile deck fields, Gemini extraction, pitch insert.
 async fn upload_pitch_deck(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -308,10 +226,6 @@ pub(crate) async fn store_deck(
         });
     }
 
-    let snap_state = Arc::clone(state);
-    tokio::spawn(async move {
-        snapshot_user_context(snap_state, id).await;
-    });
     // The deck may have given us the company website: look for the logo there.
     let logo_state = Arc::clone(state);
     tokio::spawn(async move {
@@ -359,62 +273,9 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
                 .await
             {
                 tracing::error!("deck text for {id}: {e}");
-                return;
             }
-            snapshot_user_context(Arc::clone(state), id).await;
         }
         Err(e) => tracing::warn!("deck text for {id}: {}", e.chars().take(300).collect::<String>()),
-    }
-}
-
-/// Moves decks uploaded before private storage (2026-12-06) off IPFS. The
-/// Pinata copy stays; a deck that can't be fetched keeps its old address and
-/// is tried again at the next start.
-async fn move_old_decks(state: &AppState) {
-    let old: Vec<(Uuid, String)> = match sqlx::query_as(
-        "SELECT user_id, pitch_deck_url FROM profiles \
-         WHERE pitch_deck_url LIKE '%/deck/%' AND pitch_deck_url !~ '/deck/[0-9a-f]{32}$' LIMIT 200",
-    )
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!("old decks: {e}");
-            return;
-        }
-    };
-    for (id, before) in old {
-        let raw = match fetch_own_deck(state, id).await {
-            // Replaced by the founder since the list was read.
-            Ok((url, _)) if url != before => continue,
-            Ok((_, raw)) => raw,
-            Err((_, e)) => {
-                tracing::warn!("old decks: skip {id}: {e}");
-                continue;
-            }
-        };
-        let token = match deck_store::save(state, &raw).await {
-            Ok(t) => t,
-            Err(e) => {
-                tracing::error!("old decks: {id}: {e}");
-                continue;
-            }
-        };
-        let moved = sqlx::query("UPDATE profiles SET pitch_deck_url = $3, deck_sha256 = $4 WHERE user_id = $1 AND pitch_deck_url = $2")
-            .bind(id)
-            .bind(&before)
-            .bind(format!("{}/deck/{token}", crate::email::frontend_url()))
-            .bind(deck_store::sha256_hex(&raw))
-            .execute(&state.db)
-            .await;
-        match moved {
-            Ok(r) if r.rows_affected() == 1 => tracing::info!("old decks: moved {id}"),
-            other => {
-                deck_store::remove(state, &token).await;
-                tracing::warn!("old decks: {id} not moved: {other:?}");
-            }
-        }
     }
 }
 
@@ -424,7 +285,6 @@ async fn move_old_decks(state: &AppState) {
 pub(crate) fn start_deck_text_backfill(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        move_old_decks(&state).await;
         let ids: Vec<Uuid> = match sqlx::query_scalar(
             "SELECT p.user_id FROM profiles p JOIN users u ON u.id = p.user_id \
              WHERE u.role::text = 'STARTUP' AND NULLIF(TRIM(p.pitch_deck_url), '') IS NOT NULL \
@@ -511,7 +371,6 @@ async fn read_deck(
     }
 }
 
-const DECK_UNAVAILABLE: &str = "Your deck can't be opened right now. Try again later.";
 const FILE_UNAVAILABLE: &str = "This file can't be opened right now. Try again later.";
 
 /// The founder's current deck as (url, PDF bytes), fetched back from storage.
@@ -523,33 +382,11 @@ async fn fetch_own_deck(state: &AppState, id: Uuid) -> Result<(String, Vec<u8>),
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".into()))?
         .flatten();
     let url = url.filter(|u| !u.trim().is_empty()).ok_or((StatusCode::NOT_FOUND, "No deck to read. Upload one first.".into()))?;
-    let raw = if let Some(token) = deck_store::token_from_url(&url) {
-        deck_store::read(state, &token)
-            .await
-            .ok_or((StatusCode::NOT_FOUND, "Deck file missing. Upload it again.".to_string()))?
-    } else {
-        // Decks uploaded before private storage: <frontend>/deck/<cid> on IPFS.
-        let cid = url
-            .rsplit_once("/deck/")
-            .map(|(_, c)| c.trim_end_matches('/').to_string())
-            .filter(|c| c.len() >= 32 && c.chars().all(|ch| ch.is_ascii_alphanumeric()))
-            .ok_or((StatusCode::BAD_REQUEST, "Kevin can only re-read decks uploaded here. Upload it again.".into()))?;
-        let unavailable = |why: String| {
-            tracing::warn!("deck for {id}: could not fetch {cid}: {why}");
-            (StatusCode::BAD_GATEWAY, DECK_UNAVAILABLE.to_string())
-        };
-        let res = state
-            .http_client
-            .get(format!("{}/{cid}", ipfs_gateway_base(state)))
-            .timeout(std::time::Duration::from_secs(90))
-            .send()
-            .await
-            .map_err(|e| unavailable(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(unavailable(res.status().to_string()));
-        }
-        res.bytes().await.map_err(|e| unavailable(e.to_string()))?.to_vec()
-    };
+    let token = deck_store::token_from_url(&url)
+        .ok_or((StatusCode::BAD_REQUEST, "Kevin can only re-read decks uploaded here. Upload it again.".to_string()))?;
+    let raw = deck_store::read(state, &token)
+        .await
+        .ok_or((StatusCode::NOT_FOUND, "Deck file missing. Upload it again.".to_string()))?;
     if !raw.starts_with(b"%PDF") {
         return Err((StatusCode::BAD_REQUEST, "Kevin can only read PDF decks. Upload a PDF.".into()));
     }
@@ -557,7 +394,7 @@ async fn fetch_own_deck(state: &AppState, id: Uuid) -> Result<(String, Vec<u8>),
 }
 
 /// Renders the deck's first page as a JPEG (poppler's `pdftoppm`; ~120 KB vs
-/// ~700 KB as PNG, which matters on mobile data), pins it to IPFS and saves
+/// ~700 KB as PNG, which matters on mobile data), stores it privately and saves
 /// it with the page count. Returns (cover url, pages).
 async fn make_deck_cover(state: &AppState, user_id: Uuid, pdf: &[u8]) -> Result<(String, Option<i32>), String> {
     let dir = std::env::temp_dir().join(format!("deck-cover-{}", Uuid::new_v4()));
@@ -649,9 +486,6 @@ async fn reimport_pitch_deck(
     let mut body = json!({ "url": url, "extracted": extracted, "pitch": pitch });
     if let Some(err) = extraction_error {
         body.as_object_mut().expect("object").insert("extraction_error".into(), json!(err));
-    } else {
-        let snap_state = Arc::clone(&state);
-        tokio::spawn(async move { snapshot_user_context(snap_state, id).await });
     }
     Ok(Json(body))
 }
@@ -688,9 +522,6 @@ async fn delete_pitch_deck(
         .execute(&state.db)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".into()))?;
-    let snap_state = Arc::clone(&state);
-    let uid = authed_user.id;
-    tokio::spawn(async move { snapshot_user_context(snap_state, uid).await });
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -949,72 +780,49 @@ async fn apply_deck_extraction(
     Ok(pitch_id)
 }
 
-const MAX_SERVED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_LOGO_BYTES: usize = 2 * 1024 * 1024;
 
-fn ipfs_gateway_base(state: &AppState) -> String {
-    let gw = state.pinata_gateway.as_deref().unwrap_or("gateway.pinata.cloud").trim_end_matches('/');
-    let host = gw.trim_start_matches("https://").trim_start_matches("http://");
-    format!("https://{host}/ipfs")
-}
-
-/// GET /uploads/file/:cid — what {FRONTEND_URL}/deck/<cid> and /media/<cid>
-/// rewrite to. Serves only files metatron stored (a founder's deck or a user's
-/// logo), and only PDFs and raster images, so nobody can get arbitrary IPFS
-/// content (e.g. an HTML page) served from the app's own domain.
 #[derive(Deserialize)]
 struct ServeQuery {
     t: Option<String>,
 }
 
-async fn serve_ipfs_file(
+/// GET /uploads/file/:token — what {FRONTEND_URL}/deck/<token> and
+/// /media/<token> rewrite to. Serves only files metatron stored (a founder's
+/// deck and cover, a user's logo or icon), and only PDFs and raster images.
+async fn serve_stored_file(
     State(state): State<Arc<AppState>>,
-    Path(cid): Path<String>,
+    Path(token): Path<String>,
     Query(q): Query<ServeQuery>,
     bearer: Option<TypedHeader<Authorization<Bearer>>>,
 ) -> Response {
     let not_found = || (StatusCode::NOT_FOUND, "Not found").into_response();
-    if deck_store::is_token(&cid) {
-        return serve_private_deck_file(&state, &cid, q.t.as_deref(), bearer.as_ref().map(|b| b.token())).await;
-    }
-    // CIDv0 (Qm…) and CIDv1 (bafy…) are plain alphanumerics.
-    if cid.len() < 32 || cid.len() > 100 || !cid.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if !deck_store::is_token(&token) {
         return not_found();
     }
-    let known: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM profiles WHERE pitch_deck_url LIKE '%/' || $1 OR deck_cover_url LIKE '%/' || $1) \
-             OR EXISTS(SELECT 1 FROM users WHERE logo_url LIKE '%/' || $1 OR icon_url LIKE '%/' || $1)",
+    let is_logo: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE logo_url LIKE '%/' || $1 OR icon_url LIKE '%/' || $1)",
     )
-    .bind(&cid)
+    .bind(&token)
     .fetch_one(&state.db)
     .await
     .unwrap_or(false);
-    if !known {
-        return not_found();
+    if !is_logo {
+        return serve_private_deck_file(&state, &token, q.t.as_deref(), bearer.as_ref().map(|b| b.token())).await;
     }
-
-    let upstream = match state
-        .http_client
-        .get(format!("{}/{cid}", ipfs_gateway_base(&state)))
-        .timeout(std::time::Duration::from_secs(90))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            tracing::warn!("serve_file: gateway {} for {cid}", r.status());
-            return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response();
+    match deck_store::read(&state, &token).await {
+        // Logos are public, and a new logo always gets a new token.
+        Some(bytes) => file_response(bytes, "public, max-age=31536000, immutable"),
+        None => {
+            tracing::error!("serve_file: stored logo {token} is missing or unreadable");
+            (StatusCode::NOT_FOUND, FILE_UNAVAILABLE).into_response()
         }
-        Err(e) => {
-            tracing::warn!("serve_file: gateway error for {cid}: {e}");
-            return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response();
-        }
-    };
-    let bytes = match upstream.bytes().await {
-        Ok(b) if b.len() <= MAX_SERVED_BYTES => b,
-        _ => return (StatusCode::BAD_GATEWAY, FILE_UNAVAILABLE).into_response(),
-    };
+    }
+}
 
+/// A stored file as a response: PDFs and raster images only, so nothing else
+/// (e.g. an HTML page) is ever served from the app's own domain.
+fn file_response(bytes: Vec<u8>, cache: &str) -> Response {
     let (mime, is_pdf) = if bytes.starts_with(b"%PDF") {
         ("application/pdf", true)
     } else if let Some((_, mime)) = crate::net::sniff_image(&bytes) {
@@ -1022,21 +830,20 @@ async fn serve_ipfs_file(
     } else {
         return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported file").into_response();
     };
-
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header("X-Content-Type-Options", "nosniff")
-        // A CID's content never changes.
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+        .header(header::CACHE_CONTROL, cache);
     if is_pdf {
         builder = builder.header(header::CONTENT_DISPOSITION, "inline; filename=\"pitch-deck.pdf\"");
     } else {
         builder = builder.header("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
     }
-    builder.body(Body::from(bytes)).unwrap_or_else(|_| not_found())
+    builder
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| (StatusCode::NOT_FOUND, "Not found").into_response())
 }
-
 
 /// Serves a privately stored deck or cover. Public decks open for anyone; a
 /// hidden one needs a signed link (`?t=`) or a signed-in viewer that
@@ -1075,25 +882,7 @@ async fn serve_private_deck_file(state: &AppState, token: &str, t: Option<&str>,
         tracing::error!("serve_file: stored file {token} of {startup_id} is missing or unreadable");
         return (StatusCode::NOT_FOUND, FILE_UNAVAILABLE).into_response();
     };
-    let (mime, is_pdf) = if bytes.starts_with(b"%PDF") {
-        ("application/pdf", true)
-    } else if let Some((_, mime)) = crate::net::sniff_image(&bytes) {
-        (mime, false)
-    } else {
-        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported file").into_response();
-    };
-    let cache = if deck_public { "public, max-age=300" } else { "private, no-store" };
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header("X-Content-Type-Options", "nosniff")
-        .header(header::CACHE_CONTROL, cache);
-    if is_pdf {
-        builder = builder.header(header::CONTENT_DISPOSITION, "inline; filename=\"pitch-deck.pdf\"");
-    } else {
-        builder = builder.header("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
-    }
-    builder.body(Body::from(bytes)).unwrap_or_else(|_| not_found())
+    file_response(bytes, if deck_public { "public, max-age=300" } else { "private, no-store" })
 }
 
 #[derive(Deserialize)]
@@ -1123,24 +912,48 @@ async fn set_deck_visibility(
     Ok(Json(json!({ "deck_public": body.public })))
 }
 
-/// Stores a logo image on IPFS and records it on the user.
+/// Stores a logo or icon and returns its address. The same picture again keeps
+/// its address: profile saves re-check the website's logo every time.
+async fn store_image(state: &AppState, old_url: Option<&str>, bytes: &[u8]) -> Result<String, (StatusCode, String)> {
+    if let (Some(url), Some(token)) = (old_url, old_url.and_then(deck_store::token_from_url)) {
+        if deck_store::read(state, &token).await.is_some_and(|old| old == bytes) {
+            return Ok(url.to_string());
+        }
+    }
+    let token = deck_store::save(state, bytes).await.map_err(|e| {
+        tracing::error!("store image: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Couldn't save the image. Try again.".to_string())
+    })?;
+    Ok(format!("{}/media/{token}", crate::email::frontend_url()))
+}
+
+/// Deletes the picture a user just replaced or removed.
+async fn remove_old_image(state: &AppState, old_url: Option<&str>, new_url: Option<&str>) {
+    if old_url != new_url {
+        if let Some(token) = old_url.and_then(deck_store::token_from_url) {
+            deck_store::remove(state, &token).await;
+        }
+    }
+}
+
+/// The user's current (logo, icon) addresses.
+async fn user_images(state: &AppState, user_id: Uuid) -> Result<(Option<String>, Option<String>), (StatusCode, String)> {
+    sqlx::query_as("SELECT logo_url, icon_url FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))
+}
+
+/// Stores a logo image and records it on the user.
 pub(crate) async fn store_logo(
     state: &AppState,
     user_id: Uuid,
     bytes: Vec<u8>,
-    ext: &str,
-    mime: &str,
     source: &str,
 ) -> Result<String, (StatusCode, String)> {
-    let jwt = state
-        .pinata_jwt
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "File storage isn't configured.".to_string()))?
-        .to_string();
-    let filename = format!("{}.{}", Uuid::new_v4(), ext);
-    let cid = pin_to_ipfs(state, &jwt, bytes, &filename, &format!("logo-{user_id}.{ext}"), mime, None).await?;
-    let url = format!("{}/media/{cid}", crate::email::frontend_url());
+    let (old, _) = user_images(state, user_id).await?;
+    let url = store_image(state, old.as_deref(), &bytes).await?;
     sqlx::query("UPDATE users SET logo_url = $1, logo_source = $2 WHERE id = $3")
         .bind(&url)
         .bind(source)
@@ -1148,6 +961,7 @@ pub(crate) async fn store_logo(
         .execute(&state.db)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    remove_old_image(state, old.as_deref(), Some(&url)).await;
     Ok(url)
 }
 
@@ -1187,8 +1001,8 @@ pub async fn refresh_logo_from_website(state: Arc<AppState>, user_id: Uuid) {
     }
     let Some(site) = logo_site_for(&state, user_id).await else { return };
     match crate::logo::find_logo(&site).await {
-        Ok((bytes, ext, mime)) => {
-            if let Err((_, e)) = store_logo(&state, user_id, bytes, ext, mime, "website").await {
+        Ok((bytes, _, _)) => {
+            if let Err((_, e)) = store_logo(&state, user_id, bytes, "website").await {
                 tracing::warn!("refresh_logo_from_website: store failed for {user_id}: {e}");
             }
         }
@@ -1197,7 +1011,7 @@ pub async fn refresh_logo_from_website(state: Arc<AppState>, user_id: Uuid) {
 }
 
 /// The image in a logo or icon upload: PNG, JPG, WebP or GIF, up to 2 MB.
-async fn read_image_upload(multipart: &mut Multipart) -> Result<(Vec<u8>, &'static str, &'static str), (StatusCode, String)> {
+async fn read_image_upload(multipart: &mut Multipart) -> Result<Vec<u8>, (StatusCode, String)> {
     let mut bytes: Option<Vec<u8>> = None;
     while let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))? {
         if field.name() == Some("file") {
@@ -1210,10 +1024,10 @@ async fn read_image_upload(multipart: &mut Multipart) -> Result<(Vec<u8>, &'stat
         }
     }
     let bytes = bytes.ok_or((StatusCode::BAD_REQUEST, "Choose an image to upload.".to_string()))?;
-    let (ext, mime) = crate::net::sniff_image(&bytes)
+    crate::net::sniff_image(&bytes)
         .filter(|(ext, _)| *ext != "ico")
         .ok_or((StatusCode::UNSUPPORTED_MEDIA_TYPE, "Upload a PNG, JPG or WebP image.".to_string()))?;
-    Ok((bytes, ext, mime))
+    Ok(bytes)
 }
 
 /// POST /uploads/logo — the user's own logo (PNG, JPG, WebP or GIF, up to 2 MB).
@@ -1223,8 +1037,8 @@ async fn upload_logo(
     mut multipart: Multipart,
 ) -> Result<Json<JsonValue>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
-    let (bytes, ext, mime) = read_image_upload(&mut multipart).await?;
-    let url = store_logo(&state, user.id, bytes, ext, mime, "upload").await?;
+    let bytes = read_image_upload(&mut multipart).await?;
+    let url = store_logo(&state, user.id, bytes, "upload").await?;
     Ok(Json(json!({ "logo_url": url, "logo_source": "upload" })))
 }
 
@@ -1235,22 +1049,16 @@ async fn upload_icon(
     mut multipart: Multipart,
 ) -> Result<Json<JsonValue>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
-    let (bytes, ext, mime) = read_image_upload(&mut multipart).await?;
-    let jwt = state
-        .pinata_jwt
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "File storage isn't configured.".to_string()))?
-        .to_string();
-    let filename = format!("{}.{}", Uuid::new_v4(), ext);
-    let cid = pin_to_ipfs(&state, &jwt, bytes, &filename, &format!("icon-{}.{ext}", user.id), mime, None).await?;
-    let url = format!("{}/media/{cid}", crate::email::frontend_url());
+    let bytes = read_image_upload(&mut multipart).await?;
+    let (_, old) = user_images(&state, user.id).await?;
+    let url = store_image(&state, old.as_deref(), &bytes).await?;
     sqlx::query("UPDATE users SET icon_url = $1 WHERE id = $2")
         .bind(&url)
         .bind(user.id)
         .execute(&state.db)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    remove_old_image(&state, old.as_deref(), Some(&url)).await;
     Ok(Json(json!({ "icon_url": url })))
 }
 
@@ -1276,11 +1084,13 @@ async fn delete_icon(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
+    let (_, old) = user_images(&state, user.id).await?;
     sqlx::query("UPDATE users SET icon_url = NULL WHERE id = $1")
         .bind(user.id)
         .execute(&state.db)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".to_string()))?;
+    remove_old_image(&state, old.as_deref(), None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1297,58 +1107,11 @@ async fn logo_from_website(
         "Add your website first, then we can look for your logo there.".to_string(),
     ))?;
     let host = crate::logo::display_host(&site);
-    let (bytes, ext, mime) = crate::logo::find_logo(&site)
+    let (bytes, _, _) = crate::logo::find_logo(&site)
         .await
         .map_err(|_| (StatusCode::NOT_FOUND, format!("We couldn't find a logo on {host}. Upload yours instead.")))?;
-    let url = store_logo(&state, user.id, bytes, ext, mime, "website").await?;
+    let url = store_logo(&state, user.id, bytes, "website").await?;
     Ok(Json(json!({ "logo_url": url, "logo_source": "website", "site": host })))
-}
-
-#[derive(Deserialize)]
-struct VisibilityBody {
-    visibility: String,
-}
-
-async fn set_ipfs_visibility(
-    State(state): State<Arc<AppState>>,
-    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
-    Json(body): Json<VisibilityBody>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let authed_user = require_user(&state, bearer.token()).await?;
-    if !authed_user.is_pro {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "pitch deck upload requires a pro subscription".into(),
-        ));
-    }
-    if !authed_user.role.eq_ignore_ascii_case("STARTUP") {
-        return Err((StatusCode::FORBIDDEN, "wrong role for this resource".into()));
-    }
-
-    let visibility = body.visibility.to_ascii_lowercase();
-    if visibility != "public" && visibility != "private" {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "visibility must be either 'public' or 'private'".into(),
-        ));
-    }
-
-    sqlx::query(
-        r#"
-        INSERT INTO profiles (user_id, ipfs_visibility)
-        VALUES ($1, $2)
-        ON CONFLICT (user_id) DO UPDATE SET
-            ipfs_visibility = EXCLUDED.ipfs_visibility,
-            updated_at = now()
-        "#,
-    )
-    .bind(authed_user.id)
-    .bind(visibility)
-    .execute(&state.db)
-    .await
-    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db error".into()))?;
-
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn serve_file(

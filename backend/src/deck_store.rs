@@ -1,7 +1,7 @@
 //! Private deck storage (2026-12-06).
 //!
-//! Decks and their cover images are kept on the server's own disk, never on
-//! public IPFS. A stored file is named by a random 32-hex token; the public
+//! Decks, their cover images, and users' logos and icons are kept encrypted on
+//! the server's own disk. A stored file is named by a random 32-hex token; the public
 //! URL shape stays `{site}/deck/<token>` (cover: `{site}/media/<token>`).
 //! Whether a request may read it is decided by `can_view_deck` in Postgres,
 //! or by a signed, expiring link (`?t=`) for emailed decks.
@@ -93,18 +93,18 @@ pub async fn read(state: &AppState, token: &str) -> Option<Vec<u8>> {
     decrypt(state, data)
 }
 
-/// The private files (deck, cover) a user owns. Call before deleting the
+/// The stored files (deck, cover, logo, icon) a user owns. Call before deleting the
 /// account (the profile row cascades away), then `remove_all`.
 pub async fn user_tokens(state: &AppState, user_id: uuid::Uuid) -> Vec<String> {
-    let row: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT pitch_deck_url, deck_cover_url FROM profiles WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-    row.map(|(d, c)| [d, c].into_iter().flatten().filter_map(|u| token_from_url(&u)).collect())
-        .unwrap_or_default()
+    let urls: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT unnest(ARRAY[p.pitch_deck_url, p.deck_cover_url, u.logo_url, u.icon_url]) \
+         FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    urls.into_iter().flatten().filter_map(|u| token_from_url(&u)).collect()
 }
 
 pub async fn remove_all(state: &AppState, tokens: &[String]) {

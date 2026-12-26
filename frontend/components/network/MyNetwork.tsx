@@ -243,8 +243,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const [enrichmentCredits, setEnrichmentCredits] = useState(0);
 
   const sheetInputRef = useRef<HTMLInputElement>(null);
-  const [ipfsLoading, setIpfsLoading] = useState(false);
-  const [ipfsResult, setIpfsResult] = useState<{ cid: string; url: string; count: number } | null>(null);
   const [sheetPreview, setSheetPreview] = useState<{
     investors: SheetContact[];
     founders: SheetContact[];
@@ -482,7 +480,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
   const stagedPendingCount = stagingCounts.pending;
   const stagedFailedCount = stagingCounts.failed;
   const plan = limits?.plan ?? "free";
-  const isFreeTier = plan === "free";
   const contactCount = contacts.length;
   const contactLimit = limits?.contact_limit ?? 50;
   const atLimit = contactCount >= contactLimit;
@@ -839,20 +836,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
     XLSX.writeFile(wb, `metatron-network-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
-  async function onIpfsSnapshot() {
-    if (!token) return;
-    setIpfsLoading(true);
-    const res = await fetch(connectorApiUrl("/connector-profile/network/ipfs-snapshot"), {
-      method: "POST",
-      headers: authHeaders(token),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setIpfsResult(data);
-    }
-    setIpfsLoading(false);
-  }
-
   async function onDeleteStaged(id: string) {
     if (!token) return;
     const res = await fetch(connectorApiUrl(`/connector-profile/network/staging/${id}`), {
@@ -1011,7 +994,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
                   className={btn}
                   items={[
                     { label: "Export to Excel", onClick: () => void onExportNetwork() },
-                    ...(isConnector && !isFreeTier ? [{ label: ipfsLoading ? "Anchoring…" : "Anchor to IPFS", onClick: () => void onIpfsSnapshot() }] : []),
                   ]}
                 />
               )}
@@ -1031,11 +1013,6 @@ function MyNetworkInner({ role }: { role: NetworkRole }) {
           <p role="status" className="text-sm text-[var(--accent-fg)]">
             {notice}
           </p>
-        )}
-        {ipfsResult?.cid && (
-          <a href={ipfsResult.url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-[var(--accent-fg)] hover:underline">
-            {ipfsResult.cid.slice(0, 16)}… ({ipfsResult.count} contacts)
-          </a>
         )}
 
         {showForm && (

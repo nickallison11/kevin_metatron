@@ -1610,7 +1610,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
         r#"
         SELECT company_name, legal_name, one_liner, stage, sector, country::text, website, pitch_deck_url,
-               context_ipfs_url, deck_text
+               deck_text
         FROM profiles WHERE user_id = $1
         "#,
     )
@@ -1646,9 +1646,6 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             }
             if let Some(v) = p.pitch_deck_url {
                 profile_parts.push(format!("Deck URL: {v}"));
-            }
-            if let Some(v) = p.context_ipfs_url {
-                profile_parts.push(format!("Data profile (IPFS): {v}"));
             }
             if !profile_parts.is_empty() {
                 parts.push(format!(
@@ -2116,7 +2113,6 @@ struct ProfileCtx {
     country: Option<String>,
     website: Option<String>,
     pitch_deck_url: Option<String>,
-    context_ipfs_url: Option<String>,
     deck_text: Option<String>,
 }
 

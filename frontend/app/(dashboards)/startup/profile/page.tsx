@@ -29,7 +29,6 @@ type ApiProfile = {
   website?: string | null;
   pitch_deck_url?: string | null;
   deck_public?: boolean;
-  ipfs_visibility?: string | null;
   deck_expires_at?: string | null;
   deck_upload_count?: number;
   logo_url?: string | null;

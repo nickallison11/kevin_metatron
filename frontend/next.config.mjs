@@ -17,9 +17,9 @@ const nextConfig = {
   // Local dev only: let the dev server on the Mac's network address get live updates.
   allowedDevOrigins: ["192.168.68.107"],
   // Pitch decks and logos are shown on the metatron domain
-  // ({site}/deck/<cid>, {site}/media/<cid>). Both go to the backend's
-  // GET /uploads/file/:cid, which serves only files metatron stored, and only
-  // PDFs and raster images — never arbitrary IPFS content on the app's origin.
+  // ({site}/deck/<token>, {site}/media/<token>). Both go to the backend's
+  // GET /uploads/file/:token, which serves only files metatron stored, and only
+  // PDFs and raster images.
   // Basic security headers on every page: no framing by other sites
   // (clickjacking), no type sniffing, no full URLs leaked to other sites,
   // and no camera, microphone or location access (the app uses none).
@@ -39,8 +39,8 @@ const nextConfig = {
   },
   async rewrites() {
     return [
-      { source: "/deck/:cid", destination: `${API_BASE}/uploads/file/:cid` },
-      { source: "/media/:cid", destination: `${API_BASE}/uploads/file/:cid` },
+      { source: "/deck/:token", destination: `${API_BASE}/uploads/file/:token` },
+      { source: "/media/:token", destination: `${API_BASE}/uploads/file/:token` },
       ...LEGACY_BACKEND_PATHS.map((source) => ({ source, destination: `${API_BASE}${source}` })),
     ];
   },

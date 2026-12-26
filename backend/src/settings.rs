@@ -32,8 +32,6 @@ pub struct Settings {
     pub telegram_bot_token: Option<String>,
     /// Shared secret for platform services (e.g. Kevin Telegram bridge). Empty disables the check (all requests rejected).
     pub platform_bot_secret: String,
-    pub pinata_jwt: Option<String>,
-    pub pinata_gateway: Option<String>,
     pub whisper_url: String,
     pub resend_api_key: Option<String>,
     pub email_from: String,
@@ -55,10 +53,6 @@ pub struct Settings {
     /// New accounts can only be created when REGISTRATION_OPEN=true (or 1).
     /// Missing or anything else means closed, so production can't open by accident.
     pub registration_open: bool,
-    /// Pinata group IDs for tier-based file organisation. Env: PINATA_GROUP_FREE / PINATA_GROUP_BASIC / PINATA_GROUP_PRO.
-    pub pinata_group_free: Option<String>,
-    pub pinata_group_basic: Option<String>,
-    pub pinata_group_pro: Option<String>,
     pub match_limit_free: i64,
     pub match_limit_basic: i64,
     pub match_limit_pro: i64,
@@ -137,18 +131,6 @@ impl Settings {
             .ok()
             .and_then(|s| (!s.trim().is_empty()).then_some(s));
         let platform_bot_secret = env::var("PLATFORM_BOT_SECRET").unwrap_or_default();
-        let pinata_jwt = env::var("PINATA_JWT")
-            .ok()
-            .and_then(|s| (!s.trim().is_empty()).then_some(s));
-        let pinata_gateway = env::var("PINATA_GATEWAY")
-            .ok()
-            .map(|s| {
-                let s = s.trim().trim_end_matches('/');
-                let s = s.strip_prefix("https://").unwrap_or(s);
-                let s = s.strip_prefix("http://").unwrap_or(s);
-                s.to_string()
-            })
-            .and_then(|s| (!s.is_empty()).then_some(s));
         let whisper_url =
             env::var("WHISPER_URL").unwrap_or_else(|_| "http://localhost:9000".to_string());
         let resend_api_key = env::var("RESEND_API_KEY")
@@ -196,19 +178,6 @@ impl Settings {
             .unwrap_or(false);
 
         let invite_secret = env::var("INVITE_SECRET")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let pinata_group_free = env::var("PINATA_GROUP_FREE")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let pinata_group_basic = env::var("PINATA_GROUP_BASIC")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let pinata_group_pro = env::var("PINATA_GROUP_PRO")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -275,8 +244,6 @@ impl Settings {
             telegram_bot_secret,
             telegram_bot_token,
             platform_bot_secret,
-            pinata_jwt,
-            pinata_gateway,
             whisper_url,
             resend_api_key,
             email_from,
@@ -291,9 +258,6 @@ impl Settings {
             invite_secret,
             payments_enabled,
             registration_open,
-            pinata_group_free,
-            pinata_group_basic,
-            pinata_group_pro,
             match_limit_free,
             match_limit_basic,
             match_limit_pro,

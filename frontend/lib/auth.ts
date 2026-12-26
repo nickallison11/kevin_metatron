@@ -13,7 +13,7 @@ export type AuthState = {
    * True when subscription_tier is `basic` or `pro`, or legacy Basic billing (`monthly` / `annual`).
    */
   isBasic: boolean;
-  /** True when subscription_tier is `pro` and subscription is active (private IPFS). */
+  /** True when subscription_tier is `pro` and subscription is active. */
   isProTier: boolean;
   loading: boolean;
 };

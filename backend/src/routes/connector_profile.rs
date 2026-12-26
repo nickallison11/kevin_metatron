@@ -143,7 +143,6 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/network/batch", post(batch_import_network))
         .route("/network/csv", post(import_network_csv))
         .route("/network/export", get(export_network))
-        .route("/network/ipfs-snapshot", post(ipfs_snapshot))
         .route("/network/stage", post(stage_contacts))
         .route("/network/staging/enrich", post(enrich_staged_contacts))
         .route("/network/staging/import", post(import_from_staging))
@@ -170,7 +169,6 @@ pub struct ConnectorProfileDto {
     pub speciality: Option<String>,
     pub country: Option<String>,
     pub connector_tier: Option<String>,
-    pub ipfs_cid: Option<String>,
     pub enrichment_credits: Option<i32>,
     #[serde(default)]
     pub website: Option<String>,
@@ -193,7 +191,6 @@ struct ConnectorRow {
     bio: Option<String>,
     speciality: Option<String>,
     country: Option<String>,
-    ipfs_cid: Option<String>,
     enrichment_credits: Option<i32>,
     website: Option<String>,
     linkedin_url: Option<String>,
@@ -476,7 +473,7 @@ async fn fetch_dto(
     user_id: Uuid,
 ) -> Result<ConnectorProfileDto, (axum::http::StatusCode, String)> {
     let row = sqlx::query_as::<_, ConnectorRow>(
-        r#"SELECT organisation, bio, speciality, country, ipfs_cid, enrichment_credits, website, linkedin_url
+        r#"SELECT organisation, bio, speciality, country, enrichment_credits, website, linkedin_url
              FROM connector_profiles WHERE user_id = $1"#,
     )
     .bind(user_id)
@@ -494,7 +491,6 @@ async fn fetch_dto(
             speciality: r.speciality,
             country: r.country,
             connector_tier: Some(plan.clone()),
-            ipfs_cid: r.ipfs_cid,
             // Enrichments left now: this month's allowance plus bought credits.
             enrichment_credits: Some(crate::contact_enrich::left(&plan_name, used, r.enrichment_credits.unwrap_or(0) as i64) as i32),
             website: r.website,
@@ -2106,72 +2102,6 @@ async fn export_network(
     .await
     .map_err(internal)?;
     Ok(Json(rows))
-}
-
-async fn ipfs_snapshot(
-    State(state): State<Arc<AppState>>,
-    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
-    Query(as_user): Query<AsUserQuery>,
-) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let user_id = resolve_connector_user(&state, bearer.token(), as_user.as_user).await?;
-    let tier = connector_plan(&state, user_id).await?;
-    if tier == "free" {
-        return Err((
-            axum::http::StatusCode::PAYMENT_REQUIRED,
-            "IPFS storage requires a paid plan.".to_string(),
-        ));
-    }
-    let pinata_jwt = std::env::var("PINATA_JWT").map_err(|_| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "PINATA_JWT not configured".to_string(),
-        )
-    })?;
-    let rows = sqlx::query_as::<_, NetworkExportRow>(
-        r#"SELECT id, role, name, email, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes, created_at
-             FROM connector_network_contacts
-             WHERE connector_user_id = $1
-             ORDER BY role, name"#,
-    )
-    .bind(user_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(internal)?;
-    let client = reqwest::Client::new();
-    let resp = client
-        .post("https://api.pinata.cloud/pinning/pinJSONToIPFS")
-        .bearer_auth(&pinata_jwt)
-        .json(&serde_json::json!({
-            "pinataContent": {
-                "connector_user_id": user_id,
-                "snapshot_at": chrono::Utc::now().to_rfc3339(),
-                "contact_count": rows.len(),
-                "contacts": rows,
-            },
-            "pinataMetadata": { "name": format!("metatron-network-{}", user_id) }
-        }))
-        .send()
-        .await
-        .map_err(|e| (axum::http::StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let result = resp
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|e| (axum::http::StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let cid = result["IpfsHash"].as_str().unwrap_or("").to_string();
-    if !cid.is_empty() {
-        let _ = sqlx::query(
-            "UPDATE connector_profiles SET ipfs_cid=$1, ipfs_updated_at=now() WHERE user_id=$2",
-        )
-        .bind(&cid)
-        .bind(user_id)
-        .execute(&state.db)
-        .await;
-    }
-    Ok(Json(serde_json::json!({
-        "cid": cid,
-        "url": format!("https://ipfs.io/ipfs/{}", cid),
-        "count": rows.len(),
-    })))
 }
 
 fn internal<E: std::fmt::Debug>(_e: E) -> (axum::http::StatusCode, String) {

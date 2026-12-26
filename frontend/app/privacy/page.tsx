@@ -147,7 +147,7 @@ export default function PrivacyPage() {
           <p>
             We use these providers, bound by data processing terms: Hostinger (servers), Vercel and Cloudflare (website
             hosting and network), Resend (email), Stripe (payments), Anthropic, OpenAI and Google (AI models that power
-            Kevin), Pinata (company logos and profile snapshots), Meta (WhatsApp) and Telegram (messaging). Some are outside the EU;
+            Kevin), Meta (WhatsApp) and Telegram (messaging). Some are outside the EU;
             transfers rely on the EU–US Data Privacy Framework or the European Commission&apos;s standard contractual
             clauses.
           </p>

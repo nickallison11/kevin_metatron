@@ -62,13 +62,14 @@ struct SignInView: View {
     @Environment(Session.self) private var session
     @State private var email = ""
     @State private var password = ""
+    @State private var typingPassword = false
     @State private var code = ""
     @State private var busy = false
     @State private var error: String?
     @State private var forgot = false
     @State private var signUp = false
     @FocusState private var focus: Field?
-    private enum Field { case email, password, code }
+    private enum Field { case email, code }
     private var asksCode: Bool { session.partial != nil }
     private var ready: Bool { asksCode ? code.count >= 6 : email.contains("@") && !password.isEmpty }
 
@@ -87,12 +88,9 @@ struct SignInView: View {
                 box("Email address") {
                     TextField("you@company.com", text: $email).textContentType(.username).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.next)
-                        .focused($focus, equals: .email).onSubmit { focus = .password }.accessibilityLabel("Email address")
+                        .focused($focus, equals: .email).onSubmit { typingPassword = true }.accessibilityLabel("Email address")
                 }
-                box("Password") {
-                    SecureField("", text: $password).textContentType(.password).submitLabel(.go)
-                        .focused($focus, equals: .password).onSubmit(submit).accessibilityLabel("Password")
-                }
+                PasswordField("Password", text: $password, typing: $typingPassword, onGo: submit)
             }
             if let error { Text(error).font(.ui(14)).foregroundStyle(Color.danger) }
             Button(action: submit) { if busy { ProgressView().tint(.white) } else { Text("Sign in") } }

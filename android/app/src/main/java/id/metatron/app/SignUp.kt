@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
@@ -187,13 +188,14 @@ object Passwords {
 
 /** A password with a button to show it. `new`: choosing one, rather than typing the current one. */
 @Composable
-fun PasswordField(label: String, state: TextFieldState, new: Boolean = false) = Labeled(label) {
+fun PasswordField(label: String, state: TextFieldState, new: Boolean = false, onGo: (() -> Unit)? = null) = Labeled(label) {
     val p = palette
     var shown by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Row(Modifier.fillMaxWidth().background(p.card, shape).border(1.dp, p.line, shape), verticalAlignment = Alignment.CenterVertically) {
         PasswordEntry(
-            state, label, Modifier.weight(1f).semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password }, ImeAction.Done,
+            state, label, Modifier.weight(1f).semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password },
+            if (onGo == null) ImeAction.Done else ImeAction.Go, onGo?.let { go -> KeyboardActionHandler { go() } },
             mode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped, boxed = false,
         )
         IconTap(if (shown) R.drawable.eye_off else R.drawable.eye, if (shown) "Hide password" else "Show password", Modifier.padding(end = 2.dp)) { shown = !shown }

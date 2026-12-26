@@ -125,17 +125,67 @@ struct PasswordField: View {
     @Binding var text: String
     /// Choosing a password, rather than typing the current one.
     var new = false
+    /// Set to true to start typing here.
+    var typing: Binding<Bool> = .constant(false)
+    /// The keyboard's Go key.
+    var onGo: (() -> Void)?
     @State private var shown = false
-    init(_ label: String, text: Binding<String>, new: Bool = false) { self.label = label; _text = text; self.new = new }
+    init(_ label: String, text: Binding<String>, new: Bool = false, typing: Binding<Bool> = .constant(false), onGo: (() -> Void)? = nil) {
+        self.label = label; _text = text; self.new = new; self.typing = typing; self.onGo = onGo
+    }
     var body: some View {
         Labeled(label: label) {
             HStack {
-                Group { if shown { TextField("", text: $text) } else { SecureField("", text: $text) } }
-                    .textContentType(new ? .newPassword : .password).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(label)
+                PasswordInput(label: label, text: $text, shown: shown, new: new, typing: typing, onGo: onGo)
                 Button { shown.toggle() } label: { Image(systemName: shown ? "eye.slash" : "eye").foregroundStyle(Color.muted).frame(width: 44, height: 44) }
                     .accessibilityLabel(shown ? "Hide password" : "Show password")
             }.padding(.trailing, -10).modifier(FieldBox())
         }
+    }
+}
+
+/// One field that hides or shows what's typed. Swapping a SecureField for a TextField
+/// makes iOS think the form was sent, and it asks to save the password.
+private struct PasswordInput: UIViewRepresentable {
+    let label: String
+    @Binding var text: String
+    let shown: Bool, new: Bool
+    @Binding var typing: Bool
+    let onGo: (() -> Void)?
+
+    func makeUIView(context: Context) -> UITextField {
+        let f = UITextField()
+        f.font = UIFont(name: "Geist-Regular", size: 16).map { UIFontMetrics(forTextStyle: .body).scaledFont(for: $0) }
+        f.adjustsFontForContentSizeCategory = true
+        f.textColor = UIColor(Color.ink); f.tintColor = UIColor(Color.brandText)
+        f.textContentType = new ? .newPassword : .password
+        f.autocapitalizationType = .none; f.autocorrectionType = .no; f.spellCheckingType = .no
+        f.returnKeyType = onGo == nil ? .default : .go
+        f.isSecureTextEntry = true; f.accessibilityLabel = label
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        f.delegate = context.coordinator
+        f.addTarget(context.coordinator, action: #selector(Coordinator.changed), for: .editingChanged)
+        return f
+    }
+    func updateUIView(_ f: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if f.text != text { f.text = text }
+        if f.isSecureTextEntry == shown {
+            f.isSecureTextEntry = !shown
+            // Hidden again, iOS would clear it at the next key: put it back as if just typed.
+            if !shown, f.isFirstResponder, let t = f.text, !t.isEmpty { f.text = ""; f.insertText(t) }
+        }
+        if typing, !f.isFirstResponder { Task { f.becomeFirstResponder() } }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: PasswordInput
+        init(_ parent: PasswordInput) { self.parent = parent }
+        @objc func changed(_ f: UITextField) { let t = f.text ?? ""; if parent.text != t { parent.text = t } }
+        func textFieldDidEndEditing(_ f: UITextField) { parent.typing = false }
+        func textFieldShouldReturn(_ f: UITextField) -> Bool { f.resignFirstResponder(); parent.onGo?(); return false }
     }
 }
 

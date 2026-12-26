@@ -98,9 +98,7 @@ fun SignInScreen(session: Session) {
                         keys = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                     )
                 }
-                Labeled("Password") {
-                    PasswordEntry(password, "Password", Modifier.semantics { contentType = ContentType.Password }, onKey = { submit() })
-                }
+                PasswordField("Password", password) { submit() }
             }
             error?.let { Text(it, color = p.danger, style = ui(14)) }
             Pill("Sign in", Modifier.fillMaxWidth().padding(top = 6.dp), enabled = ready, busy = busy) { submit() }

@@ -149,6 +149,24 @@ async fn get_score_by_id(
     Ok(Json(row.map(|s| redact_breakdown_if_free(s, user.is_basic, user.is_pro))))
 }
 
+/// The four parts of a founder's score, unless something it's based on
+/// changed since.
+pub(crate) async fn current_parts(state: &AppState, user_id: Uuid) -> Result<Option<[(&'static str, i32); 4]>, (StatusCode, String)> {
+    let score = sqlx::query_as::<_, AngelScore>(
+        "SELECT founder_user_id, score, team_score, market_score, traction_score, pitch_score, reasoning, generated_at \
+         FROM angel_scores WHERE founder_user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?;
+    let Some(s) = score else { return Ok(None) };
+    if !is_current(&s, content_changed_at(state, user_id).await?) {
+        return Ok(None);
+    }
+    Ok((|| Some([("team", s.team_score?), ("market", s.market_score?), ("traction", s.traction_score?), ("pitch", s.pitch_score?)]))())
+}
+
 const NOTHING_TO_JUDGE: &str = "Add more to your pitch or upload your deck so Kevin can work out your Angel Score.";
 
 type Unscorable = std::sync::Mutex<std::collections::HashMap<Uuid, Option<chrono::DateTime<chrono::Utc>>>>;

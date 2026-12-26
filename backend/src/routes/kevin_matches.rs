@@ -130,7 +130,7 @@ fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
 }
 
 /// Lowest fit at which Kevin offers a startup that isn't on metatron.
-const OUTSIDE_STARTUP_MIN_FIT: i32 = 60;
+pub(crate) const OUTSIDE_STARTUP_MIN_FIT: i32 = 60;
 
 const FETCH_SQL: &str = r#"
     SELECT km.id, km.matched_user_id, km.match_type, km.score, km.reasoning, km.generated_at,
@@ -259,6 +259,10 @@ async fn get_deals(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Vec<Deal>>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
+    deals(&state, user.id).await.map(Json)
+}
+
+pub(crate) async fn deals(state: &AppState, user_id: Uuid) -> Result<Vec<Deal>, (StatusCode, String)> {
     let rows = sqlx::query_as::<_, Deal>(
         r#"WITH d AS (
                -- Intros the viewer asked for.
@@ -324,11 +328,11 @@ async fn get_deals(
              ) f ON TRUE
             ORDER BY d.updated_at DESC"#,
     )
-    .bind(user.id)
+    .bind(user_id)
     .fetch_all(&state.db)
     .await
     .map_err(internal)?;
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 async fn get_received_intros(
@@ -336,8 +340,13 @@ async fn get_received_intros(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Vec<ReceivedIntro>>, (StatusCode, String)> {
     let user = require_user(&state, bearer.token()).await?;
+    received_intros(&state, user.id).await.map(Json)
+}
+
+/// Intros others asked this user for, answered or not, newest first.
+pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<Vec<ReceivedIntro>, (StatusCode, String)> {
     let investor_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
-        .bind(user.id)
+        .bind(user_id)
         .fetch_one(&state.db)
         .await
         .map_err(internal)?;
@@ -376,12 +385,12 @@ async fn get_received_intros(
 
              ORDER BY intro_requested_at DESC"#,
     )
-    .bind(user.id)
+    .bind(user_id)
     .bind(&investor_email)
     .fetch_all(&state.db)
     .await
     .map_err(internal)?;
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 /// A founder passing on an investor's intro request.

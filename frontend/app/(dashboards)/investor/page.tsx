@@ -4,6 +4,7 @@ import { getCached } from "@/lib/getCached";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { MatchSpotlight } from "@/components/dashboard/MatchSpotlight";
+import { NextStep, type Step } from "@/components/dashboard/NextStep";
 import { MatchDialog } from "@/components/match/MatchDialog";
 import { MatchLink } from "@/components/match/MatchLink";
 import { API_BASE, authHeaders } from "@/lib/api";
@@ -72,11 +73,16 @@ export default function InvestorDashboardPage() {
   const [newMatches, setNewMatches] = useState<number | null>(null);
   const [rating, setRating] = useState<{ avg: number; n: number } | null>(null);
   const [openMatch, setOpenMatch] = useState<string | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
 
   const loadDeals = useCallback(async () => {
     if (!token) return;
     const res = await fetch(`${API_BASE}/kevin-matches/deals`, { headers: authHeaders(token) }).catch(() => null);
     setDeals(res?.ok ? ((await res.json()) as Deal[]) : []);
+  }, [token]);
+
+  const loadStep = useCallback(async () => {
+    if (token) setStep(await getCached<Step>("/next-step", token));
   }, [token]);
 
   const load = useCallback(async () => {
@@ -103,7 +109,8 @@ export default function InvestorDashboardPage() {
   useEffect(() => {
     void load();
     void loadDeals();
-  }, [load, loadDeals]);
+    void loadStep();
+  }, [load, loadDeals, loadStep]);
 
   // Links in emails and messages open one match here: /investor?match=<id>.
   useEffect(() => {
@@ -233,6 +240,8 @@ export default function InvestorDashboardPage() {
         </section>
         )}
 
+        {!checklist && step && requests?.length === 0 && <NextStep step={step} me={me} base="/investor" onMatch={setOpenMatch} />}
+
         <MatchSpotlight token={token} allHref="/investor/startups?mine=1" onIntroRequested={loadDeals} onCount={setNewMatches} emptyText="Kevin brings new founders every week. Sharpen your thesis to get better picks." />
 
         <div id="deals" className="scroll-mt-6">
@@ -248,6 +257,7 @@ export default function InvestorDashboardPage() {
             setRequests((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
             void loadDeals();
           }
+          void loadStep();
         }}
       />
     </main>

@@ -111,6 +111,7 @@ export default function StartupProfilePage() {
   const coverTried = useRef(false);
   const deckInput = useRef<HTMLInputElement | null>(null);
   const startEditRef = useRef<((s: Section) => void) | null>(null);
+  const startCompanyRef = useRef<(() => void) | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -157,12 +158,14 @@ export default function StartupProfilePage() {
   useEffect(() => {
     if (!loaded) return;
     const url = new URL(window.location.href);
-    const section = SECTIONS.find((s) => s.k === url.searchParams.get("edit"));
-    if (!section) return;
+    const edit = url.searchParams.get("edit");
+    const section = SECTIONS.find((s) => s.k === edit);
+    if (!section && edit !== "company") return;
     // Drop it, so a refresh doesn't open the editor again.
     url.searchParams.delete("edit");
     window.history.replaceState(null, "", url);
-    startEditRef.current?.(section);
+    if (section) startEditRef.current?.(section);
+    else startCompanyRef.current?.();
   }, [loaded]);
 
   if (authLoading || !token) return null;
@@ -346,6 +349,7 @@ export default function StartupProfilePage() {
     });
     setEditing("company");
   }
+  startCompanyRef.current = startCompanyEdit;
 
   async function saveCompany() {
     if (!token) return;

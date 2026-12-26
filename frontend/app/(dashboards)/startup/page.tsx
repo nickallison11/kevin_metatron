@@ -18,6 +18,7 @@ import type { MeResponse } from "@/lib/me";
 import { SECTIONS, pitchProgress, sectionComplete, type Pitch } from "@/lib/pitchSections";
 import { LogoTile } from "@/components/LogoTile";
 import { YourDeals, type Deal } from "@/components/dashboard/YourDeals";
+import { NextStep, type Step } from "@/components/dashboard/NextStep";
 import { MatchDialog } from "@/components/match/MatchDialog";
 import { MatchLink } from "@/components/match/MatchLink";
 import { PUBLIC_URL } from "@/lib/site";
@@ -63,12 +64,13 @@ export default function StartupDashboardPage() {
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [reviews, setReviews] = useState<MyReview[] | null>(null);
   const [openMatch, setOpenMatch] = useState<string | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
   const { openUpgrade } = useUpgrade();
 
   const load = useCallback(async () => {
     if (!token) return;
     const get = (path: string) => getCached<unknown>(path, token);
-    const [m, prof, pitches, ms, reqs, revs, ds] = await Promise.all([
+    const [m, prof, pitches, ms, reqs, revs, ds, st] = await Promise.all([
       get("/auth/me"),
       get("/profile"),
       get("/pitches"),
@@ -76,7 +78,9 @@ export default function StartupDashboardPage() {
       get("/kevin-matches/received-intros"),
       get("/ratings/mine"),
       get("/kevin-matches/deals"),
+      get("/next-step"),
     ]);
+    setStep(st as Step | null);
     setDeals((ds as Deal[] | null) ?? []);
     setMe(m as MeResponse | null);
     setCompany((prof as { company_name?: string | null } | null)?.company_name?.trim() || null);
@@ -92,6 +96,7 @@ export default function StartupDashboardPage() {
       const res = await fetch(`${API_BASE}/kevin-matches`, { method: "POST", headers: authJsonHeaders(token) }).catch(() => null);
       if (res?.ok) list = (await res.json()) as Match[];
       setMatches(list);
+      if (list.length > 0) setStep(await getCached<Step>("/next-step", token));
     }
   }, [token]);
 
@@ -181,35 +186,8 @@ export default function StartupDashboardPage() {
               </div>
             ))}
           </section>
-        ) : checklist ? null : missing.length > 0 ? (
-          <section className={`${card} border-transparent bg-[var(--feature)]`}>
-            <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
-            <span className="text-xl font-semibold">
-              {pitch ? `Add your ${missing[0]!.label.toLowerCase()}` : "Upload your pitch deck"}
-            </span>
-            <span className="text-sm text-[var(--text-muted)]">
-              {pitch
-                ? `${missing.length === 1 ? "It's the one section missing from your pitch" : `${missing.length} sections of your pitch are still empty`}, and investors ask about it in almost every first call.`
-                : paid
-                  ? "Kevin reads it, fills in your profile and pitch, and starts matching you with investors."
-                  : "Kevin reads it and starts matching you with investors."}
-            </span>
-            <div>
-              <Link href={pitch ? `/startup/profile?edit=${missing[0]!.k}` : "/startup/profile"} className={btnPrimary}>
-                Open Startup Profile
-              </Link>
-            </div>
-          </section>
-        ) : (
-          <section className={`${card} border-transparent bg-[var(--feature)]`}>
-            <span className={`${eyebrow} text-[var(--accent-fg)]`}>Next step from Kevin</span>
-            <span className="text-xl font-semibold">Your pitch is complete. Reach out to your top matches.</span>
-            <div>
-              <Link href="/startup/investors?mine=1" className={btnPrimary}>
-                See your matches
-              </Link>
-            </div>
-          </section>
+        ) : checklist || !step ? null : (
+          <NextStep step={step} me={me} base="/startup" onMatch={setOpenMatch} />
         )}
 
         </div>
@@ -319,11 +297,9 @@ export default function StartupDashboardPage() {
         token={token}
         onClose={() => setOpenMatch(null)}
         onChange={(status) => {
-          if (status === "accepted" || status === "declined") {
-            setRequests((prev) => prev.filter((x) => x.id !== openMatch));
-            void load();
-          }
+          if (status === "accepted" || status === "declined") setRequests((prev) => prev.filter((x) => x.id !== openMatch));
           if (status === "passed") setMatches((prev) => (prev ?? []).filter((x) => x.id !== openMatch));
+          void load();
         }}
       />
     </main>

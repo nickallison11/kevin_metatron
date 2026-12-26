@@ -27,6 +27,7 @@ pub mod mcp;
 pub mod mcp_auth;
 pub mod conversation;
 pub mod messages;
+pub mod next_step;
 pub mod notetaker_connections;
 pub mod oauth;
 pub mod onboarding;

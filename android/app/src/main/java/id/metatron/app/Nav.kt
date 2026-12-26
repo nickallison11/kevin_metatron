@@ -82,6 +82,8 @@ class Nav(private val scope: CoroutineScope, val home: Tab) {
 
     var tab by mutableStateOf(home)
     val pages = mutableStateListOf<Shown>()
+    /** The start of a message to Kevin, to finish in the chat. */
+    var draft by mutableStateOf<String?>(null)
 
     fun open(page: Page) {
         // A double tap opens one page.
@@ -89,6 +91,7 @@ class Nav(private val scope: CoroutineScope, val home: Tab) {
     }
     fun close(shown: Shown) { pages.remove(shown) }
     fun edit(part: Part) { profile(); open(Page.Edit(part)) }
+    fun write(text: String) { pages.clear(); draft = text; tab = Tab.Kevin }
     fun profile() { pages.clear(); tab = Tab.Profile }
 }
 

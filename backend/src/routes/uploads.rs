@@ -352,7 +352,7 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
                 tracing::warn!("deck text for {id}: extraction returned no full_text");
                 return;
             };
-            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, updated_at = now() WHERE user_id = $1")
+            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, deck_read_at = now(), updated_at = now() WHERE user_id = $1")
                 .bind(id)
                 .bind(&text)
                 .execute(&state.db)
@@ -867,7 +867,8 @@ async fn apply_deck_extraction(
         .execute(db)
         .await?;
     let profile_sql = format!(
-        "UPDATE profiles SET {}, {}, {}, {}, {}, {}, deck_text = COALESCE($9, deck_text), updated_at = now() \
+        "UPDATE profiles SET {}, {}, {}, {}, {}, {}, deck_text = COALESCE($9, deck_text), \
+         deck_read_at = CASE WHEN $9::text IS NULL THEN deck_read_at ELSE now() END, updated_at = now() \
          WHERE user_id = $1",
         fill_col("company_name", "$3"),
         fill_col("one_liner", "$4"),

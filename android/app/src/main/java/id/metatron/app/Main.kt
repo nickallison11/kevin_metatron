@@ -105,7 +105,7 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
                 BackHandler(nav.tab != nav.home) { nav.tab = nav.home }
                 kept.SaveableStateProvider(nav.tab) {
                     when (nav.tab) {
-                        Tab.Kevin -> KevinScreen(who.me, who.chat)
+                        Tab.Kevin -> KevinScreen(who.me, who.chat, nav)
                         Tab.Dashboard -> DashboardScreen(who.me, book, session)
                         Tab.Browse -> BrowseScreen(who.me, book)
                         Tab.Network -> NetworkScreen(book)

@@ -44,7 +44,7 @@ struct DashboardView: View {
         if let c = book.claim { ClaimCard(claim: c).id(c.id) }
         if gettingStarted, let me = session.me { GetStarted(me: me, ready: ready) }
         waiting
-        if founder, book.requests.isEmpty, !gettingStarted { nextStep }
+        if let n = book.next, book.requests.isEmpty, !gettingStarted { nextStep(n) }
         spotlight
         if !book.deals.isEmpty { DealsCard(deals: book.deals, title: founder ? "Your intros" : "Your deals", other: founder ? "Investor" : "Founder") }
         if founder { FounderCards() } else if !profileMissing.isEmpty { profile }
@@ -99,16 +99,29 @@ struct DashboardView: View {
         }
     }
 
-    private var nextStep: some View {
+    private func nextStep(_ n: NextStep) -> some View {
         Card(fill: .feature) {
             Eyebrow("Next step from Kevin", color: .steel)
-            if let first = book.missing.first {
-                let upload = book.pitch == nil && !book.hasDeck
-                Text(upload ? "Upload your pitch deck" : "Add your \(first.label.lowercased())").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
-                Button(upload ? "Open profile" : "Add it") { if upload { store.tab = .profile } else { store.edit(.pitch(first.key)) } }.buttonStyle(Pill())
-            } else {
-                Text("Your pitch is complete. Reach out to your top matches.").font(.serif(27)).fixedSize(horizontal: false, vertical: true)
+            Text(n.title).font(.serif(27)).fixedSize(horizontal: false, vertical: true)
+            if let d = n.detail { Text(d).font(.ui(14)).foregroundStyle(Color.muted) }
+            if let a = n.action {
+                if a.to == "matches" { NavigationLink(a.label) { MatchesView() }.buttonStyle(Pill()) }
+                else { Button(a.label) { go(a) }.buttonStyle(Pill()) }
             }
+            if !n.status.isEmpty {
+                Flow { ForEach(n.status, id: \.text) { Chip($0.text, color: $0.ok ? .good : .star) } }
+            }
+        }
+    }
+    private func go(_ a: NextStep.Action) {
+        switch (a.to, a.value) {
+        case ("match", let id?): if let id = UUID(uuidString: id) { book.opened = OpenMatch(id) }
+        case ("kevin", let text?): store.write(text)
+        case ("edit", "thesis"): store.edit(.thesis)
+        case ("edit", "focus"): store.edit(.focus)
+        case ("edit", "company"): store.edit(.company)
+        case ("edit", let section?): store.edit(.pitch(section))
+        default: store.tab = .profile
         }
     }
 

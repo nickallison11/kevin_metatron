@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -61,7 +62,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.delay
 
 @Composable
-fun KevinScreen(me: Me, chat: Conversation) {
+fun KevinScreen(me: Me, chat: Conversation, nav: Nav) {
     val p = palette
     val list = rememberLazyListState()
     val owner = LocalLifecycleOwner.current
@@ -106,7 +107,7 @@ fun KevinScreen(me: Me, chat: Conversation) {
             }
             if (chat.messages.isEmpty() && chat.pending == null) Empty(chat)
         }
-        Composer(me, chat, Modifier.widthIn(max = 720.dp))
+        Composer(me, chat, nav, Modifier.widthIn(max = 720.dp))
     }
 }
 
@@ -163,9 +164,13 @@ private fun Bubble(text: String, mine: Boolean, via: String?) {
 }
 
 @Composable
-private fun Composer(me: Me, chat: Conversation, modifier: Modifier) {
+private fun Composer(me: Me, chat: Conversation, nav: Nav, modifier: Modifier) {
     val p = palette
     val draft = rememberTextFieldState()
+    LaunchedEffect(nav.draft) {
+        nav.draft?.let { draft.setTextAndPlaceCursorAtEnd(it) }
+        nav.draft = null
+    }
     val canSend = chat.pending == null && draft.text.isNotBlank()
     val ideas = when (me.kind) {
         Role.Founder -> listOf("Show my best match", "Prep me for a call", "Draft a follow-up")

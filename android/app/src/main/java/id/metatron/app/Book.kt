@@ -18,6 +18,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.RequestBody
 
+/** What to do now, picked by the server. The dashboard shows it. */
+@Serializable
+data class NextStep(val title: String, val detail: String? = null, val action: Action? = null, val status: List<Status> = emptyList()) {
+    /** Where the button goes: match, edit, kevin, profile or matches. */
+    @Serializable data class Action(val to: String, val label: String, val value: String? = null)
+    @Serializable data class Status(val text: String, val ok: Boolean)
+}
+
 /** Matches, intros and the dashboard's numbers for the signed-in user. */
 class Book(me: Me, val api: Api, val session: Session, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     val role = me.kind
@@ -45,6 +53,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     var deckViews by mutableStateOf<List<DeckView>>(emptyList()); private set
     var rating by mutableStateOf<Pair<Double, Int>?>(null); private set
     var claim by mutableStateOf<Claim?>(null); private set
+    var next by mutableStateOf<NextStep?>(null); private set
     var loaded by mutableStateOf(false); private set
     var problem by mutableStateOf<String?>(null); private set
 
@@ -74,7 +83,12 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
         throw e
     }
 
-    suspend fun loadIfOld() { if (loadedAt < Instant.now().minusSeconds(60)) load() }
+    suspend fun loadIfOld() { if (loadedAt < Instant.now().minusSeconds(60)) load() else loadNext() }
+
+    /** Without an answer the last one stays. */
+    private suspend fun loadNext() {
+        try { request { api.get<NextStep?>("/next-step") }?.let { next = it } } catch (_: ApiError) {}
+    }
 
     /** One load at a time. It finishes even when the screen that asked goes away. */
     suspend fun load(fresh: Boolean = false) {
@@ -110,6 +124,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     }
 
     private suspend fun loadIntros() = coroutineScope {
+        launch { loadNext() }
         fetch<List<Pick>>("/kevin-matches") { picks = it }
         fetch<List<IntroRequest>>("/kevin-matches/received-intros") { r -> requests = r.filter { it.introAcceptedAt == null && it.introPassedAt == null } }
         fetch<List<Deal>>("/kevin-matches/deals") { d -> deals = d.sortedWith(compareBy<Deal> { it.column }.thenByDescending { it.updatedAt }) }
@@ -146,6 +161,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
         if (founder && now.isNotEmpty()) return
         finding = true
         try { picks = request { api.post<List<Pick>>("/kevin-matches") } } catch (_: ApiError) {} finally { finding = false }
+        loadNext()
     }
 
     /** A new Angel Score only when there's none, or the pitch changed since. */

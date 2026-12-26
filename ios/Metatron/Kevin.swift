@@ -3,6 +3,7 @@ import SwiftUI
 struct KevinView: View {
     @Environment(Session.self) private var session
     @Environment(Conversation.self) private var chat
+    @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var phase
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -45,6 +46,11 @@ struct KevinView: View {
             .safeAreaInset(edge: .bottom) { composer }
             .background(Color.bg).foregroundStyle(Color.ink)
             .topBar()
+        }
+        .onChange(of: store.draft, initial: true) {
+            guard let text = store.draft else { return }
+            store.draft = nil
+            draft = text; focused = true
         }
         // Messages from WhatsApp or Telegram show up while the chat is open.
         .task(id: phase) {

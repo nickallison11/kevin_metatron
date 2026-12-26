@@ -111,16 +111,7 @@ private fun Content(me: Me, book: Book, session: Session, seeAll: () -> Unit) {
     if (starting) Box(side) { GetStarted(me, ready, book, session, seeAll) }
     if (session.push.offer(me)) Box(side) { PushCard(me, session.push, book.push) }
     book.requests.forEachIndexed { i, r -> key(r.id) { Box(side) { Request(r, i == 0, book) } } }
-    if (founder && book.requests.isEmpty() && !starting) Card(side, p.feature) {
-        Text("NEXT STEP FROM KEVIN", color = p.steel, style = eyebrow)
-        val first = book.missing.firstOrNull()
-        if (first == null) Text("Your pitch is complete. Reach out to your top matches.", style = serif(27))
-        else {
-            val upload = book.pitch == null && !book.hasDeck
-            Text(if (upload) "Upload your pitch deck" else "Add your ${first.label.lowercase()}", style = serif(27))
-            Pill(if (upload) "Open profile" else "Add it") { if (upload) book.nav.profile() else book.nav.edit(Part.PitchSection(first.key)) }
-        }
-    }
+    book.next?.let { if (book.requests.isEmpty() && !starting) Box(side) { NextStepCard(it, book, seeAll) } }
     Spotlight(book, seeAll)
     if (book.deals.isNotEmpty()) Box(side) { DealsCard(book) }
     if (founder) FounderCards(me, book)
@@ -133,6 +124,29 @@ private fun Content(me: Me, book: Book, session: Session, seeAll: () -> Unit) {
         if (missing.isNotEmpty()) Box(side) { ProgressCard("Profile", 6 - missing.size, 6, missing.first()) {
             when (missing.first()) { "logo" -> book.nav.profile(); "firm name" -> book.nav.edit(Part.Firm); "thesis" -> book.nav.edit(Part.Thesis); else -> book.nav.edit(Part.Focus) }
         } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NextStepCard(n: NextStep, book: Book, seeAll: () -> Unit) = Card(fill = palette.feature) {
+    Text("NEXT STEP FROM KEVIN", color = palette.steel, style = eyebrow)
+    Text(n.title, style = serif(27))
+    n.detail?.let { Muted(it) }
+    n.action?.let { a ->
+        Pill(a.label) {
+            val v = a.value
+            when {
+                a.to == "matches" -> seeAll()
+                a.to == "match" && v != null -> book.opened = v
+                a.to == "kevin" && v != null -> book.nav.write(v)
+                a.to == "edit" && v != null -> book.nav.edit(when (v) { "thesis" -> Part.Thesis; "focus" -> Part.Focus; "company" -> Part.Company; else -> Part.PitchSection(v) })
+                else -> book.nav.profile()
+            }
+        }
+    }
+    if (n.status.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        n.status.forEach { Chip(it.text, if (it.ok) palette.good else palette.star) }
     }
 }
 

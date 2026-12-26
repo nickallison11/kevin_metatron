@@ -133,6 +133,18 @@ export default function InvestorProfilePage() {
       .catch(() => {});
   }, [token, loadLogo]);
 
+  // `?edit=thesis` (the dashboard's next step) opens that part.
+  useEffect(() => {
+    if (loading) return;
+    const url = new URL(window.location.href);
+    const edit = url.searchParams.get("edit");
+    if (edit !== "thesis" && edit !== "focus") return;
+    // Drop it, so a refresh doesn't open the editor again.
+    url.searchParams.delete("edit");
+    window.history.replaceState(null, "", url);
+    setEditing(edit);
+  }, [loading]);
+
   function toggle(key: "sectors" | "stages", v: string) {
     setP((prev) => {
       const cur = prev[key] ?? [];

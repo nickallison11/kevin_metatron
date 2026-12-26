@@ -95,6 +95,17 @@ struct DeckView: Decodable, Identifiable {
 /// "Is this you?": a listed firm or startup at the account's domain.
 struct Claim: Decodable, Identifiable { let id, name, domain: String; let instant: Bool }
 
+/// What to do now, picked by the server. The dashboard shows it.
+struct NextStep: Decodable {
+    /// Where the button goes: match, edit, kevin, profile or matches.
+    struct Action: Decodable { let to, label: String; let value: String? }
+    struct Status: Decodable { let text: String; let ok: Bool }
+    let title: String
+    let detail: String?
+    let action: Action?
+    let status: [Status]
+}
+
 // MARK: - The store
 
 /// Matches, intros and the dashboard's numbers for the signed-in user.
@@ -119,6 +130,7 @@ struct Claim: Decodable, Identifiable { let id, name, domain: String; let instan
     private(set) var deckViews: [DeckView] = []
     private(set) var rating: (stars: Double, count: Int)?
     private(set) var claim: Claim?
+    private(set) var next: NextStep?
     private(set) var loaded = false
     private(set) var problem: String?
     private var loadedAt = Date.distantPast
@@ -141,7 +153,12 @@ struct Claim: Decodable, Identifiable { let id, name, domain: String; let instan
         catch let e as APIError where e.status == 401 { session.expired(); throw e }
     }
 
-    func loadIfOld() async { if loadedAt < .now.addingTimeInterval(-60) { await load() } }
+    func loadIfOld() async { if loadedAt < .now.addingTimeInterval(-60) { await load() } else { await loadNext() } }
+
+    /// Without an answer the last one stays.
+    private func loadNext() async {
+        if let n: NextStep = try? await request({ try await API.shared.get("/next-step") }) { next = n }
+    }
 
     /// One load at a time. It finishes even when the screen that asked goes away.
     func load() async {
@@ -174,9 +191,11 @@ struct Claim: Decodable, Identifiable { let id, name, domain: String; let instan
         async let p: [Pick]? = get("/kevin-matches")
         async let r: [IntroRequest]? = get("/kevin-matches/received-intros")
         async let d: [Deal]? = get("/kevin-matches/deals")
+        async let n: Void = loadNext()
         if let p = await p { picks = p }
         if let r = await r { requests = r.filter { $0.introAcceptedAt == nil && $0.introPassedAt == nil } }
         if let d = await d { deals = d.sorted { ($0.column.rawValue, $1.updatedAt) < ($1.column.rawValue, $0.updatedAt) } }
+        await n
     }
 
     private func loadFounder() async {
@@ -217,6 +236,7 @@ struct Claim: Decodable, Identifiable { let id, name, domain: String; let instan
         finding = true
         if let fresh: [Pick] = try? await request({ try await API.shared.post("/kevin-matches") }) { self.picks = fresh }
         finding = false
+        await loadNext()
     }
 
     /// A new Angel Score only when there's none, or the pitch changed since.

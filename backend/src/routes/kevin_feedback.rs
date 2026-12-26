@@ -258,7 +258,45 @@ pub(crate) async fn saved_section(state: &AppState, user_id: Uuid) -> String {
 /// far more reliably than the general rule in the section) and the question
 /// it asks, so the reply to that question can be made to call record_feedback.
 pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid) -> (String, Option<(String, String)>) {
-    let rows: Vec<(Uuid, String, String, i32)> = sqlx::query_as(&format!(
+    let mut rows = follow_ups(state, user_id).await;
+    rows.truncate(3);
+
+    if rows.is_empty() {
+        return (String::new(), None);
+    }
+    let (_, first_name, first_what, _) = &rows[0];
+    let question = if first_what == "passed" {
+        format!("You passed on {first_name}. What was missing?")
+    } else {
+        format!("How did it go with {first_name}?")
+    };
+    let opening = format!("Right now the user has just opened the chat. Reply in one short line and end with: \"{question}\"");
+    let lines: Vec<String> = rows
+        .into_iter()
+        .map(|(id, name, what, days)| {
+            if what == "passed" {
+                format!("- {name} (about_user_id {id}): this user passed on the intro {days} days ago. Ask what was missing.")
+            } else {
+                format!("- {name} (about_user_id {id}): intro accepted {days} days ago. Ask whether they met and how it went.")
+            }
+        })
+        .collect();
+    let section = format!(
+        "\n\n{FOLLOW_UP_HEADING}\nAsking: if the user's message is a greeting or small talk, or they've just got what they came for, your reply must end with this exact question about the first intro below: \"How did it go with <name>?\" Ask about only one intro per conversation, never a second one (a general question about fundraising doesn't count). Don't interrupt a task to ask. If they'd rather not say, drop it.\n\nThese intros have no outcome saved yet:\n{}\n\nSaving: this list is the truth; anything about these in your memory notes is NOT saved. Whenever the user says how one of these went, including a short reply to your question like \"yes, it went well\", call record_feedback with its about_user_id before you reply. Only say \"Noted\" after it returns \"Saved.\".",
+        lines.join("\n")
+    );
+    (section, Some((opening, question)))
+}
+
+/// The intro the dashboard asks about: accepted one to four weeks ago. Later
+/// than that only Kevin brings it up, so the card doesn't get stuck on it.
+pub(crate) async fn intro_to_ask_about(state: &AppState, user_id: Uuid) -> Option<String> {
+    follow_ups(state, user_id).await.into_iter().find(|(_, name, what, days)| what == "accepted" && *days <= 28 && name != "a contact").map(|r| r.1)
+}
+
+/// Who (id, name), "accepted" or "passed", and how many days ago; newest first.
+async fn follow_ups(state: &AppState, user_id: Uuid) -> Vec<(Uuid, String, String, i32)> {
+    sqlx::query_as(&format!(
         r#"WITH events AS (
                SELECT matched_user_id AS other_id, intro_accepted_at AS at, 'accepted' AS what
                  FROM kevin_matches
@@ -299,7 +337,7 @@ pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid) -> (Strin
                      AND (f.outcome = ANY($2) OR f.created_at > now() - interval '14 days'
                           OR l.what = 'passed'))
             ORDER BY l.at DESC
-            LIMIT 3"#
+            LIMIT 20"#
     ))
     .bind(user_id)
     .bind(FINAL_OUTCOMES.iter().map(|s| s.to_string()).collect::<Vec<String>>())
@@ -308,33 +346,7 @@ pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid) -> (Strin
     .unwrap_or_else(|e| {
         tracing::warn!("kevin_feedback follow-ups query failed: {e}");
         Vec::new()
-    });
-
-    if rows.is_empty() {
-        return (String::new(), None);
-    }
-    let (_, first_name, first_what, _) = &rows[0];
-    let question = if first_what == "passed" {
-        format!("You passed on {first_name}. What was missing?")
-    } else {
-        format!("How did it go with {first_name}?")
-    };
-    let opening = format!("Right now the user has just opened the chat. Reply in one short line and end with: \"{question}\"");
-    let lines: Vec<String> = rows
-        .into_iter()
-        .map(|(id, name, what, days)| {
-            if what == "passed" {
-                format!("- {name} (about_user_id {id}): this user passed on the intro {days} days ago. Ask what was missing.")
-            } else {
-                format!("- {name} (about_user_id {id}): intro accepted {days} days ago. Ask whether they met and how it went.")
-            }
-        })
-        .collect();
-    let section = format!(
-        "\n\n{FOLLOW_UP_HEADING}\nAsking: if the user's message is a greeting or small talk, or they've just got what they came for, your reply must end with this exact question about the first intro below: \"How did it go with <name>?\" Ask about only one intro per conversation, never a second one (a general question about fundraising doesn't count). Don't interrupt a task to ask. If they'd rather not say, drop it.\n\nThese intros have no outcome saved yet:\n{}\n\nSaving: this list is the truth; anything about these in your memory notes is NOT saved. Whenever the user says how one of these went, including a short reply to your question like \"yes, it went well\", call record_feedback with its about_user_id before you reply. Only say \"Noted\" after it returns \"Saved.\".",
-        lines.join("\n")
-    );
-    (section, Some((opening, question)))
+    })
 }
 
 /// What the user has told Kevin, for the match-ranking prompt: their stated

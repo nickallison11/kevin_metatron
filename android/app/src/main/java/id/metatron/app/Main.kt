@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,11 +39,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role as Kind
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -88,13 +93,16 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
         } else Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = {
             if (tabs.size > 1) Column {
                 HorizontalDivider(color = p.line)
-                NavigationBar(containerColor = p.bg) {
-                    tabs.forEach { t ->
-                        NavigationBarItem(
-                            nav.tab == t, { nav.tab = t }, { Icon(painterResource(t.icon), null) },
-                            label = { Text(t.label(book), maxLines = 1, overflow = TextOverflow.Ellipsis, style = ui(12, 500)) },
-                            colors = NavigationBarItemDefaults.colors(p.brandText, p.brandText, p.tint, p.muted, p.muted),
-                        )
+                BoxWithConstraints {
+                    val style = tabStyle(tabs.map { it.label(book) }, maxWidth)
+                    NavigationBar(containerColor = p.bg) {
+                        tabs.forEach { t ->
+                            NavigationBarItem(
+                                nav.tab == t, { nav.tab = t }, { Icon(painterResource(t.icon), null) },
+                                label = { Text(t.label(book), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style) },
+                                colors = NavigationBarItemDefaults.colors(p.brandText, p.brandText, p.tint, p.muted, p.muted),
+                            )
+                        }
                     }
                 }
             }
@@ -116,6 +124,17 @@ fun Main(who: Session.Phase.SignedIn, session: Session) {
         }
         book.opened?.let { MatchSheet(it, book) { book.opened = null } }
     }
+}
+
+/** The tab names' one size: 12, or smaller so the longest fits a narrow screen or large text. */
+@Composable
+private fun tabStyle(names: List<String>, bar: Dp): TextStyle {
+    val normal = ui(12, 500)
+    val measurer = rememberTextMeasurer()
+    // The bar leaves 8 dp between tabs; 1 dp each is kept free for rounding.
+    val room = with(LocalDensity.current) { ((bar - 8.dp * (names.size - 1)) / names.size - 1.dp).toPx() }
+    val longest = names.maxOf { measurer.measure(it, normal, maxLines = 1).size.width }
+    return if (longest <= room) normal else normal.copy(fontSize = normal.fontSize * (room / longest))
 }
 
 private fun Tab.label(book: Book) = if (this == Tab.Network) if (book.founder) "My Investors" else "My Founders" else name

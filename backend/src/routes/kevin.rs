@@ -3739,7 +3739,7 @@ fn strip_markdown(text: &str) -> String {
         }
         result.push(c);
     }
-    super::match_page::tidy_links(&without_match_ids(&result))
+    super::match_page::tidy_links(&without_praise(&without_match_ids(&result)))
 }
 
 /// Match IDs are for Kevin's tools; the models sometimes copy one from their
@@ -3782,6 +3782,41 @@ fn without_match_ids(text: &str) -> String {
     s.trim_end().to_string()
 }
 
+/// "A strong match" is a match: how well people fit is told by the criteria
+/// they meet. The models keep praising a match however the prompt forbids it.
+fn without_praise(text: &str) -> String {
+    const PRAISE: &[&str] = &["strong", "stronger", "strongest", "solid", "great", "perfect", "excellent", "ideal", "good", "better", "promising", "near-perfect"];
+    const FIT: &[&str] = &["match", "matches", "fit", "fits"];
+    let mut words: Vec<(usize, &str)> = Vec::new();
+    for w in text.split(|c: char| !c.is_ascii_alphabetic() && c != '-').filter(|w| !w.is_empty()) {
+        words.push((w.as_ptr() as usize - text.as_ptr() as usize, w));
+    }
+    let is = |i: usize, list: &[&str]| words.get(i).is_some_and(|(_, w)| list.contains(&w.to_ascii_lowercase().as_str()));
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (i, &(at, w)) in words.iter().enumerate() {
+        // "strong match", "strong adjacent matches"; not "strong match
+        // alerts", a plan feature.
+        let fit = if is(i + 1, FIT) { i + 1 } else { i + 2 };
+        let about_fit = is(fit, FIT) && (fit == i + 1 || is(i + 1, &["adjacent"])) && !is(fit + 1, &["alert", "alerts"]);
+        if !is(i, PRAISE) || !about_fit || text[at + w.len()..words[i + 1].0] != *" " {
+            continue;
+        }
+        out.push_str(&text[from..at]);
+        // "an excellent fit" becomes "a fit", "Perfect fits" becomes "Fits".
+        if i > 0 && is(i - 1, &["an"]) && out.ends_with("n ") {
+            out.truncate(out.len() - 2);
+            out.push(' ');
+        }
+        from = words[i + 1].0;
+        if w.starts_with(|c: char| c.is_ascii_uppercase()) {
+            out.push_str(&text[from..from + 1].to_ascii_uppercase());
+            from += 1;
+        }
+    }
+    out + &text[from..]
+}
+
 pub(crate) fn format_check_size(n: i64) -> String {
     if n >= 1_000_000 {
         format!("{}M", n / 1_000_000)
@@ -3794,6 +3829,22 @@ pub(crate) fn format_check_size(n: i64) -> String {
 
 #[cfg(test)]
 mod match_id_tests {
+    #[test]
+    fn a_match_is_not_praised() {
+        for (said, sent) in [
+            ("so it's a solid match for ProTest Dynamics.", "so it's a match for ProTest Dynamics."),
+            ("You have 10 strong matches at seed stage.", "You have 10 matches at seed stage."),
+            ("Rice Park are strong adjacent matches, both seed", "Rice Park are adjacent matches, both seed"),
+            ("They are an excellent fit.", "They are a fit."),
+            ("Hi.\n\nPerfect fits (all criteria met):\n\nAccel", "Hi.\n\nFits (all criteria met):\n\nAccel"),
+            ("Your list (great fits first)", "Your list (fits first)"),
+            ("Basic has strong match alerts and strong-match emails.", "Basic has strong match alerts and strong-match emails."),
+            ("Your strong traction, $28K MRR, does not fit here. A good question.", "Your strong traction, $28K MRR, does not fit here. A good question."),
+        ] {
+            assert_eq!(super::without_praise(said), sent);
+        }
+    }
+
     #[test]
     fn no_match_ids_in_replies() {
         let id = "99cb23d8-53ce-4d53-b7ad-1761cd2ede79";

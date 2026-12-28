@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { chequeRange } from "@/lib/utils";
 import { COUNTRIES } from "@/lib/countries";
 import { MatchHeader } from "@/components/match/MatchHeader";
+import { CriteriaChip, type Criteria } from "@/components/match/Criteria";
 import { stageName } from "@/components/browse/BrowseViews";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 import MetatronLoader from "@/components/MetatronLoader";
@@ -63,7 +64,7 @@ type Detail = {
   summary: Summary;
   reviews: Review[];
   can_review: boolean;
-  fit_score: number | null;
+  criteria?: Criteria | null;
   investor_score?: InvestorScore | null;
   linkedin?: LinkedIn | null;
   named_label?: string | null;
@@ -199,7 +200,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
               return (
                 <MatchHeader otherUserId={investorId}>
                 <div className={`${card} flex flex-col gap-4 p-6`}>
-                  {/* Top row: logo and name on the left, fit and score on the right. */}
+                  {/* Top row: logo and name on the left, criteria and score on the right. */}
                   <div className="flex flex-wrap items-center gap-4">
                     {p.logo_url ? (
                       <LogoImg src={p.logo_url} wideHeight={64} alt={`${name} logo`} className="h-16 w-16 shrink-0 rounded-2xl border border-[var(--border)] object-contain" />
@@ -210,9 +211,7 @@ export function InvestorDetailView({ investorId, backHref }: { investorId: strin
                     )}
                     <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight">{name}</h1>
                     <div className="flex flex-wrap items-center gap-2.5">
-                      {data.fit_score != null && (
-                        <span className="rounded-lg bg-[var(--good-bg)] px-3 py-2 font-mono text-[13px] text-[var(--good)]">{data.fit_score}% fit</span>
-                      )}
+                      <CriteriaChip criteria={data.criteria} long big />
                       <InvestorScoreChip score={data.investor_score} />
                     </div>
                   </div>

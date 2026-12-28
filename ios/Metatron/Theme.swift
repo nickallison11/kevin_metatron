@@ -159,13 +159,14 @@ struct Flow: Layout {
     }
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for (v, p) in zip(subviews, place(b.width, subviews).points) {
-            v.place(at: CGPoint(x: b.minX + p.x, y: b.minY + p.y), proposal: .unspecified)
+            v.place(at: CGPoint(x: b.minX + p.x, y: b.minY + p.y), proposal: ProposedViewSize(width: b.width, height: nil))
         }
     }
     private func place(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, points: [CGPoint]) {
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, points: [CGPoint] = []
         for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
+            // Never wider than the row: a long one wraps or shortens.
+            let s = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x + s.width > width, x > 0 { x = 0; y += row + gap; row = 0 }
             points.append(CGPoint(x: x, y: y)); x += s.width + gap; row = Swift.max(row, s.height)
         }

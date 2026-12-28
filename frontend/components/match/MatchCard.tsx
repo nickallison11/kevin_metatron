@@ -7,6 +7,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { LogoTile } from "@/components/LogoTile";
+import { CheckLists, type Checks } from "@/components/match/Checks";
+import { CriteriaBox, type Criteria } from "@/components/match/Criteria";
 import { webHref } from "@/lib/webAddress";
 
 type Card = {
@@ -20,8 +22,6 @@ type Card = {
   linkedin_url: string | null;
   tags: string[];
   details: string[];
-  /** Angel Score (startup) or Investor Score (investor). */
-  score: number | null;
   /** Key figures: [value, label]. */
   facts: [string, string][];
   person_headline: string | null;
@@ -35,9 +35,10 @@ export type MatchData = {
   other_user_id?: string | null;
   side: "owner" | "recipient";
   card: Card;
-  /** Null for a message from someone's own list: not one of Kevin's matches. */
-  score: number | null;
   own_contact?: boolean;
+  /** Null when the investor gave no criteria. */
+  criteria?: Criteria | null;
+  checks?: Checks | null;
   why: string | null;
   deck_url: string | null;
   status: "open" | "requested" | "accepted" | "declined" | "passed";
@@ -87,26 +88,6 @@ export function profileHref(d: MatchData): string | null {
   return `${base}/${d.card.kind === "startup" ? "startups" : "investors"}/${d.other_user_id}`;
 }
 
-function ScoreTiles({ data, className }: { data: MatchData; className: string }) {
-  const label = data.card.kind === "startup" ? "Angel Score" : "Investor Score";
-  return (
-    <div className={className}>
-      {data.score != null && (
-        <div className="rounded-xl bg-[var(--good-bg)] px-4 py-2.5 text-center">
-          <div className="font-mono text-2xl text-[var(--good)]">{data.score}%</div>
-          <div className="text-[11px] text-[var(--text-muted)]">fit</div>
-        </div>
-      )}
-      {data.card.score != null && (
-        <div className="rounded-xl bg-metatron-accent/15 px-4 py-2.5 text-center">
-          <div className="font-mono text-2xl text-[var(--accent-fg)]">{data.card.score}</div>
-          <div className="text-[11px] text-[var(--text-muted)]">{label}</div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
  * Renders one match. `onAct` does the action and returns the new status (or
  * throws with a message).
@@ -151,7 +132,8 @@ export function MatchCard({
   const { card } = data;
   const phone = layout === "phone";
   const profile = showProfile ? profileHref(data) : null;
-  const meta = [...card.tags, placeName(card.location)].filter(Boolean).join(" · ");
+  // The criteria already name the sector, stage and place.
+  const meta = data.criteria ? null : [...card.tags, placeName(card.location)].filter(Boolean).join(" · ");
   const facts = (card.facts ?? []).map(([v, l]) => [l === "country" || l === "based in" ? (placeName(v) ?? v) : v, l] as const);
   const link = "text-[var(--accent-fg)] hover:underline";
   const hasActions = actions.length > 0 || asking !== null;
@@ -267,8 +249,8 @@ export function MatchCard({
     </div>
   );
 
-  const factTiles = facts.length > 0 && (
-    <div className={phone ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
+  const factTiles = !data.criteria && facts.length > 0 && (
+    <div className="grid grid-cols-2 gap-2">
       {facts.map(([v, l]) => (
         <div key={l} className="rounded-xl bg-[var(--overlay-4)] px-3.5 py-2.5">
           <div className="text-base font-semibold">{v}</div>
@@ -278,30 +260,37 @@ export function MatchCard({
     </div>
   );
 
-  const why = data.why && (
+  const message = data.own_contact && data.why && (
     <div className="flex flex-col gap-1.5 border-l-[3px] border-metatron-accent py-0.5 pl-4">
-      <span className="text-[13px] font-semibold text-[var(--accent-fg)]">{data.own_contact ? (data.side === "owner" ? "Your message" : "Their message") : "Why it fits you"}</span>
+      <span className="text-[13px] font-semibold text-[var(--accent-fg)]">{data.side === "owner" ? "Your message" : "Their message"}</span>
       <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--text)] opacity-90">{data.why}</p>
     </div>
   );
+
+  const criteria = data.criteria && <CriteriaBox criteria={data.criteria} />;
+  const checks = data.checks && (
+    <CheckLists checks={data.checks} empty={<p className="text-sm text-[var(--text-muted)]">Kevin hasn&apos;t confirmed anything about {card.name} yet.</p>} />
+  );
+  const disclaimer = card.kind === "startup" && !data.own_contact && <p className="text-xs text-[var(--text-muted)]">Not investment advice</p>;
 
   if (phone) {
     return (
       <div className={`flex flex-col gap-5 ${hasActions ? "pb-28 sm:pb-0" : ""}`}>
         {data.viewer_name && <p className="-mt-2 text-sm text-[var(--text-muted)]">Prepared for {data.viewer_name}</p>}
-        <div className="flex items-center gap-3.5">
+        <div className="flex items-center gap-3.5 pr-8">
           <Logo card={card} size={56} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="text-[22px] font-semibold leading-tight tracking-tight">{card.name}</h1>
             {meta && <span className="text-[13px] text-[var(--text-muted)]">{meta}</span>}
           </div>
         </div>
-        <ScoreTiles data={data} className="grid grid-cols-2 gap-2.5" />
         {card.headline && <p className="text-base leading-snug">{card.headline}</p>}
-        {why}
+        {criteria}
+        {message}
         {factTiles}
-        {links}
+        {checks}
         {person}
+        {links}
         {statusLine}
         {hasActions && (
           // On phones the buttons stay at the bottom of the screen.
@@ -309,6 +298,7 @@ export function MatchCard({
             <div className="mx-auto max-w-xl">{buttons}</div>
           </div>
         )}
+        {disclaimer}
       </div>
     );
   }
@@ -321,21 +311,19 @@ export function MatchCard({
           <h1 className="text-[28px] font-semibold leading-tight tracking-tight">{card.name}</h1>
           {meta && <span className="text-sm text-[var(--text-muted)]">{meta}</span>}
         </div>
-        <ScoreTiles data={data} className="flex gap-2.5" />
       </div>
       {card.headline && <p className="text-lg leading-relaxed">{card.headline}</p>}
-      {(why || factTiles) && (
-        <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          {why || <span />}
-          {factTiles}
-        </div>
-      )}
+      {criteria}
+      {message}
+      {factTiles}
+      {checks}
       {person}
       {statusLine}
       <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-5">
         {links}
         {hasActions && <div className="ml-auto flex min-w-0 basis-full justify-end sm:basis-auto sm:flex-1">{buttons}</div>}
       </div>
+      {disclaimer}
     </div>
   );
 }

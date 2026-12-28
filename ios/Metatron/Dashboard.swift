@@ -88,7 +88,7 @@ struct DashboardView: View {
                     Tile(name: r.name ?? "?", url: r.logoUrl, fill: .card)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(r.name ?? (founder ? "An investor" : "A founder")) wants to connect with you").font(.serif(24)).fixedSize(horizontal: false, vertical: true)
-                        let meta = [r.ownContact ? nil : "\(r.score)% fit", r.angelScore.map { "Angel Score \($0)" }, r.sector.filled?.firstOfList, r.stage.filled?.stageName, r.country.filled?.placeName, r.introRequestedAt.ago]
+                        let meta = [r.ownContact ? nil : r.criteria?.text, r.angelScore.map { "Angel Score \($0)" }, r.sector.filled?.firstOfList, r.stage.filled?.stageName, r.country.filled?.placeName, r.introRequestedAt.ago]
                         Text(meta.compactMap { $0 }.joined(separator: " · ")).font(.ui(13)).foregroundStyle(Color.muted)
                     }
                 }

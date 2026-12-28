@@ -18,7 +18,8 @@ export interface InvestorMatchCard {
   company_name: string | null;
   sector: string | null;
   stage: string | null;
-  fit_score: number;
+  /** "You meet 3 of their 4 criteria"; empty when they gave none. */
+  criteria?: string | null;
   angel_score: number | null;
   reason: string | null;
   deep_link: string;
@@ -51,10 +52,7 @@ export default function InvestorWeeklyMatches({
       {(m.sector || m.stage) && (
         <Text style={metaText}>{[m.sector, m.stage].filter(Boolean).join(" · ")}</Text>
       )}
-      <Text style={scoreText}>
-        {m.fit_score}% fit
-        {m.angel_score != null && m.angel_score > 0 && ` · Angel Score ${m.angel_score}`}
-      </Text>
+      <Text style={scoreText}>{[m.criteria, m.angel_score ? `Angel Score ${m.angel_score}` : null].filter(Boolean).join(" · ")}</Text>
       {m.reason && <Text style={blurbText}>{m.reason}</Text>}
       <Link href={`${platformUrl}${m.deep_link}`} style={matchButton}>
         View pitch

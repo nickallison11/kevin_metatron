@@ -170,7 +170,7 @@ private fun Request(r: IntroRequest, first: Boolean, book: Book) = Card(fill = p
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${r.name ?: if (book.founder) "An investor" else "A founder"} wants to connect with you", style = serif(24))
             Muted(listOfNotNull(
-                if (r.ownContact) null else "${r.score}% fit", r.angelScore?.let { "Angel Score $it" }, r.sector.filled?.firstOfList,
+                if (r.ownContact) null else r.criteria?.text, r.angelScore?.let { "Angel Score $it" }, r.sector.filled?.firstOfList,
                 r.stage.filled?.stageName, r.country.filled?.placeName, r.introRequestedAt.ago,
             ).joinToString(" · "), size = 13)
         }

@@ -357,7 +357,7 @@ private fun ListingRow(l: Listing, modifier: Modifier = Modifier) = Row(modifier
         val line = s?.first ?: (l.chips.take(2) + listOfNotNull(l.place)).joinToString(" · ")
         if (line.isNotEmpty()) Text(line, color = s?.second?.invoke(palette) ?: palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = ui(13))
     }
-    l.fit?.let { Text("$it%", color = fitColor(it), style = mono(14)) }
+    l.pick?.criteria?.let { CriteriaShort(it) }
 }
 
 @Composable
@@ -369,7 +369,7 @@ private fun ListingCard(l: Listing, open: () -> Unit) = Card(Modifier.clip(Round
             val line = listOfNotNull(l.place, l.score).joinToString(" · ")
             if (line.isNotEmpty()) Muted(line, size = 13, maxLines = 2)
         }
-        l.fit?.let { Chip("$it% fit", fitColor(it)) }
+        l.pick?.criteria?.let { Chip(it.short, criteriaColor(it)) }
     }
     l.blurb?.let { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis, style = ui(15)) }
     if (l.status != null || l.chips.isNotEmpty() || l.stars != null || l.hasDeck) Flow {
@@ -391,9 +391,7 @@ private fun MatchCard(user: String, book: Book) {
         Text("They want to connect with you", style = serif(23))
         Pill("Review", Modifier.fillMaxWidth()) { book.opened = r.id }
     } else if (pick != null) Card(fill = palette.feature) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("WHY IT FITS YOU", Modifier.weight(1f), palette.steel, style = eyebrow); Chip("${pick.score}% fit", fitColor(pick.score))
-        }
+        Text((pick.criteria?.text ?: "Why it fits you").uppercase(), color = palette.steel, style = eyebrow)
         pick.reasoning.filled?.let { Text(it, style = ui(15)) }
         val open = pick.introRequestedAt == null
         Pill(if (open) "Introduce us" else if (pick.introAcceptedAt != null) "Connected" else if (pick.introPassedAt != null) "Declined" else "Intro requested", Modifier.fillMaxWidth(), primary = open) { book.opened = pick.id }

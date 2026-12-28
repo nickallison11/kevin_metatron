@@ -14,6 +14,7 @@ import { LogoTile } from "@/components/LogoTile";
 import { YourDeals, column, type Deal } from "@/components/dashboard/YourDeals";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
 import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
+import { CriteriaChip, type Criteria } from "@/components/match/Criteria";
 
 type Request = {
   id: string;
@@ -31,6 +32,7 @@ type Request = {
   intro_passed_at: string | null;
   logo_url?: string | null;
   own_contact?: boolean;
+  criteria?: Criteria | null;
 };
 
 type InvestorProfile = {
@@ -223,7 +225,7 @@ export default function InvestorDashboardPage() {
                       <Link href={`/investor/startups/${r.for_user_id}`} className="font-serif text-[21px] font-normal text-[var(--text)] hover:underline">
                         {company}
                       </Link>
-                      {!r.own_contact && <span className="rounded-lg bg-[var(--good-bg)] px-2 py-0.5 font-mono text-xs text-[var(--good)]">{r.score}% fit</span>}
+                      {!r.own_contact && <CriteriaChip criteria={r.criteria} />}
                       {r.angel_score != null && <span className="text-[13px] text-[var(--text-muted)]">Angel Score {r.angel_score}</span>}
                     </div>
                     <span className="text-[13px] text-[var(--text-muted)]">

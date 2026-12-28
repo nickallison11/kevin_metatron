@@ -204,6 +204,86 @@ pub fn resolve(country: &str) -> Option<(&'static str, &'static str)> {
         .map(|(code, name)| (*code, *name))
 }
 
+/// Other names people use for a country, and city or state codes that would
+/// otherwise read as one ("CA" is mostly California).
+const ALSO: &[(&str, &str)] = &[
+    ("us", "US"), ("usa", "US"), ("u s", "US"), ("u s a", "US"), ("united states of america", "US"), ("america", "US"),
+    ("uk", "GB"), ("great britain", "GB"), ("britain", "GB"), ("england", "GB"), ("scotland", "GB"), ("uae", "AE"),
+    ("czechia", "CZ"), ("the netherlands", "NL"), ("holland", "NL"), ("turkiye", "TR"),
+];
+
+/// Places investors name that aren't in the list above.
+const MORE: &[(&str, &str)] = &[
+    ("KR", "South Korea"), ("KR", "Korea"), ("HK", "Hong Kong"), ("RU", "Russia"), ("CI", "Ivory Coast"), ("CI", "Côte d'Ivoire"),
+    ("CD", "DR Congo"), ("IR", "Iran"), ("PS", "Palestine"), ("XK", "Kosovo"),
+];
+
+const ANYWHERE: &[&str] = &["global", "globally", "worldwide", "international", "internationally", "anywhere", "global focus", "all regions"];
+
+/// Parts of a continent, and groups that cross them.
+const PARTS: &[(&str, &str)] = &[
+    ("east africa|eastern africa", "BI DJ ER ET KE RW SO SS TZ UG"),
+    ("west africa|western africa", "BF BJ CI CV GH GM GN GW LR ML MR NE NG SL SN TG"),
+    ("southern africa", "AO BW LS MG MU MW MZ NA SZ ZA ZM ZW"),
+    ("north africa|northern africa|maghreb", "DZ EG LY MA TN"),
+    ("southeast asia|south east asia|sea|asean", "BN ID KH LA MM MY PH SG TH TL VN"),
+    ("south asia", "AF BD BT IN LK MV NP PK"),
+    ("east asia", "CN HK JP KR MN TW"),
+    ("nordics|nordic|scandinavia|nordic countries", "DK FI IS NO SE"),
+    ("baltics|baltic|baltic states", "EE LT LV"),
+    ("dach|dach region", "AT CH DE"),
+    ("benelux", "BE LU NL"),
+    ("western europe", "AT BE CH DE FR GB IE LI LU MC NL"),
+    ("southern europe", "AD CY ES GR IT MT PT SM VA"),
+    ("eastern europe|central eastern europe|central and eastern europe|central europe|cee", "AL BA BG BY CZ EE HR HU LT LV MD ME MK PL RO RS SI SK UA XK"),
+    ("european union|eu", "AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK"),
+];
+
+fn plain(s: &str) -> String {
+    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A country from how people write it in a list: "USA", "Kenya". Two letters
+/// only when they can't be a US state.
+pub fn place(text: &str) -> Option<(&'static str, &'static str)> {
+    let t = plain(text);
+    if let Some((_, code)) = ALSO.iter().find(|(w, _)| *w == t) {
+        return resolve(code);
+    }
+    if t.len() <= 2 {
+        return None;
+    }
+    resolve(text).or_else(|| MORE.iter().find(|(_, n)| plain(n) == t).copied())
+}
+
+/// Whether a place someone invests in covers a country. None when we don't
+/// know the place ("New York", "Emerging markets").
+pub fn covers(text: &str, code: &str) -> Option<bool> {
+    let t = plain(text);
+    if ANYWHERE.contains(&t.as_str()) {
+        return Some(true);
+    }
+    if let Some((c, _)) = place(text) {
+        return Some(c == code);
+    }
+    let has = |codes: &str| codes.split(' ').any(|c| c == code);
+    let wide = |name: &str| REGIONS.iter().find(|(w, _)| w.trim_matches(['(', ')']).split('|').any(|w| w == name)).map(|(_, c)| *c).unwrap_or("");
+    let any = |names: &[&str]| Some(names.iter().any(|n| has(wide(n))));
+    match t.as_str() {
+        "emea" => return any(&["europe", "middle east", "africa"]),
+        "asia pacific" | "apac" => return any(&["asia", "oceania"]),
+        "americas" | "the americas" => return any(&["north america", "latin america"]),
+        "pan africa" | "pan african" => return any(&["africa"]),
+        "sub saharan africa" => return Some(has(wide("africa")) && !["DZ", "EG", "LY", "MA", "TN"].contains(&code)),
+        _ => {}
+    }
+    if let Some((_, codes)) = PARTS.iter().find(|(w, _)| w.split('|').any(|w| w == t)) {
+        return Some(has(codes));
+    }
+    let codes = wide(&t);
+    (!codes.is_empty()).then(|| has(codes))
+}
+
 /// The continent a country is on, as Fundable names its regions ("africa",
 /// "europe", "asia", "north-america", "south-america", "oceania").
 pub fn continent(code: &str) -> Option<&'static str> {

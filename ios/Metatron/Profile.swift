@@ -131,6 +131,7 @@ struct FounderProfileView: View {
             Fact("Website", s?.website)
             if [s?.stage, s?.sector, s?.country, s?.website].allSatisfy({ $0.filled == nil }) { Text("Stage, sector, country and website.").foregroundStyle(Color.muted) }
         }
+        OwnChecksCard(website: s?.website, seenBy: "Investors")
         Text("Pitch").font(.serif(27)).padding(.top, 6)
         Text("\(Pitch.sections.count - book.missing.count) of \(Pitch.sections.count) sections ready").font(.ui(14)).foregroundStyle(Color.muted)
         ForEach(Pitch.sections, id: \.key) { section($0.key, $0.label) }
@@ -218,12 +219,14 @@ struct InvestorProfileView: View {
         ProfileHeader(name: p?.firmName.filled ?? session.me?.name, line: session.me?.name.contains("@") == true ? nil : session.me?.name, website: p?.website) { editing = .firm }
         PartCard(title: "Thesis") { editing = .thesis } content: { text(p?.investmentThesis, "Add your thesis so Kevin can match you.") }
         PartCard(title: "What you invest in") { editing = .focus } content: {
-            if (p?.stages ?? []).isEmpty, (p?.sectors ?? []).isEmpty, p?.ticketSizeMin == nil, p?.ticketSizeMax == nil { Text("Add your stages, sectors and cheque size.").foregroundStyle(Color.muted) }
+            if (p?.stages ?? []).isEmpty, (p?.sectors ?? []).isEmpty, (p?.geographies ?? []).isEmpty, p?.ticketSizeMin == nil, p?.ticketSizeMax == nil { Text("Add your stages, sectors, regions and cheque size.").foregroundStyle(Color.muted) }
             Fact("Stages", (p?.stages ?? []).map(\.stageName).joined(separator: ", "))
             Fact("Sectors", (p?.sectors ?? []).map(\.sectorName).joined(separator: ", "))
+            Fact("Where you invest", (p?.geographies ?? []).joined(separator: ", "))
             Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
             Fact("Based in", p?.country.filled?.placeName)
         }
+        OwnChecksCard(website: p?.website, seenBy: "Founders")
         PartCard(title: "About you") { editing = .about } content: { text(p?.bio, "Add a few lines about you.") }
         PartCard(title: "Investment team") { editing = .firmTeam } content: {
             let team = (p?.teamMembers ?? []).filter { $0.name.filled != nil }
@@ -423,6 +426,7 @@ struct InvestorEditor: View {
                 case .firmTeam: $0.teamMembers = people
                 case .focus:
                     $0.stages = new.stages; $0.sectors = new.sectors; $0.country = new.country.filled
+                    $0.geographies = new.geographies ?? []
                     $0.ticketSizeMin = new.ticketSizeMin; $0.ticketSizeMax = new.ticketSizeMax
                 default:
                     $0.firmName = new.firmName.filled; $0.website = new.website.filled
@@ -452,6 +456,7 @@ struct InvestorEditor: View {
         case .focus:
             Choices(label: "Stages", options: Options.stages, chosen: Binding { p.stages ?? [] } set: { p.stages = $0 })
             Choices(label: "Sectors", options: Options.sectors, chosen: Binding { p.sectors ?? [] } set: { p.sectors = $0 })
+            PlacesField(label: "Where do you invest?", chosen: Binding { p.geographies ?? [] } set: { p.geographies = $0 })
             MoneyField(label: "Cheque from (USD)", amount: $p.ticketSizeMin)
             MoneyField(label: "Cheque up to (USD)", amount: $p.ticketSizeMax)
             if !chequeOK { Text("The first amount should be the smaller one.").font(.ui(14)).foregroundStyle(Color.danger) }

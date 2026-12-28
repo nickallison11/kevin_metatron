@@ -12,6 +12,7 @@ import { btn, btnPrimary, card, eyebrow } from "@/components/startup/dashboardSt
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 import GetStartedChecklist, { showGetStarted } from "@/components/onboarding/GetStartedChecklist";
 import { FirmClaimCard } from "@/components/dashboard/FirmClaimCard";
+import { CriteriaChip, type Criteria } from "@/components/match/Criteria";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { MeResponse } from "@/lib/me";
@@ -37,6 +38,7 @@ type Match = {
   first_matched_at?: string | null;
   logo_url?: string | null;
   investor_score?: InvestorScore | null;
+  criteria?: Criteria | null;
 };
 type Request = {
   id: string;
@@ -277,7 +279,7 @@ export default function StartupDashboardPage() {
                         </span>
                       </div>
                     </div>
-                    <span className="shrink-0 rounded-lg bg-[var(--good-bg)] px-2.5 py-1 font-mono text-xs text-[var(--good)]">{m.score}%</span>
+                    <CriteriaChip criteria={m.criteria} />
                   </div>
                 );
               })

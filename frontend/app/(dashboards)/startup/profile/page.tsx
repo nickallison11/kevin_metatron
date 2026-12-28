@@ -12,6 +12,7 @@ import WebsiteFill from "@/components/profile/WebsiteFill";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import { OwnChecks } from "@/components/profile/OwnChecks";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
@@ -583,6 +584,7 @@ export default function StartupProfilePage() {
 
         {extras && <AngelBoostCard token={token} extras={extras} onChange={setExtras} />}
         <LinkedInFacts token={token} companyName={profile?.company_name} />
+        <OwnChecks token={token} website={profile?.website} seenBy="Investors" />
 
         {/* 3. Company — summary; Edit opens the fields */}
         {editing === "company" ? (

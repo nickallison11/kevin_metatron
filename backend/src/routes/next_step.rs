@@ -68,8 +68,8 @@ struct Facts {
     pitch_done: usize,
     /// Someone they were introduced to, with no outcome told yet.
     met: Option<String>,
-    /// Best match without an intro request: id, name, fit.
-    pick: Option<(Uuid, String, i32)>,
+    /// Best match without an intro request: id, name, criteria met.
+    pick: Option<(Uuid, String, Option<String>)>,
     /// Lowest part of the Angel Score, when it's worth working on.
     weak: Option<(&'static str, i32)>,
     waiting: usize,
@@ -135,9 +135,9 @@ fn choose(f: Facts) -> NextStep {
     if let Some(name) = f.met {
         return step("outcome", format!("How did it go with {name}?"), Some("Kevin uses it to pick better matches."), to("kevin", Some(format!("My intro with {name}: ")), "Tell Kevin"));
     }
-    if let Some((id, name, fit)) = f.pick {
+    if let Some((id, name, criteria)) = f.pick {
         let title = if f.founder { format!("Ask for an intro to {name}") } else { format!("Meet {name}") };
-        return step("intro", title, Some(&format!("{fit}% fit")), to("match", Some(id.to_string()), "See match"));
+        return step("intro", title, criteria.as_deref(), to("match", Some(id.to_string()), "See match"));
     }
     if let Some((part, score)) = f.weak {
         let (key, title) = match part {
@@ -287,7 +287,7 @@ async fn investor_missing(state: &AppState, id: Uuid) -> Result<Vec<Part>, (Stat
 
 /// The best match they can still ask to meet. Leaves out weak ones, and
 /// people Kevin isn't writing to at the moment.
-async fn best_pick(state: &AppState, picks: &[kevin_matches::KevinMatch]) -> Result<Option<(Uuid, String, i32)>, (StatusCode, String)> {
+async fn best_pick(state: &AppState, picks: &[kevin_matches::KevinMatch]) -> Result<Option<(Uuid, String, Option<String>)>, (StatusCode, String)> {
     let open = picks.iter().filter(|p| p.intro_requested_at.is_none() && p.score >= OUTSIDE_STARTUP_MIN_FIT);
     for p in open.take(10) {
         let named = |n: &Option<String>| n.clone().filter(|n| !n.trim().is_empty());
@@ -305,7 +305,7 @@ async fn best_pick(state: &AppState, picks: &[kevin_matches::KevinMatch]) -> Res
                 continue;
             }
         }
-        return Ok(Some((p.id, name, p.score)));
+        return Ok(Some((p.id, name, p.criteria.as_ref().map(|c| c.text.clone()))));
     }
     Ok(None)
 }
@@ -327,7 +327,7 @@ mod tests {
         let id = Uuid::nil();
         let mut f = Facts {
             request: Some((id, None)), deck: Deck::None, missing: vec![part()], pitch_done: 6, met: Some("Acme".into()),
-            pick: Some((id, "Beta".into(), 90)), weak: Some(("traction", 9)), waiting: 2, has_matches: true, ..founder()
+            pick: Some((id, "Beta".into(), Some("You meet 3 of their 4 criteria".into()))), weak: Some(("traction", 9)), waiting: 2, has_matches: true, ..founder()
         };
         let clone = |f: &Facts| Facts {
             founder: f.founder, request: f.request.clone(), deck: f.deck, missing: f.missing.iter().map(|_| part()).collect(), pitch_done: f.pitch_done,
@@ -366,7 +366,7 @@ mod tests {
     fn investor_words() {
         let f = Facts { founder: false, deck: Deck::None, waiting: 1, ..founder() };
         assert_eq!(choose(f).title, "Waiting to hear from 1 founder");
-        let f = Facts { founder: false, deck: Deck::None, pick: Some((Uuid::nil(), "Beta".into(), 90)), ..founder() };
+        let f = Facts { founder: false, deck: Deck::None, pick: Some((Uuid::nil(), "Beta".into(), None)), ..founder() };
         assert_eq!(choose(f).title, "Meet Beta");
     }
 

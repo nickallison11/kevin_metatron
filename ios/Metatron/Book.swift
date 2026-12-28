@@ -29,6 +29,8 @@ struct Pitch: Decodable {
 struct InvestorProfile: Codable {
     var firmName, investmentThesis, bio, country, website, linkedinUrl, passMessageTemplate: String?
     var sectors, stages: [String]?
+    /// Where they invest: regions and countries by name.
+    var geographies: [String]?
     var ticketSizeMin, ticketSizeMax: Int?
     var isAccredited: Bool?
     var teamMembers: [Member]?

@@ -1951,8 +1951,11 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         .unwrap_or_else(|| "Unnamed match".to_string());
                     let mut s = match status {
                         Some(status) => format!("Intro already asked for: {name}\n  Match ID: {}\n  Intro: {status}", m.id),
-                        None => format!("Match: {name} ({}% fit)\n  Match ID: {}", m.score, m.id),
+                        None => format!("Match: {name}\n  Match ID: {}", m.id),
                     };
+                    if let Some(c) = &m.criteria {
+                        s.push_str(&format!("\n  Criteria: {}", c.for_kevin()));
+                    }
                     if let Some(v) = m.one_liner {
                         s.push_str(&format!("\n  One-liner: {v}"));
                     }
@@ -1985,7 +1988,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         if !top.is_empty() {
             let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with a few words on why it fits them and its Match page link; list more only if they ask for more. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with how many criteria it meets (from its Criteria line, like: you meet 3 of their 4 criteria; never a fit percentage), a few words on why it fits them and its Match page link; list more only if they ask for more. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -2393,7 +2396,10 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         return format!("'{key}' isn't one of the user's matches.");
     };
     let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into());
-    let mut s = format!("Name: {name}\nMatch ID: {}\nFit: {}%", m.id, m.score);
+    let mut s = format!("Name: {name}\nMatch ID: {}", m.id);
+    if let Some(c) = &m.criteria {
+        s.push_str(&format!("\nCriteria: {}", c.for_kevin()));
+    }
     s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
     for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why it's a fit", &m.reasoning), ("Deck", &m.deck_url)] {
         if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {

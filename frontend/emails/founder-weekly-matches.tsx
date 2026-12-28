@@ -16,7 +16,8 @@ import * as React from "react";
 export interface MatchCard {
   id: string;
   firm_name: string | null;
-  fit_score: number;
+  /** "You meet 3 of their 4 criteria"; empty when they gave none. */
+  criteria?: string | null;
   reason: string | null;
   deep_link: string;
   /** Shown in an earlier digest. */
@@ -45,7 +46,7 @@ export default function FounderWeeklyMatches({
   const matchCard = (m: MatchCard) => (
     <Section key={m.id} style={card}>
       <Text style={firmName}>{m.firm_name || "Investor"}</Text>
-      <Text style={scoreText}>{m.fit_score}% fit</Text>
+      {m.criteria && <Text style={scoreText}>{m.criteria}</Text>}
       {m.reason && <Text style={blurbText}>{m.reason}</Text>}
       <Link href={`${platformUrl}${m.deep_link}`} style={matchButton}>
         View match

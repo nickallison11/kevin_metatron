@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, isValidElement, useEffect, useMemo, useState, type ReactNode } from "react";
 import { API_BASE, authHeaders } from "@/lib/api";
 import { LogoTile } from "@/components/LogoTile";
+import { CriteriaChip, type Criteria } from "@/components/match/Criteria";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import MetatronLoader from "@/components/MetatronLoader";
@@ -87,7 +88,7 @@ function FilterToggle({ label, on, onClick }: { label: string; on: boolean; onCl
 }
 
 type View = "cards" | "list" | "feed" | "fit";
-type Match = { id: string; matched_user_id: string | null; score: number; reasoning: string | null };
+type Match = { id: string; matched_user_id: string | null; score: number; reasoning: string | null; criteria?: Criteria | null };
 
 /** How Browse keys a match: the other account, or the match itself when they have none. */
 export const matchKey = (m: { id: string; matched_user_id: string | null }) => m.matched_user_id ?? `match:${m.id}`;
@@ -104,18 +105,6 @@ const GROUPS: { title: string; min: number; max: number; tone: string }[] = [
   { title: "Worth a look", min: 40, max: 80, tone: "text-[var(--star)]" },
   { title: "Outside your fit", min: 0, max: 40, tone: "text-[var(--text-muted)]" },
 ];
-
-function FitBadge({ fit, big }: { fit?: number; big?: boolean }) {
-  if (fit == null) return null;
-  const good = fit >= 80;
-  return (
-    <span
-      className={`shrink-0 rounded-lg font-mono ${big ? "px-2.5 py-1.5 text-sm" : "px-2 py-1 text-xs"} ${good ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--overlay-6)] text-[var(--text-muted)]"}`}
-    >
-      {fit}%
-    </span>
-  );
-}
 
 function Name({ item, className }: { item: BrowseItem; className: string }) {
   const name = item.onOpen ? (
@@ -299,7 +288,7 @@ export function BrowseViews({
           W(
             <article
               key={it.id}
-              className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-[var(--border)] px-5 py-3.5 last:border-b-0 md:grid-cols-[44px_minmax(0,1fr)_150px_60px_auto] lg:grid-cols-[44px_minmax(0,1fr)_minmax(0,200px)_150px_60px_auto]"
+              className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-[var(--border)] px-5 py-3.5 last:border-b-0 md:grid-cols-[44px_minmax(0,1fr)_150px_124px_auto] lg:grid-cols-[44px_minmax(0,1fr)_minmax(0,200px)_150px_124px_auto]"
             >
               <LogoTile name={it.name} url={it.logoUrl} size={44} />
               <div className="flex min-w-0 flex-col gap-0.5">
@@ -312,7 +301,7 @@ export function BrowseViews({
               <span className="hidden truncate text-[13px] text-[var(--text-muted)] lg:block">{it.chips.slice(0, 3).join(", ")}</span>
               <span className="hidden font-mono text-xs text-[var(--accent-fg)] md:block">{it.score}</span>
               <span className="hidden text-center md:block">
-                <FitBadge fit={fitOf(it)} />
+                <CriteriaChip criteria={matches[it.id]?.criteria} />
               </span>
               <div className="flex justify-end gap-2">{actions?.(it)}</div>
             </article>,
@@ -333,7 +322,7 @@ export function BrowseViews({
                   <Name item={it} className="text-lg font-semibold text-[var(--text)]" />
                   <span className="text-[13px] text-[var(--text-muted)]">{[it.place, ...it.chips.slice(0, 3)].filter(Boolean).join(" · ")}</span>
                 </div>
-                <FitBadge fit={fitOf(it)} big />
+                <CriteriaChip criteria={matches[it.id]?.criteria} big />
               </div>
               {it.text && <p className="text-[15px] leading-relaxed text-[var(--text)]">{it.text}</p>}
               {matches[it.id]?.reasoning && (
@@ -366,7 +355,6 @@ export function BrowseViews({
             <div className="flex items-baseline gap-2.5">
               <h2 className="text-lg font-semibold">{g.title}</h2>
               <span className={`font-mono text-xs ${g.tone}`}>
-                {g.title === "Not matched yet" ? "" : g.min === 80 ? "80%+ · " : g.min === 40 ? "40–79% · " : "under 40% · "}
                 {g.rows.length}
               </span>
             </div>
@@ -382,7 +370,7 @@ export function BrowseViews({
                         <Name item={it} className="truncate font-serif text-[19px] font-normal leading-tight text-[var(--text)]" />
                         <span className="truncate text-xs text-[var(--text-muted)]">{[it.place, it.chips[0], it.score].filter(Boolean).join(" · ")}</span>
                       </div>
-                      <FitBadge fit={fitOf(it)} />
+                      <CriteriaChip criteria={matches[it.id]?.criteria} />
                     </div>,
                     n++,
                   ),
@@ -405,7 +393,7 @@ export function BrowseViews({
                   <Name item={it} className="truncate font-serif text-[21px] font-normal leading-tight text-[var(--text)]" />
                   {it.place && <span className="text-[13px] text-[var(--text-muted)]">{it.place}</span>}
                 </div>
-                <FitBadge fit={fitOf(it)} big />
+                <CriteriaChip criteria={matches[it.id]?.criteria} big />
               </div>
               <p className="line-clamp-3 text-sm leading-relaxed text-[var(--text-muted)]">{it.text || "No description yet."}</p>
               {it.chips.length > 0 && (

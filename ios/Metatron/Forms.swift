@@ -4,6 +4,7 @@ import SwiftUI
 enum Options {
     static let stages = ["idea", "pre-seed", "seed", "series-a", "series-b", "series-c", "growth", "profitable"]
     static let sectors = ["Fintech", "SaaS", "Healthcare", "Climate", "AI", "Consumer", "Enterprise", "Developer tools", "Crypto", "Hardware", "Other"]
+    static let regions = ["Global", "Africa", "Asia", "Europe", "Latin America", "Middle East", "North America", "Oceania"]
     /// Words other sources use for the same sector.
     private static let words = ["Fintech": ["fintech", "financial", "payments", "insurtech"], "SaaS": ["saas", "software"],
         "Healthcare": ["health", "healthcare", "healthtech", "medtech", "medical", "biotech"], "Climate": ["climate", "cleantech", "energy", "sustainability"],
@@ -111,6 +112,20 @@ struct LongField: View {
             TextEditor(text: $text).font(.ui(16)).scrollContentBackground(.hidden).frame(minHeight: height).padding(10)
                 .background(Color.card, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
                 .accessibilityLabel(label)
+        }
+    }
+}
+
+/// Regions to switch on and off, and countries to add.
+struct PlacesField: View {
+    let label: String
+    @Binding var chosen: [String]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Choices(label: label, options: Options.regions, chosen: $chosen)
+            Menu {
+                ForEach(Options.countries, id: \.code) { c in Button(c.name) { if !chosen.contains(c.name) { chosen.append(c.name) } } }
+            } label: { Text("Add a country") }.buttonStyle(Pill(primary: false))
         }
     }
 }

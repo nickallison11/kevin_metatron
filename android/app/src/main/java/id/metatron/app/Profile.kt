@@ -162,6 +162,7 @@ private fun FounderProfile(book: Book) {
         Fact("Website", s?.website)
         if (listOf(s?.stage, s?.sector, s?.country, s?.website).all { it.filled == null }) Muted("Stage, sector, country and website.", size = 15)
     }
+    OwnChecksCard(book, s?.website, "Investors")
     Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp)) {
         Text("Pitch", style = serif(27))
         Muted("${Pitch.sections.size - book.missing.size} of ${Pitch.sections.size} sections ready")
@@ -220,12 +221,14 @@ private fun InvestorProfileView(me: Me, book: Book) {
     Header(book, p?.firmName.filled ?: me.name, me.name.takeIf { "@" !in it && p?.firmName.filled != null }, p?.website) { edit(Part.Firm) }
     PartCard("Thesis", { edit(Part.Thesis) }) { TextOr(p?.investmentThesis, "Add your thesis so Kevin can match you.") }
     PartCard("What you invest in", { edit(Part.Focus) }) {
-        if (p?.stages.isNullOrEmpty() && p?.sectors.isNullOrEmpty() && p?.ticketSizeMin == null && p?.ticketSizeMax == null) Muted("Add your stages, sectors and cheque size.", size = 15)
+        if (p?.stages.isNullOrEmpty() && p?.sectors.isNullOrEmpty() && p?.geographies.isNullOrEmpty() && p?.ticketSizeMin == null && p?.ticketSizeMax == null) Muted("Add your stages, sectors, regions and cheque size.", size = 15)
         Fact("Stages", p?.stages.orEmpty().joinToString { it.stageName })
         Fact("Sectors", p?.sectors.orEmpty().joinToString { it.sectorName })
+        Fact("Where you invest", p?.geographies.orEmpty().joinToString())
         Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
         Fact("Based in", p?.country.filled?.placeName)
     }
+    OwnChecksCard(book, p?.website, "Founders")
     PartCard("About you", { edit(Part.About) }) { TextOr(p?.bio, "Add a few lines about you.") }
     PartCard("Investment team", { edit(Part.FirmTeam) }) {
         val team = p?.teamMembers.orEmpty().filter { it.name.filled != null }
@@ -387,17 +390,19 @@ private fun FocusEditor(book: Book) {
     val p = book.investor
     var stages by rememberSaveable { mutableStateOf(p?.stages.orEmpty()) }
     var sectors by rememberSaveable { mutableStateOf(p?.sectors.orEmpty()) }
+    var places by rememberSaveable { mutableStateOf(p?.geographies.orEmpty()) }
     var country by rememberSaveable { mutableStateOf(p?.country.orEmpty()) }
     val from = rememberText(p?.ticketSizeMin?.toString()); val to = rememberText(p?.ticketSizeMax?.toString())
     val min = from.typed.toLongOrNull(); val max = to.typed.toLongOrNull()
     val fine = min == null || max == null || min <= max
-    EditPage(book.nav, "What you invest in", listOf(stages, sectors, country, min, max), ready = fine, save = {
+    EditPage(book.nav, "What you invest in", listOf(stages, sectors, places, country, min, max), ready = fine, save = {
         book.save(mapOf(
-            "stages" to value(stages), "sectors" to value(sectors), "country" to value(country), "ticket_size_min" to JsonPrimitive(min), "ticket_size_max" to JsonPrimitive(max),
+            "stages" to value(stages), "sectors" to value(sectors), "geographies" to value(places), "country" to value(country), "ticket_size_min" to JsonPrimitive(min), "ticket_size_max" to JsonPrimitive(max),
         ))
     }) {
         Choices("Stages", Options.stages, stages) { stages = it }
         Choices("Sectors", Options.sectors, sectors) { sectors = it }
+        PlacesField("Where do you invest?", places) { places = it }
         MoneyField("Cheque from (USD)", from)
         MoneyField("Cheque up to (USD)", to)
         if (!fine) Bad("The first amount should be the smaller one.")

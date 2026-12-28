@@ -314,7 +314,7 @@ struct ListingRow: View {
                 Text(listing.status?.text ?? (listing.chips.prefix(2) + [listing.place].compactMap { $0 }).joined(separator: " · ")).font(.ui(13)).foregroundStyle(listing.status?.color ?? .muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if let f = listing.fit { Text("\(f)%").font(.mono(14)).foregroundStyle(Pick.color(f)) }
+            if let c = listing.pick?.criteria { Text(c.short).font(.mono(14)).foregroundStyle(c.color).accessibilityLabel(c.text) }
         }.contentShape(.rect).accessibilityElement(children: .combine)
     }
 }
@@ -331,7 +331,7 @@ struct ListingCard: View {
                     if !line.isEmpty { Text(line).font(.ui(13)).foregroundStyle(Color.muted).lineLimit(2).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 0)
-                if let f = listing.fit { Chip("\(f)% fit", color: Pick.color(f)).fixedSize() }
+                if let c = listing.pick?.criteria { Chip(c.short, color: c.color).fixedSize().accessibilityLabel(c.text) }
             }
             if let b = listing.blurb { Text(b).multilineTextAlignment(.leading).lineLimit(4) }
             Flow {
@@ -358,7 +358,7 @@ struct MatchCard: View {
             }
         } else if let p = book.picks?.first(where: { $0.matchedUserId == user }) {
             Card(fill: .feature) {
-                HStack { Eyebrow("Why it fits you", color: .steel); Spacer(); Chip("\(p.score)% fit", color: Pick.color(p.score)) }
+                Eyebrow(p.criteria?.text ?? "Why it fits you", color: .steel)
                 if let why = p.reasoning.filled { Text(why).fixedSize(horizontal: false, vertical: true) }
                 let open = p.introRequestedAt == nil
                 Button(open ? "Introduce us" : p.introAcceptedAt != nil ? "Connected" : p.introPassedAt != nil ? "Declined" : "Intro requested") { book.opened = OpenMatch(p.id) }.buttonStyle(Pill(primary: open, wide: true))

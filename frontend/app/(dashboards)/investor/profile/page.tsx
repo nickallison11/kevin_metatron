@@ -7,9 +7,11 @@ import type { MeResponse } from "@/lib/me";
 import { COUNTRIES } from "@/lib/countries";
 import { STAGES } from "@/lib/stages";
 import { SECTOR_OPTIONS } from "@/lib/sectorOptions";
+import { REGIONS } from "@/lib/places";
 import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
+import { OwnChecks } from "@/components/profile/OwnChecks";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
@@ -27,6 +29,8 @@ type InvestorProfile = {
   ticket_size_min?: number | null;
   ticket_size_max?: number | null;
   country?: string | null;
+  /** Where they invest: regions and countries by name. */
+  geographies?: string[] | null;
   is_accredited?: boolean;
   pass_message_template?: string | null;
   website?: string | null;
@@ -145,7 +149,7 @@ export default function InvestorProfilePage() {
     setEditing(edit);
   }, [loading]);
 
-  function toggle(key: "sectors" | "stages", v: string) {
+  function toggle(key: "sectors" | "stages" | "geographies", v: string) {
     setP((prev) => {
       const cur = prev[key] ?? [];
       return { ...prev, [key]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] };
@@ -198,6 +202,7 @@ export default function InvestorProfilePage() {
           ticket_size_min: p.ticket_size_min ?? null,
           ticket_size_max: p.ticket_size_max ?? null,
           country: p.country ?? null,
+          geographies: p.geographies ?? null,
           is_accredited: p.is_accredited ?? false,
           pass_message_template: p.pass_message_template ?? null,
           website: p.website?.trim() || null,
@@ -371,6 +376,7 @@ export default function InvestorProfilePage() {
                 <Missing onClick={() => start("thesis")}>Add your thesis</Missing>
               )}
             </ProfileSection>
+            <OwnChecks token={token} website={saved.website} seenBy="Founders" />
             <ProfileSection id="sec-bio" title="About you" editing={editing === "bio"} onEdit={() => start("bio")}>
               {editing === "bio" ? (
                 <>
@@ -531,6 +537,29 @@ export default function InvestorProfilePage() {
                       ))}
                     </div>
                   </fieldset>
+                  <fieldset className="flex flex-col gap-2">
+                    <legend className="mb-2 text-[13px] font-semibold">Where do you invest?</legend>
+                    <div className="flex flex-wrap gap-2">
+                      {[...REGIONS, ...(p.geographies ?? []).filter((g) => !(REGIONS as readonly string[]).includes(g))].map((g) => (
+                        <Chip key={g} on={(p.geographies ?? []).includes(g)} onClick={() => toggle("geographies", g)}>
+                          {g}
+                        </Chip>
+                      ))}
+                    </div>
+                    <select
+                      aria-label="Add a country you invest in"
+                      className={`${input} mt-1`}
+                      value=""
+                      onChange={(e) => e.target.value && !(p.geographies ?? []).includes(e.target.value) && toggle("geographies", e.target.value)}
+                    >
+                      <option value="">Add a country…</option>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </fieldset>
                   <div className="grid gap-4">
                     <Field label="Cheque from (USD)">
                       <input className={input} type="number" min={0} value={p.ticket_size_min ?? ""} onChange={(e) => setP((x) => ({ ...x, ticket_size_min: e.target.value ? Number(e.target.value) : null }))} />
@@ -570,6 +599,17 @@ export default function InvestorProfilePage() {
                     {(saved.sectors ?? []).length ? (
                       <div className="flex flex-wrap gap-1.5">
                         {(saved.sectors ?? []).map((x) => (
+                          <Pill key={x}>{x}</Pill>
+                        ))}
+                      </div>
+                    ) : (
+                      <Missing onClick={() => start("focus")} />
+                    )}
+                  </Row>
+                  <Row stacked label="Where you invest">
+                    {(saved.geographies ?? []).length ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(saved.geographies ?? []).map((x) => (
                           <Pill key={x}>{x}</Pill>
                         ))}
                       </div>

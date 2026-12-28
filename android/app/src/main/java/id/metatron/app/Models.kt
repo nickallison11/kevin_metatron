@@ -18,7 +18,7 @@ data class Pick(
     val country: String? = null, val logoUrl: String? = null,
     val generatedAt: Instant, val firstMatchedAt: Instant? = null, val introRequestedAt: Instant? = null,
     val introAcceptedAt: Instant? = null, val introPassedAt: Instant? = null,
-    val angelScore: Int? = null, val investorScore: InvestorScore? = null,
+    val angelScore: Int? = null, val investorScore: InvestorScore? = null, val criteria: Criteria? = null,
 ) {
     val name get() = firmName.filled ?: companyName.filled ?: "Match"
     val isNew get() = (firstMatchedAt ?: generatedAt) > daysAgo(7)
@@ -32,7 +32,7 @@ data class IntroRequest(
     val firmName: String? = null, val companyName: String? = null, val oneLiner: String? = null, val stage: String? = null,
     val sector: String? = null, val country: String? = null, val logoUrl: String? = null, val angelScore: Int? = null,
     val introRequestedAt: Instant, val introAcceptedAt: Instant? = null, val introPassedAt: Instant? = null,
-    val ownContact: Boolean,
+    val ownContact: Boolean, val criteria: Criteria? = null,
 ) {
     val name get() = companyName.filled ?: firmName.filled
 }
@@ -82,7 +82,8 @@ private val reasons = mapOf(
 data class MatchPage(
     /** The match's own ID: the page may have been opened by a short link. */
     val id: String? = null,
-    val card: Card, val side: String, val status: String, val score: Int? = null, val ownContact: Boolean,
+    val card: Card, val side: String, val status: String, val ownContact: Boolean,
+    val criteria: Criteria? = null, val checks: Checks? = null,
     val why: String? = null, val deckUrl: String? = null, val otherUserId: String? = null,
     val actions: List<String>, val contact: Contact? = null,
 ) {
@@ -91,7 +92,7 @@ data class MatchPage(
         val kind: String, val name: String, val person: String? = null, val headline: String? = null, val location: String? = null,
         val logoUrl: String? = null, val website: String? = null, val linkedinUrl: String? = null,
         val personHeadline: String? = null, val personPhoto: String? = null,
-        val tags: List<String>, val details: List<String>, val career: List<String>, val score: Int? = null, val facts: List<List<String>>,
+        val tags: List<String>, val details: List<String>, val career: List<String>, val facts: List<List<String>>,
     )
     @Serializable data class Contact(val email: String, val phone: String? = null)
 }
@@ -146,7 +147,9 @@ data class Pitch(
 @Serializable
 data class InvestorProfile(
     val firmName: String? = null, val investmentThesis: String? = null, val bio: String? = null, val country: String? = null,
-    val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
+    val sectors: List<String>? = null, val stages: List<String>? = null,
+    /** Where they invest: regions and countries by name. */
+    val geographies: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
     val website: String? = null, val linkedinUrl: String? = null, val passMessageTemplate: String? = null, val isAccredited: Boolean? = null,
     val teamMembers: List<Member>? = null,
     /** Worked out by the server. */

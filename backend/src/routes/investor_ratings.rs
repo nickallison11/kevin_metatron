@@ -96,8 +96,10 @@ pub struct InvestorDetail {
     pub reviews: Vec<InvestorReview>,
     /// The viewer is a founder who has connected with this investor.
     pub can_review: bool,
-    /// Kevin's fit score for this founder, when they're matched.
+    /// Kevin's score for this founder, when they're matched (older apps).
     pub fit_score: Option<i32>,
+    /// Which of the investor's criteria this founder meets, when matched.
+    pub criteria: Option<crate::criteria::View>,
     /// The viewer already asked this investor for an intro.
     pub intro_requested: bool,
     /// Profile completeness; breakdown only for Basic/Pro viewers (and the investor).
@@ -181,8 +183,9 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
     let is_founder = viewer_role.eq_ignore_ascii_case("STARTUP");
     let can_review = is_founder && has_connected(state, viewer, investor_id).await;
 
-    let fit_score: Option<i32> = if is_founder {
-        sqlx::query_scalar("SELECT score FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND match_type <> 'own_contact' ORDER BY generated_at DESC LIMIT 1")
+    #[allow(clippy::type_complexity)]
+    let matched: Option<(i32, Option<sqlx::types::Json<Vec<crate::criteria::Criterion>>>)> = if is_founder {
+        sqlx::query_as("SELECT score, criteria FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND match_type <> 'own_contact' ORDER BY generated_at DESC LIMIT 1")
             .bind(viewer)
             .bind(investor_id)
             .fetch_optional(&state.db)
@@ -227,7 +230,8 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
         summary,
         reviews,
         can_review,
-        fit_score,
+        fit_score: matched.as_ref().map(|m| m.0),
+        criteria: matched.as_ref().and_then(|m| crate::criteria::view(m.1.as_ref().map(|c| c.0.as_slice()), false)),
         intro_requested,
         investor_score,
         linkedin,

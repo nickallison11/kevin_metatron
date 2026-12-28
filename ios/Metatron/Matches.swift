@@ -13,6 +13,7 @@ struct Pick: Decodable, Identifiable, Equatable {
     let firstMatchedAt, introRequestedAt, introAcceptedAt, introPassedAt: Date?
     let angelScore: Int?
     let investorScore: Score?
+    let criteria: Criteria?
     struct Score: Decodable, Equatable { let score: Int }
     var name: String { firmName.filled ?? companyName.filled ?? "Match" }
     var isNew: Bool { (firstMatchedAt ?? generatedAt) > .now.addingTimeInterval(-7 * 86400) }
@@ -27,6 +28,7 @@ struct IntroRequest: Decodable, Identifiable, Equatable {
     let introRequestedAt: Date
     let introAcceptedAt, introPassedAt: Date?
     let ownContact: Bool
+    let criteria: Criteria?
     var name: String? { companyName.filled ?? firmName.filled }
 }
 
@@ -72,14 +74,14 @@ struct MatchPage: Decodable {
         let kind, name: String
         let person, headline, location, logoUrl, website, linkedinUrl, personHeadline, personPhoto: String?
         let tags, details, career: [String]
-        let score: Int?
         let facts: [[String]]
     }
     struct Contact: Decodable { let email: String; let phone: String? }
     let card: Card
     let side, status: String
-    let score: Int?
     let ownContact: Bool
+    let criteria: Criteria?
+    let checks: Checks?
     let why, deckUrl: String?
     let otherUserId: UUID?
     let actions: [String]
@@ -199,20 +201,16 @@ struct MatchSheet: View {
                 Tile(name: p.card.name, size: 60, url: p.card.logoUrl)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(p.card.name).font(.serif(30)).fixedSize(horizontal: false, vertical: true)
-                    let meta = (p.card.tags + [p.card.location.filled?.placeName].compactMap { $0 }).joined(separator: " · ")
+                    // The criteria already name the sector, stage and place.
+                    let meta = p.criteria != nil ? "" : (p.card.tags + [p.card.location.filled?.placeName].compactMap { $0 }).joined(separator: " · ")
                     if !meta.isEmpty { Text(meta).font(.ui(14)).foregroundStyle(Color.muted).lineLimit(3) }
                 }
             }
-            if p.score != nil || p.card.score != nil {
-                HStack(spacing: 10) {
-                    if let s = p.score { figure("\(s)%", "fit", Pick.color(s)) }
-                    if let s = p.card.score { figure("\(s)", p.card.kind == "startup" ? "Angel Score" : "Investor Score", .brandText) }
-                }
-            }
             if let h = p.card.headline.filled { Text(h).font(.ui(17)).fixedSize(horizontal: false, vertical: true) }
-            if let why = p.why.filled {
+            if let c = p.criteria { CriteriaBox(criteria: c) }
+            if p.ownContact, let why = p.why.filled {
                 Card(fill: .feature) {
-                    Eyebrow(!p.ownContact ? "Why it fits you" : p.side == "owner" ? "Your message" : "Their message", color: .steel)
+                    Eyebrow(p.side == "owner" ? "Your message" : "Their message", color: .steel)
                     Text(why).font(.ui(16)).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -223,9 +221,14 @@ struct MatchSheet: View {
                     if let phone = c.phone, let u = URL(string: "tel:\(phone.filter { $0 == "+" || $0.isNumber })") { Link(phone, destination: u).frame(minHeight: 32) }
                 }.font(.ui(16, "Medium"))
             }
+            if p.criteria == nil { facts(p.card) }
+            if let c = p.checks {
+                if c.checked.isEmpty { Text("Kevin hasn't confirmed anything about \(p.card.name) yet.").foregroundStyle(Color.muted) }
+                CheckLists(checked: c.checked, says: c.says, saysLabel: c.saysLabel, notFound: c.notFound, at: c.checkedAt).padding(.vertical, 4)
+            }
             links(p)
-            facts(p.card)
             person(p.card)
+            if p.card.kind == "startup", !p.ownContact { Text("Not investment advice").font(.ui(13)).foregroundStyle(Color.muted) }
         }
         .safeAreaInset(edge: .bottom) { bottom(p) }
         .confirmationDialog("What was missing?", isPresented: $asking, titleVisibility: .visible) {
@@ -233,12 +236,6 @@ struct MatchSheet: View {
             ForEach(Self.reasons, id: \.self) { r in Button(r) { act(action, r) } }
             Button(action == "pass" ? "Just pass" : "Just decline") { act(action) }
         }
-    }
-
-    private func figure(_ value: String, _ label: String, _ color: Color) -> some View {
-        VStack(spacing: 2) { Text(value).font(.mono(24)).foregroundStyle(color); Text(label).font(.ui(12)).foregroundStyle(Color.muted) }
-            .frame(maxWidth: .infinity).padding(.vertical, 12).background(color.opacity(0.13), in: .rect(cornerRadius: 12))
-            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func facts(_ c: MatchPage.Card) -> some View {
@@ -351,13 +348,12 @@ struct MatchRow: View {
                 Text(pick.introRequestedAt != nil ? "Intro requested" : pick.tags.joined(separator: " · ")).font(.ui(13)).foregroundStyle(Color.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text("\(pick.score)%").font(.mono(14)).foregroundStyle(Pick.color(pick.score))
+            if let c = pick.criteria { Text(c.short).font(.mono(14)).foregroundStyle(c.color).accessibilityLabel(c.text) }
         }.padding(.vertical, 11).contentShape(.rect).accessibilityElement(children: .combine)
     }
 }
 
 extension Pick {
-    static func color(_ fit: Int) -> Color { fit >= 80 ? .good : .star }
     var tags: [String] { [sector.filled?.firstOfList, stage.filled?.firstOfList.stageName, country.filled?.firstOfList.placeName].compactMap { $0 } }
 }
 
@@ -374,7 +370,7 @@ struct MatchTile: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Chip("\(pick.score)%", color: Pick.color(pick.score)).fixedSize()
+                if let c = pick.criteria { Chip(c.short, color: c.color).fixedSize().accessibilityLabel(c.text) }
             }
             Text(pick.reasoning ?? "").font(.ui(15)).lineLimit(4, reservesSpace: true).multilineTextAlignment(.leading)
             HStack(spacing: 6) { ForEach(pick.tags, id: \.self) { Chip($0) } }

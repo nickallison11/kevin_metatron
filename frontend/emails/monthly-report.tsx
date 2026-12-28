@@ -26,7 +26,8 @@ export interface MonthStats {
 export interface MonthlyMatchCard {
   id: string;
   name: string | null;
-  fit_score: number;
+  /** "You meet 3 of their 4 criteria"; empty when they gave none. */
+  criteria?: string | null;
   angel_score: number | null;
   reason: string | null;
   deep_link: string;
@@ -109,10 +110,7 @@ export default function MonthlyReport({
           {matches.map((m) => (
             <Section key={m.id} style={card}>
               <Text style={nameText}>{m.name || (founder ? "Investor" : "Founder")}</Text>
-              <Text style={scoreText}>
-                {m.fit_score}% fit
-                {!founder && m.angel_score != null && m.angel_score > 0 && ` · Angel Score ${m.angel_score}`}
-              </Text>
+              <Text style={scoreText}>{[m.criteria, !founder && m.angel_score ? `Angel Score ${m.angel_score}` : null].filter(Boolean).join(" · ")}</Text>
               {m.reason && <Text style={reasonText}>{m.reason}</Text>}
               <Link href={`${platformUrl}${m.deep_link}`} style={matchButton}>
                 {founder ? "View match" : "View pitch"}

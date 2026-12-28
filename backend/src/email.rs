@@ -476,7 +476,7 @@ pub fn shell_html(title: &str, body: &str) -> String {
 /// The "Kevin found a strong match" proactive nudge, shared by all roles/tiers.
 pub fn high_value_match_html(
     match_label: &str,
-    score: i32,
+    criteria: &str,
     reasoning: Option<&str>,
     matches_href: &str,
 ) -> String {
@@ -498,11 +498,11 @@ pub fn high_value_match_html(
         "Kevin found a strong match for you",
         &format!(
             r#"<p style="margin:0 0 10px 0;font-size:16px;color:#15151a;">{}</p>
-<p style="margin:0 0 16px 0;"><span style="display:inline-block;background:rgba(90,74,212,0.10);color:#5a4ad4;font-family:'Geist Mono',ui-monospace,Menlo,monospace;font-size:13px;padding:4px 10px;border-radius:6px;">{}% fit</span></p>
+<p style="margin:0 0 16px 0;"><span style="display:inline-block;background:rgba(90,74,212,0.10);color:#5a4ad4;font-family:'Geist Mono',ui-monospace,Menlo,monospace;font-size:13px;padding:4px 10px;border-radius:6px;">{}</span></p>
 {}
 <p style="margin:0;"><a href="{}" style="display:inline-block;background:#5a4ad4;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;">View it on metatron →</a></p>"#,
             esc(match_label),
-            score,
+            esc(criteria),
             reasoning_html,
             matches_href
         ),

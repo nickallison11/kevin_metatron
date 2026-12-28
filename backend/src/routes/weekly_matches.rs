@@ -384,14 +384,23 @@ async fn rescore_matches(
     Ok((status, res.text().await.unwrap_or_default()))
 }
 
+/// The criteria saved with a match.
+type Met = Option<sqlx::types::Json<Vec<crate::criteria::Criterion>>>;
+
+fn criteria_line(met: &Met, investor_reads: bool) -> Option<String> {
+    crate::criteria::view(met.as_ref().map(|c| c.0.as_slice()), investor_reads).map(|v| v.text)
+}
+
 // ── Weekly matches ──────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
 struct WeeklyMatchItem {
     id: Uuid,
     firm_name: Option<String>,
-    /// Kevin's match score (0-100), shown as "% fit".
+    /// Kevin's match score (0-100); orders the matches, never shown.
     fit_score: i32,
+    /// "You meet 3 of their 4 criteria".
+    criteria: Option<String>,
     /// Kevin's reason, written to the founder.
     reason: Option<String>,
     deep_link: String,
@@ -439,10 +448,10 @@ async fn weekly_matches_for_user(
         state.match_limit_free
     };
 
-    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<String>, bool, Option<Uuid>)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<String>, bool, Option<Uuid>, Met)>(
         r#"
         SELECT km.id, COALESCE(km.display_name, ip.firm_name) AS firm_name,
-               km.score, km.reasoning, km.first_sent_at IS NOT NULL, km.matched_user_id
+               km.score, km.reasoning, km.first_sent_at IS NOT NULL, km.matched_user_id, km.criteria
         FROM kevin_matches km
         LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
         WHERE km.for_user_id = $1
@@ -476,12 +485,13 @@ async fn weekly_matches_for_user(
     let mut items = Vec::new();
     let mut sent_ids: Vec<Uuid> = Vec::new();
 
-    for (km_id, firm_name, score, reasoning, repeat, matched) in candidates.iter().take(limit as usize) {
+    for (km_id, firm_name, score, reasoning, repeat, matched, met) in candidates.iter().take(limit as usize) {
         sent_ids.push(*km_id);
         items.push(WeeklyMatchItem {
             id: *km_id,
             firm_name: firm_name.clone(),
             fit_score: *score,
+            criteria: criteria_line(met, false),
             reason: reasoning.clone().filter(|r| !r.trim().is_empty()),
             repeat: *repeat,
             deep_link: match_link(false, *km_id, *matched),
@@ -536,8 +546,10 @@ struct InvestorWeeklyMatchItem {
     company_name: Option<String>,
     sector: Option<String>,
     stage: Option<String>,
-    /// Kevin's match score (0-100), shown as "% fit".
+    /// Kevin's match score (0-100); orders the matches, never shown.
     fit_score: i32,
+    /// "You meet 3 of their 4 criteria".
+    criteria: Option<String>,
     /// The founder's Angel Score.
     angel_score: Option<i32>,
     /// Kevin's reason, written to the investor.
@@ -587,7 +599,7 @@ async fn weekly_matches_for_investor(
         state.investor_match_limit_free
     };
 
-    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, Option<String>, i32, Option<i32>, Option<String>, bool, Option<Uuid>)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, Option<String>, i32, Option<i32>, Option<String>, bool, Option<Uuid>, Met)>(
         r#"
         SELECT km.id,
                COALESCE(km.display_name, p.company_name) AS company_name,
@@ -597,7 +609,8 @@ async fn weekly_matches_for_investor(
                a.score AS angel_score,
                km.reasoning,
                km.first_sent_at IS NOT NULL,
-               km.matched_user_id
+               km.matched_user_id,
+               km.criteria
         FROM kevin_matches km
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
         LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
@@ -632,7 +645,7 @@ async fn weekly_matches_for_investor(
     let mut items = Vec::new();
     let mut sent_ids: Vec<Uuid> = Vec::new();
 
-    for (km_id, company_name, f_sector, f_stage, score, angel_score, reasoning, repeat, matched) in
+    for (km_id, company_name, f_sector, f_stage, score, angel_score, reasoning, repeat, matched, met) in
         candidates.iter().take(limit as usize)
     {
         sent_ids.push(*km_id);
@@ -642,6 +655,7 @@ async fn weekly_matches_for_investor(
             sector: f_sector.clone(),
             stage: f_stage.clone(),
             fit_score: *score,
+            criteria: criteria_line(met, true),
             angel_score: *angel_score,
             reason: reasoning.clone().filter(|r| !r.trim().is_empty()),
             repeat: *repeat,
@@ -709,8 +723,10 @@ struct MonthStats {
 struct MonthlyMatchItem {
     id: Uuid,
     name: Option<String>,
-    /// Kevin's match score (0-100), shown as "% fit".
+    /// Kevin's match score (0-100); orders the matches, never shown.
     fit_score: i32,
+    /// "You meet 3 of their 4 criteria".
+    criteria: Option<String>,
     /// The founder's Angel Score (investor reports only).
     angel_score: Option<i32>,
     /// Kevin's reason, written to the reader.
@@ -812,14 +828,15 @@ async fn monthly_report(
     })
     .unwrap_or_default();
 
-    let rows = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<i32>, Option<String>, Option<Uuid>)>(
+    let rows = sqlx::query_as::<_, (Uuid, Option<String>, i32, Option<i32>, Option<String>, Option<Uuid>, Met)>(
         r#"
         SELECT km.id,
                COALESCE(km.display_name, ip.firm_name, p.company_name),
                km.score,
                a.score,
                km.reasoning,
-               km.matched_user_id
+               km.matched_user_id,
+               km.criteria
         FROM kevin_matches km
         LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
@@ -846,10 +863,11 @@ async fn monthly_report(
 
     let matches: Vec<MonthlyMatchItem> = rows
         .into_iter()
-        .map(|(id, name, fit_score, angel_score, reasoning, matched)| MonthlyMatchItem {
+        .map(|(id, name, fit_score, angel_score, reasoning, matched, met)| MonthlyMatchItem {
             id,
             name,
             fit_score,
+            criteria: criteria_line(&met, investor),
             angel_score,
             reason: reasoning.filter(|r| !r.trim().is_empty()),
             deep_link: match_link(investor, id, matched),

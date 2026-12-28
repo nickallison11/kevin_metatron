@@ -36,6 +36,10 @@ pub struct InvestorProfileDto {
     pub ticket_size_min: Option<i64>,
     pub ticket_size_max: Option<i64>,
     pub country: Option<String>,
+    /// Where they invest: regions and countries by name. Left out of a save
+    /// (older apps), the stored list is kept.
+    #[serde(default)]
+    pub geographies: Option<Vec<String>>,
     pub investor_tier: Option<String>,
     #[serde(default)]
     pub is_accredited: bool,
@@ -78,6 +82,18 @@ pub fn clean_team(team: &[TeamMember]) -> Vec<TeamMember> {
         .collect()
 }
 
+/// Trims each place and drops repeats; at most 30.
+fn clean_places(places: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in places.iter().map(|p| p.trim().chars().take(60).collect::<String>()) {
+        if !p.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
+            out.push(p);
+        }
+    }
+    out.truncate(30);
+    out
+}
+
 /// Reads the stored JSON; anything malformed reads as no team.
 pub fn team_from_json(v: Option<serde_json::Value>) -> Vec<TeamMember> {
     v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
@@ -112,6 +128,7 @@ struct InvestorRow {
     ticket_size_min: Option<i64>,
     ticket_size_max: Option<i64>,
     country: Option<String>,
+    geographies: Option<Vec<String>>,
     investor_tier: Option<String>,
     is_accredited: bool,
     pass_message_template: Option<String>,
@@ -127,7 +144,7 @@ async fn fetch_dto(
     let row = sqlx::query_as::<_, InvestorRow>(
         r#"
         SELECT ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-               ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.investor_tier,
+               ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, ip.investor_tier,
                COALESCE(ip.is_accredited, false) AS is_accredited, ip.pass_message_template, ip.website,
                u.linkedin_url, ip.team_members
         FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -173,6 +190,7 @@ fn into_dto(r: InvestorRow) -> InvestorProfileDto {
         ticket_size_min: r.ticket_size_min,
         ticket_size_max: r.ticket_size_max,
         country: r.country,
+        geographies: r.geographies,
         investor_tier: r.investor_tier,
         is_accredited: r.is_accredited,
         pass_message_template: r.pass_message_template,
@@ -209,9 +227,9 @@ async fn put_own(
         INSERT INTO investor_profiles (
             user_id, firm_name, bio, investment_thesis, sectors, stages,
             ticket_size_min, ticket_size_max, country, is_accredited, pass_message_template, website,
-            team_members
+            team_members, geographies
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (user_id) DO UPDATE SET
             firm_name = EXCLUDED.firm_name,
             bio = EXCLUDED.bio,
@@ -225,6 +243,7 @@ async fn put_own(
             pass_message_template = EXCLUDED.pass_message_template,
             website = EXCLUDED.website,
             team_members = COALESCE(EXCLUDED.team_members, investor_profiles.team_members),
+            geographies = COALESCE(EXCLUDED.geographies, investor_profiles.geographies),
             updated_at = now()
         "#,
     )
@@ -241,6 +260,7 @@ async fn put_own(
     .bind(&body.pass_message_template)
     .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(body.team_members.as_deref().map(|t| serde_json::json!(clean_team(t))))
+    .bind(body.geographies.as_deref().map(clean_places))
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -324,5 +344,6 @@ mod team_tests {
         let m = |n: &str, r: &str| TeamMember { name: n.into(), role: r.into(), linkedin: String::new() };
         assert_eq!(clean_team(&[m("  Ada ", " Partner "), m("  ", "Analyst")]), vec![m("Ada", "Partner")]);
         assert!(team_from_json(Some(serde_json::json!("bad"))).is_empty());
+        assert_eq!(clean_places(&[" Kenya ".into(), "kenya".into(), "".into(), "Global".into()]), ["Kenya", "Global"]);
     }
 }

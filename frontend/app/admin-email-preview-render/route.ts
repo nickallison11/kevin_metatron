@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
                   company_name: "Sample Startup",
                   sector: "FinTech",
                   stage: "Seed",
-                  fit_score: 82,
+                  criteria: "Meets 4 of your 4 criteria",
                   angel_score: 74,
                   reason:
                     "They are a Seed-stage FinTech in your focus region, raising $500K within your ticket range.",
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
                 {
                   id: "mock-1",
                   firm_name: "Sample VC Fund",
-                  fit_score: 87,
+                  criteria: "You meet 3 of their 4 criteria",
                   reason:
                     "They invest in FinTech at your stage and in your region, and your $1M round fits their ticket range.",
                   deep_link: "/startup/matches?focus=mock-1",

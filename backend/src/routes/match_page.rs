@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use uuid::Uuid;
 
+use crate::company_checks::{self, Checks, Line, Who};
+use crate::criteria::{self, few, money, stage_name, Criterion};
 use crate::state::AppState;
 
 /// How long a match link keeps working.
@@ -223,6 +225,8 @@ fn internal<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 struct MatchRow {
     for_user_id: Uuid,
     matched_user_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
+    criteria: Option<sqlx::types::Json<Vec<Criterion>>>,
     score: i32,
     reasoning: Option<String>,
     intro_reasoning: Option<String>,
@@ -240,7 +244,7 @@ struct MatchRow {
 
 async fn load_match(state: &AppState, match_id: Uuid) -> Result<MatchRow, (StatusCode, String)> {
     sqlx::query_as(
-        r#"SELECT for_user_id, matched_user_id, score, reasoning, intro_reasoning,
+        r#"SELECT for_user_id, matched_user_id, contact_id, criteria, score, reasoning, intro_reasoning,
                   intro_requested_at, intro_accepted_at, intro_passed_at, owner_passed_at,
                   display_name, display_one_liner, display_sector, display_stage, display_country,
                   match_type
@@ -366,6 +370,8 @@ struct Person {
     stages: Option<Vec<String>>,
     ticket_size_min: Option<i64>,
     ticket_size_max: Option<i64>,
+    geographies: Option<Vec<String>>,
+    is_accredited: Option<bool>,
     i_country: Option<String>,
     i_website: Option<String>,
 }
@@ -376,7 +382,7 @@ async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, 
                   p.company_name, p.one_liner, p.stage, p.sector, p.country AS p_country,
                   p.website AS p_website, p.company_linkedin_url, p.pitch_deck_url,
                   ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                  ip.ticket_size_min, ip.ticket_size_max, ip.country AS i_country, ip.website AS i_website
+                  ip.ticket_size_min, ip.ticket_size_max, ip.geographies, ip.is_accredited, ip.country AS i_country, ip.website AS i_website
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -386,17 +392,6 @@ async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, 
     .fetch_optional(&state.db)
     .await
     .map_err(internal)
-}
-
-fn money(n: i64) -> String {
-    if n >= 1_000_000 {
-        let m = n as f64 / 1_000_000.0;
-        if m.fract() == 0.0 { format!("${m:.0}M") } else { format!("${m:.1}M") }
-    } else if n >= 1_000 {
-        format!("${}K", n / 1_000)
-    } else {
-        format!("${n}")
-    }
 }
 
 /// Stored numbers are often digits only ("27732611189"): show them as "+27732611189".
@@ -419,18 +414,77 @@ fn short(t: &str, max: usize) -> String {
     format!("{}…", cut[..end].trim_end_matches([',', '.', ';', ':']))
 }
 
-/// "pre-seed" -> "Pre-seed", "series-a" -> "Series A".
-fn stage_name(s: &str) -> String {
-    let s = s.trim().to_lowercase();
-    if let Some(rest) = s.strip_prefix("series-").or_else(|| s.strip_prefix("series ")) {
-        return format!("Series {}", rest.to_uppercase());
-    }
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
 fn clean(s: &Option<String>) -> Option<String> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// "Sectors: Fintech, SaaS +3", or nothing when they gave none.
+fn listed(label: &str, v: &[String]) -> Option<String> {
+    (!v.is_empty()).then(|| format!("{label}: {}", few(v, 3)))
+}
+
+/// What an investor says they look for, leaving out what their own website
+/// already confirms. The same for one from our list, in the list's words.
+fn investor_says(c: &Checks, sectors: &[String], stages: &[String], places: &[String], cheque: Option<String>) -> Vec<String> {
+    let sectors: Vec<String> = sectors.iter().flat_map(|t| criteria::items(t)).collect();
+    let stages: Vec<String> = stages.iter().flat_map(|t| criteria::items(t)).map(|s| stage_name(&s)).collect();
+    [
+        ("sector", listed("Sectors", &sectors)),
+        ("stage", listed("Stages", &stages)),
+        ("region", listed("Where they invest", &criteria::places(places))),
+        ("cheque", cheque.map(|t| format!("Cheques: {t}"))),
+    ]
+    .into_iter()
+    .filter(|(kind, _)| !c.has(kind))
+    .filter_map(|(_, t)| t)
+    .collect()
+}
+
+/// Only their word: what the other side told us, or what our list says.
+async fn says(state: &AppState, m: &MatchRow, other: Option<&Person>, who: Who, c: &Checks) -> Vec<Line> {
+    let plain = |text: String| Line { text, source: None, url: None };
+    let texts: Vec<String> = match (other, who) {
+        (Some(p), _) if p.role == "INVESTOR" => {
+            let v = |x: &Option<Vec<String>>| x.clone().unwrap_or_default();
+            let mut t = investor_says(c, &v(&p.sectors), &v(&p.stages), &v(&p.geographies), criteria::cheque(p.ticket_size_min, p.ticket_size_max, "$"));
+            if p.is_accredited == Some(true) {
+                t.push("Accredited investor".into());
+            }
+            t
+        }
+        (Some(_), Who::User(id)) => {
+            let pitch: Option<(Option<String>, Option<String>)> =
+                sqlx::query_as("SELECT traction, funding_ask FROM pitches WHERE created_by = $1 ORDER BY updated_at DESC NULLS LAST LIMIT 1")
+                    .bind(id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+            let (traction, ask) = pitch.unwrap_or_default();
+            let on_card = m.criteria.as_ref().is_some_and(|l| l.0.iter().any(|x| x.key == "cheque"));
+            let ask = ask.as_deref().filter(|_| !on_card).and_then(criteria::raise).map(|(_, t)| format!("Raising {t}"));
+            [clean(&traction).map(|t| short(t.lines().next().unwrap_or_default(), 140)), ask].into_iter().flatten().collect()
+        }
+        (_, Who::Contact(id)) if m.match_type != "investor_founder" => {
+            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> =
+                sqlx::query_as("SELECT sector_focus, stage_focus, geography, ticket_size FROM connector_network_contacts WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+            let (sectors, stages, places, size) = row.unwrap_or_default();
+            let (min, max) = size.as_deref().map(criteria::cheques).unwrap_or_default();
+            let v = |x: Option<String>| x.into_iter().collect::<Vec<_>>();
+            investor_says(c, &v(sectors), &v(stages), &v(places), criteria::cheque(min, max, size.as_deref().map_or("$", criteria::sign)))
+        }
+        _ => [clean(&m.display_sector).map(|s| format!("Sector: {s}")), clean(&m.display_stage).map(|s| format!("Last round: {s}"))]
+            .into_iter()
+            .flatten()
+            .collect(),
+    };
+    // A number on their own website is still only their word.
+    texts.into_iter().map(plain).chain(c.claims.iter().map(Line::from)).collect()
 }
 
 fn card_for(p: &Person) -> Card {
@@ -542,12 +596,17 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
     };
 
     let mut deck_url = None;
-    let card = match other {
-        Some(uid) => {
-            let Some(p) = load_person(&state, uid).await? else {
-                return Err((StatusCode::NOT_FOUND, "This account is no longer available.".to_string()));
-            };
-            let mut card = card_for(&p);
+    let person = match other {
+        Some(uid) => Some(
+            load_person(&state, uid)
+                .await?
+                .ok_or((StatusCode::NOT_FOUND, "This account is no longer available.".to_string()))?,
+        ),
+        None => None,
+    };
+    let card = match other.zip(person.as_ref()) {
+        Some((uid, p)) => {
+            let mut card = card_for(p);
             let linkedin = crate::linkedin::load(&state, uid).await;
             if let Some(e) = &linkedin {
                 add_linkedin(&mut card, e);
@@ -608,6 +667,24 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
     };
 
     let own = m.match_type == crate::routes::reach_out::OWN_CONTACT;
+    let investor_reads = card.kind == "startup";
+    let met = m.criteria.as_ref().map(|c| c.0.as_slice());
+    let checks = match other.map(Who::User).or(m.contact_id.map(Who::Contact)) {
+        Some(who) => {
+            company_checks::spawn(state.clone(), vec![who]);
+            let known = company_checks::load(&state.db, who).await;
+            let (c, at) = known.map(|k| (k.checks, k.checked_at)).unwrap_or_default();
+            let wanted: Vec<String> = met.unwrap_or_default().iter().filter(|x| x.key == "sector").flat_map(|x| [x.investor.clone(), x.startup.clone()]).collect();
+            json!({
+                "checked": c.lines(&wanted),
+                "says_label": if other.is_none() { "Listed as" } else if investor_reads { "Founder says" } else { "Investor says" },
+                "says": says(&state, &m, person.as_ref(), who, &c).await,
+                "not_found": c.not_found,
+                "checked_at": at,
+            })
+        }
+        None => Value::Null,
+    };
     let why = match side {
         Side::Owner if own => clean(&m.intro_reasoning),
         Side::Owner => clean(&m.reasoning),
@@ -663,6 +740,8 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
         // Someone from the owner's own list: a message, not a scored match.
         "score": (!own).then_some(m.score),
         "own_contact": own,
+        "criteria": criteria::view(met, investor_reads),
+        "checks": checks,
         "why": why,
         "deck_url": deck_url,
         "status": status,
@@ -771,7 +850,7 @@ async fn do_act(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid, body: Act) 
 
 #[cfg(test)]
 mod tests {
-    use super::{international, money, stage_name};
+    use super::{international, money, stage_name, Checks};
 
     #[test]
     fn link_codes() {
@@ -808,6 +887,16 @@ mod tests {
         ] {
             assert_eq!(tidy_links(&same), same);
         }
+    }
+
+    #[test]
+    fn a_checked_fact_is_not_also_a_claim() {
+        let v = |s: &str| vec![s.to_string()];
+        let all = super::investor_says(&Checks::default(), &v("Fintech, SaaS, AI, Health"), &v("pre-seed"), &v("Kenya"), Some("$50K–$250K".into()));
+        assert_eq!(all, ["Sectors: Fintech, SaaS, AI +1", "Stages: Pre-seed", "Where they invest: Kenya", "Cheques: $50K–$250K"]);
+        let fact = crate::company_checks::Fact { kind: "stage".into(), text: String::new(), values: vec![], source: "Website".into(), url: None, quote: None };
+        let c = Checks { checked: vec![fact], ..Default::default() };
+        assert_eq!(super::investor_says(&c, &[], &v("Seed"), &[], None), Vec::<String>::new());
     }
 
     #[test]

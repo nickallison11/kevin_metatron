@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,9 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
-
-@Composable
-fun fitColor(fit: Int) = if (fit >= 80) palette.good else palette.star
 
 // The match page
 
@@ -128,18 +124,16 @@ private fun MatchDetails(id: String, m: MatchPage, book: Book) {
         Tile(c.name, c.logoUrl, 60.dp)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(c.name, style = serif(30))
-            val meta = (c.tags + listOfNotNull(c.location.filled?.placeName)).joinToString(" · ")
+            // The criteria already name the sector, stage and place.
+            val meta = if (m.criteria != null) "" else (c.tags + listOfNotNull(c.location.filled?.placeName)).joinToString(" · ")
             if (meta.isNotEmpty()) Muted(meta, maxLines = 3)
         }
     }
-    if (m.score != null || c.score != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        m.score?.let { Figure("$it%", "fit", fitColor(it)) }
-        c.score?.let { Figure("$it", if (c.kind == "startup") "Angel Score" else "Investor Score", p.brandText) }
-    }
     c.headline.filled?.let { Text(it, style = ui(17)) }
-    m.why.filled?.let {
+    m.criteria?.let { CriteriaBox(it) }
+    if (m.ownContact) m.why.filled?.let {
         Card(fill = p.feature) {
-            Text((if (!m.ownContact) "Why it fits you" else if (m.side == "owner") "Your message" else "Their message").uppercase(), color = p.steel, style = eyebrow)
+            Text((if (m.side == "owner") "Your message" else "Their message").uppercase(), color = p.steel, style = eyebrow)
             Text(it)
         }
     }
@@ -150,6 +144,20 @@ private fun MatchDetails(id: String, m: MatchPage, book: Book) {
             m.contact.phone.filled?.let { n -> Quiet(n) { web.openUri("tel:" + n.filter { it == '+' || it.isDigit() }) } }
         }
     }
+    val facts = c.facts.filter { it.size == 2 }
+    if (m.criteria != null) Unit
+    else if (facts.isNotEmpty()) Card {
+        facts.forEach { (value, label) ->
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(16.dp)) {
+                Muted(label.capital, size = 15)
+                Text(if (label == "country" || label == "based in") value.placeName else value, Modifier.weight(1f), textAlign = TextAlign.End, style = ui(15, 500))
+            }
+        }
+    } else if (c.details.isNotEmpty()) Card { c.details.forEach { Muted(it, size = 15) } } // Someone outside metatron: only what the match stored.
+    m.checks?.let { k ->
+        if (k.checked.isEmpty()) Muted("Kevin hasn't confirmed anything about ${c.name} yet.", size = 15)
+        CheckLists(k.checked, k.saysLabel, k.says, k.notFound, k.checkedAt)
+    }
     val site = c.website.filled?.webUrl
     val linkedin = c.linkedinUrl.filled?.webUrl
     val deck = m.deckUrl.filled
@@ -158,15 +166,6 @@ private fun MatchDetails(id: String, m: MatchPage, book: Book) {
         if (site != null) Pill("Website", primary = false) { web.openUri(site) }
         if (linkedin != null) Pill("LinkedIn", primary = false) { web.openUri(linkedin) }
     }
-    val facts = c.facts.filter { it.size == 2 }
-    if (facts.isNotEmpty()) Card {
-        facts.forEach { (value, label) ->
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(16.dp)) {
-                Muted(label.capital, size = 15)
-                Text(if (label == "country" || label == "based in") value.placeName else value, Modifier.weight(1f), textAlign = TextAlign.End, style = ui(15, 500))
-            }
-        }
-    } else if (c.details.isNotEmpty()) Card { c.details.forEach { Muted(it, size = 15) } } // Someone outside metatron: only what the match stored.
     c.person.filled?.replace("Founder: ", "")?.let { who ->
         Card {
             Eyebrow(if (c.kind == "startup") "Founder" else "You'd meet")
@@ -180,13 +179,8 @@ private fun MatchDetails(id: String, m: MatchPage, book: Book) {
             }
         }
     }
+    if (c.kind == "startup" && !m.ownContact) Muted("Not investment advice", size = 13)
 }
-
-@Composable
-private fun RowScope.Figure(value: String, label: String, color: Color) = Column(
-    Modifier.weight(1f).background(color.copy(alpha = 0.13f), RoundedCornerShape(12.dp)).padding(vertical = 12.dp).semantics(mergeDescendants = true) {},
-    Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally,
-) { Text(value, color = color, style = mono(24)); Muted(label, size = 12) }
 
 @Composable
 private fun Bottom(m: MatchPage, problem: String?, busy: Boolean, ask: () -> Unit, act: (String, String?) -> Unit) {
@@ -248,7 +242,7 @@ private fun MatchRow(pick: Pick, open: () -> Unit) =
             Text(pick.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = ui(16, 600))
             Muted(if (pick.introRequestedAt != null) "Intro requested" else pick.tags.joinToString(" · "), size = 13, maxLines = 1)
         }
-        Text("${pick.score}%", color = fitColor(pick.score), style = mono(14))
+        pick.criteria?.let { CriteriaShort(it) }
     }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -261,7 +255,7 @@ fun MatchTile(pick: Pick, modifier: Modifier, open: () -> Unit) =
                 Text(pick.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = ui(17, 600))
                 (pick.angelScore?.let { "Angel Score $it" } ?: pick.investorScore?.let { "Investor Score ${it.score}" })?.let { Muted(it, size = 13, maxLines = 1) }
             }
-            Chip("${pick.score}%", fitColor(pick.score))
+            pick.criteria?.let { Chip(it.short, criteriaColor(it)) }
         }
         Text(pick.reasoning.orEmpty(), minLines = 4, maxLines = 4, overflow = TextOverflow.Ellipsis, style = ui(15))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxLines = 1) { pick.tags.forEach { Chip(it) } }

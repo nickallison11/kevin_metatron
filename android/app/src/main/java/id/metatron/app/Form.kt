@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 object Options {
     val stages = listOf("idea", "pre-seed", "seed", "series-a", "series-b", "series-c", "growth", "profitable")
     val sectors = listOf("Fintech", "SaaS", "Healthcare", "Climate", "AI", "Consumer", "Enterprise", "Developer tools", "Crypto", "Hardware", "Other")
+    val regions = listOf("Global", "Africa", "Asia", "Europe", "Latin America", "Middle East", "North America", "Oceania")
 
     /** Words other sources use for the same sector. */
     private val words = mapOf(
@@ -222,6 +223,15 @@ fun Choices(label: String, options: List<String>, chosen: List<String>, one: Boo
             FilterPill(o.stageName, on) { onChange(if (on) chosen.filterNot { same(it, o) } else if (one) listOf(o) else chosen + o) }
         }
     }
+}
+
+/** Regions to switch on and off, and countries to add. */
+@Composable
+fun PlacesField(label: String, chosen: List<String>, onChange: (List<String>) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var adding by remember { mutableStateOf(false) }
+    Choices(label, Options.regions, chosen, onChange = onChange)
+    Pill("Add a country", primary = false) { adding = true }
+    if (adding) PickList("Add a country", "", Options.countries.map { it.second to it.second }, { adding = false }) { if (it !in chosen) onChange(chosen + it) }
 }
 
 @Composable

@@ -8,12 +8,17 @@
 //! kept apart as claims: a website is the company's own word.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
+use axum_extra::{
+    headers::{authorization::Bearer, Authorization},
+    TypedHeader,
+};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -567,21 +572,99 @@ fn own_facts(row: &Row, name: &str, verified: bool) -> Vec<Fact> {
     out
 }
 
-/// Checks one company now and saves the result, unless it was done lately.
-/// True when its website was read (or tried).
-async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &str, who: Who) -> Result<bool, String> {
-    let e = |e: sqlx::Error| e.to_string();
+async fn load_row(db: &PgPool, who: Who) -> Result<Option<Row>, sqlx::Error> {
     let sql = if matches!(who, Who::User(_)) { USER_SQL } else { CONTACT_SQL };
-    let Some(row): Option<Row> = sqlx::query_as(sql).bind(who.id()).fetch_optional(db).await.map_err(e)? else { return Ok(false) };
+    sqlx::query_as(sql).bind(who.id()).fetch_optional(db).await
+}
+
+/// What Kevin knows about them now: the saved website checks, plus a
+/// confirmed company email and LinkedIn job as they are today.
+pub struct Known {
+    pub checks: Checks,
+    pub website: Option<String>,
+    pub checked_at: Option<DateTime<Utc>>,
+    /// Why the website couldn't be read the last time, if it couldn't.
+    pub problem: Option<String>,
+    /// This website was read, or tried.
+    pub attempted: bool,
+}
+
+pub async fn load(db: &PgPool, who: Who) -> Option<Known> {
+    let row = load_row(db, who).await.map_err(|e| tracing::warn!("company checks {who:?}: {e}")).ok()??;
+    #[allow(clippy::type_complexity)]
+    let saved: Option<(Option<String>, Value, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
+        "SELECT website, result, problem, checked_at FROM company_checks WHERE {} = $1",
+        who.column()
+    ))
+    .bind(who.id())
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    // Checks of a website they no longer have say nothing about them.
+    let saved = saved.filter(|(site, ..)| *site == row.website);
+    let attempted = saved.is_some();
+    let mut known = Known { checks: Checks::default(), website: row.website.clone(), checked_at: None, problem: None, attempted };
+    if let Some((_, result, problem, at)) = saved {
+        known.checks = serde_json::from_value(result).unwrap_or_default();
+        known.checked_at = at;
+        known.problem = problem;
+    }
+    if let Some(name) = row.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        let verified = match who {
+            Who::User(id) => crate::routes::firm_claim::verified_users(db, &[id]).await.contains(&id),
+            Who::Contact(_) => false,
+        };
+        for f in own_facts(&row, name, verified) {
+            // The website's own team page says more than LinkedIn.
+            if !known.checks.checked.iter().any(|c| c.kind == f.kind) {
+                known.checks.checked.push(f);
+            }
+        }
+    }
+    Some(known)
+}
+
+/// Checks these companies in the background, one after the other. Quick when
+/// they were checked lately.
+pub fn spawn(state: Arc<AppState>, who: Vec<Who>) {
+    static RUNNING: OnceLock<Mutex<HashSet<Uuid>>> = OnceLock::new();
+    let Some(key) = state.ai_api_key.clone() else { return };
+    let running = RUNNING.get_or_init(Default::default);
+    // The same company is never read twice at once.
+    let who: Vec<Who> = who.into_iter().filter(|w| running.lock().map(|mut r| r.insert(w.id())).unwrap_or(false)).collect();
+    if who.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        for w in who {
+            if let Err(e) = refresh(&state.db, &state.http_client, &key, &state.gemini_model, w, false).await {
+                tracing::warn!("company checks {w:?}: {e}");
+            }
+            if let Ok(mut r) = running.lock() {
+                r.remove(&w.id());
+            }
+        }
+    });
+}
+
+/// Checks one company now and saves the result, unless it was done lately
+/// (`again`: not in the last ten minutes). True when its website was read
+/// (or tried).
+async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &str, who: Who, again: bool) -> Result<bool, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let Some(row) = load_row(db, who).await.map_err(e)? else { return Ok(false) };
     let Some(name) = row.name.clone().filter(|n| !n.trim().is_empty()) else { return Ok(false) };
     let column = who.column();
     let done: Option<bool> = sqlx::query_scalar(&format!(
-        "SELECT website IS NOT DISTINCT FROM $2 AND (checked_at > now() - make_interval(days => $3) OR attempted_at > now() - interval '1 day')
+        "SELECT website IS NOT DISTINCT FROM $2 AND CASE WHEN $4 THEN attempted_at > now() - interval '10 minutes'
+                ELSE COALESCE(checked_at > now() - make_interval(days => $3), false) OR attempted_at > now() - interval '1 day' END
            FROM company_checks WHERE {column} = $1"
     ))
     .bind(who.id())
     .bind(&row.website)
     .bind(FRESH_DAYS)
+    .bind(again)
     .fetch_optional(db)
     .await
     .map_err(e)?
@@ -601,7 +684,7 @@ async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &s
             .join("\n"),
         name: name.clone(),
     };
-    let (mut checks, problem) = match read(client, api_key, model, &subject).await {
+    let (checks, problem) = match read(client, api_key, model, &subject).await {
         Ok((checks, usage)) => {
             // Shared by everyone matched with them, so no one user pays.
             crate::cost::record_llm_usage(db, None, None, None, "company_checks", "gemini", model, usage.input_tokens, usage.output_tokens).await;
@@ -612,16 +695,6 @@ async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &s
             (Checks::default(), Some(problem))
         }
     };
-    let verified = match who {
-        Who::User(id) => crate::routes::firm_claim::verified_users(db, &[id]).await.contains(&id),
-        Who::Contact(_) => false,
-    };
-    for f in own_facts(&row, &name, verified) {
-        // The website's own team page says more than LinkedIn.
-        if !checks.checked.iter().any(|c| c.kind == f.kind) {
-            checks.checked.push(f);
-        }
-    }
     // A site that is down today keeps what it said before.
     sqlx::query(&format!(
         "INSERT INTO company_checks AS c ({column}, website, result, problem, checked_at, attempted_at)
@@ -642,7 +715,96 @@ async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &s
 }
 
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new().route("/backfill", post(backfill))
+    Router::new().route("/backfill", post(backfill)).route("/me", get(mine).post(check_mine))
+}
+
+/// One line of the "Checked by Kevin" list.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Line {
+    pub text: String,
+    /// "Website", "LinkedIn"... None when it is only their word.
+    pub source: Option<String>,
+    pub url: Option<String>,
+}
+
+impl From<&Fact> for Line {
+    fn from(f: &Fact) -> Self {
+        let url = f.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+        Self { text: f.text.clone(), source: Some(f.source.clone()), url }
+    }
+}
+
+impl Checks {
+    /// What was confirmed, for a card. Sectors name those that matter to the
+    /// person looking first.
+    pub fn lines(&self, wanted: &[String]) -> Vec<Line> {
+        let near = |v: &str| wanted.iter().any(|w| !compact(w).is_empty() && (compact(v).contains(&compact(w)) || compact(w).contains(&compact(v))));
+        self.checked
+            .iter()
+            .map(|f| {
+                let mut line = Line::from(f);
+                if f.kind == "sector" && f.values.iter().any(|v| near(v)) {
+                    let mut v = f.values.clone();
+                    v.sort_by_key(|v| !near(v));
+                    v.truncate(4);
+                    line.text = format!("Sectors: {}", list(&v));
+                }
+                line
+            })
+            .collect()
+    }
+    pub fn has(&self, kind: &str) -> bool {
+        self.checked.iter().any(|f| f.kind == kind)
+    }
+}
+
+/// A user's own checks, so they can spot a mistake before others see it.
+async fn own_view(state: &AppState, id: Uuid) -> Result<Json<Value>, (StatusCode, String)> {
+    let Some(k) = load(&state.db, Who::User(id)).await else { return Ok(Json(json!({ "checked": [], "claims": [], "not_found": [], "note": null, "pending": false, "checked_at": null }))) };
+    // What to fix, in their words.
+    let note = if k.website.is_none() {
+        Some("Add your website so Kevin can check it.")
+    } else if k.problem.is_some() && k.checked_at.is_none() {
+        Some("Kevin couldn't read your website.")
+    } else if k.checked_at.is_some() && !k.checks.right_company {
+        Some("Kevin couldn't find your company's name on your website.")
+    } else if !k.attempted {
+        Some("Kevin is checking your website.")
+    } else {
+        None
+    };
+    Ok(Json(json!({
+        "checked": k.checks.checked.iter().map(Line::from).collect::<Vec<_>>(),
+        "claims": k.checks.claims.iter().map(Line::from).collect::<Vec<_>>(),
+        "not_found": k.checks.not_found,
+        "note": note,
+        "pending": k.website.is_some() && !k.attempted,
+        "checked_at": k.checked_at,
+    })))
+}
+
+/// GET /company-checks/me
+async fn mine(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    spawn(state.clone(), vec![Who::User(user.id)]);
+    own_view(&state, user.id).await
+}
+
+/// POST /company-checks/me — reads their website again now, after a change.
+async fn check_mine(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = crate::identity::require_user(&state, bearer.token()).await?;
+    if let Some(key) = &state.ai_api_key {
+        if let Err(e) = refresh(&state.db, &state.http_client, key, &state.gemini_model, Who::User(user.id), true).await {
+            tracing::warn!("company checks {}: {e}", user.id);
+        }
+    }
+    own_view(&state, user.id).await
 }
 
 #[derive(Deserialize)]
@@ -695,7 +857,7 @@ async fn backfill(
                         let next = queue.lock().await.next();
                         let Some((user, contact)) = next else { break };
                         let Some(who) = user.map(Who::User).or(contact.map(Who::Contact)) else { continue };
-                        if let Err(e) = refresh(&state.db, &state.http_client, &key, &state.gemini_model, who).await {
+                        if let Err(e) = refresh(&state.db, &state.http_client, &key, &state.gemini_model, who, false).await {
                             tracing::warn!("company checks {who:?}: {e}");
                         }
                     }

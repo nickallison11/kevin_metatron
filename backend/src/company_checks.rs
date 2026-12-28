@@ -626,6 +626,22 @@ pub async fn load(db: &PgPool, who: Who) -> Option<Known> {
     Some(known)
 }
 
+/// What Kevin may state as fact about these matches, for his notes: what was
+/// confirmed and where, apart from what they only say themselves.
+pub async fn notes(db: &PgPool, matches: &[Uuid]) -> std::collections::HashMap<Uuid, String> {
+    let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as("SELECT id, matched_user_id, contact_id FROM kevin_matches WHERE id = ANY($1)")
+        .bind(matches)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    let mut out = std::collections::HashMap::new();
+    for (id, user, contact) in rows {
+        let Some(who) = user.map(Who::User).or(contact.map(Who::Contact)) else { continue };
+        out.insert(id, load(db, who).await.map(|k| k.checks).unwrap_or_default().note());
+    }
+    out
+}
+
 /// Checks these companies in the background, one after the other. Quick when
 /// they were checked lately.
 pub fn spawn(state: Arc<AppState>, who: Vec<Who>) {
@@ -880,6 +896,24 @@ impl Checks {
                 line
             })
             .collect()
+    }
+    /// The same for Kevin's notes, in one or two lines.
+    fn note(&self) -> String {
+        let confirmed: Vec<String> = self
+            .lines(&[])
+            .into_iter()
+            .map(|l| match l.source.as_deref() {
+                Some("Website") => format!("{} (their website)", l.text),
+                Some(s) => format!("{} ({s})", l.text),
+                None => l.text,
+            })
+            .collect();
+        let mut t = format!("Confirmed: {}", if confirmed.is_empty() { "nothing yet".into() } else { confirmed.join("; ") });
+        if !self.claims.is_empty() {
+            let said: Vec<&str> = self.claims.iter().map(|f| f.text.as_str()).collect();
+            t.push_str(&format!("\nTheir website says (not checked): {}", said.join("; ")));
+        }
+        t
     }
     pub fn has(&self, kind: &str) -> bool {
         self.checked.iter().any(|f| f.kind == kind)

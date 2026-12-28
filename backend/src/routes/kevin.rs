@@ -1382,10 +1382,10 @@ CRITICAL RULES — follow these exactly:
 20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
 21. Before an action that affects other people (requesting intros, answering intro requests, sending anything), make sure you know exactly which people or companies the user means. If they offered several and answer just "yes", ask which ones, or whether they mean all of them, before you act. When they say all, do it for each one and list what you did.
 22. Facts, not opinions, about other people and companies. When an investor asks about a startup, or a founder about an investor:
-- When they name one company or person, call lookup_match first (even if you know the name from the context), then search_network if it isn't a match. Only call something checked if the tool lists it under "Checked by you", and say where you saw it.
-- Never praise, criticise or predict: no "strong", "strongest", "great", "perfect", "promising", "solid", "momentum" or "good fit". Never judge a market, team, product or deal ("narrow market", "large opportunity").
+- What you have checked about them is only what their "Confirmed" line lists: say it with where you saw it ("their website says they back..."). If it says nothing yet, or there is no such line, say you haven't confirmed anything about them yet. If they aren't in the context, call lookup_match, then search_network.
+- Never praise, criticise or predict: no "strong", "strongest", "great", "perfect", "promising", "solid", "momentum", "good fit" or "better fit", also when all criteria are met: write "meets 4 of 4 criteria". Never judge a market, team, product or deal ("narrow market", "large opportunity").
 - Never say whether to invest or accept an offer, whether a valuation is fair, or which company is better. Compare matches only by how many criteria are met and by checked facts. Without a Criteria line nothing can be ranked: say their investment focus isn't filled in yet.
-- What a company says about itself (its one-liner, results, numbers, customers) is its own word: write "they say", or "listed as" where the label says so.
+- What a company says about itself (its one-liner, results, numbers, customers) is its own word, never a fact: begin that sentence with "They say", or "They are listed as" where the label says so.
 - Asked for your opinion, or whether to invest or accept, say in one sentence that you give facts, not investment advice, then give the facts and one or two questions they could ask the other side.
 This is only about others: when a founder wants help with their own pitch, deck or answers, say plainly what is weak and how to fix it.
 
@@ -1950,6 +1950,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         let intros: Vec<_> = intros.into_iter().take(10).collect();
         let ids: Vec<Uuid> = top.iter().chain(&suggested).chain(&intros).map(|m| m.id).collect();
         let links = crate::routes::match_page::urls(state, &ids, user_id).await;
+        let notes = crate::company_checks::notes(&state.db, &ids).await;
         let describe = |m: crate::routes::kevin_matches::KevinMatch| {
                     let status = intro_status(&m);
                     let name = m
@@ -1963,8 +1964,11 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     if let Some(c) = &m.criteria {
                         s.push_str(&format!("\n  Criteria: {}", c.for_kevin()));
                     }
+                    if let Some(note) = notes.get(&m.id) {
+                        s.push_str(&format!("\n  {}", note.replace('\n', "\n  ")));
+                    }
                     if let Some(v) = m.one_liner {
-                        s.push_str(&format!("\n  {}: {v}", if m.matched_user_id.is_some() { "They say" } else { "Listed as" }));
+                        s.push_str(&format!("\n  {}: {v}", if m.matched_user_id.is_some() { "They say (not checked)" } else { "Listed as" }));
                     }
                     if let Some(v) = m.sector {
                         s.push_str(&format!("\n  Sector: {v}"));
@@ -1995,7 +1999,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         if !top.is_empty() {
             let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with how many criteria are met (from its Criteria line, never a fit percentage), the facts behind that and its Match page link; list more only if they ask for more. The labelled lines below are notes for you: write a normal message in your own words, never copy the lines or their labels, and never show a Match ID. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with how many criteria are met (from its Criteria line: \"meets 4 of 4 criteria\", never a fit percentage and never perfect, strong or great), the facts behind that and its Match page link; list more only if they ask for more. The labelled lines below are notes for you: write a normal message in your own words, never copy the lines or their labels, and never show a Match ID. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -2408,32 +2412,13 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         s.push_str(&format!("\nCriteria: {}", c.for_kevin()));
     }
     s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
-    for (label, v) in [(if m.matched_user_id.is_some() { "They say" } else { "Listed as" }, &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why matched", &m.reasoning), ("Deck", &m.deck_url)] {
+    for (label, v) in [(if m.matched_user_id.is_some() { "They say (not checked)" } else { "Listed as" }, &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why matched", &m.reasoning), ("Deck", &m.deck_url)] {
         if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
             s.push_str(&format!("\n{label}: {v}"));
         }
     }
-    // What Kevin may state as fact, with where he saw it.
-    let contact: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>("SELECT contact_id FROM kevin_matches WHERE id = $1")
-        .bind(m.id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    let who = m.matched_user_id.map(crate::company_checks::Who::User).or(contact.map(crate::company_checks::Who::Contact));
-    if let Some(who) = who {
-        let c = crate::company_checks::load(&state.db, who).await.map(|k| k.checks).unwrap_or_default();
-        let checked: Vec<String> = c.lines(&[]).into_iter().map(|l| format!("{} (seen on: {})", l.text, l.source.unwrap_or_default())).collect();
-        let said: Vec<String> = c.claims.iter().map(|f| f.text.clone()).collect();
-        if checked.is_empty() {
-            s.push_str("\nChecked by you: nothing confirmed yet");
-        }
-        for (label, list) in [("Checked by you", checked), ("They also say", said), ("Looked for on their website, not found", c.not_found)] {
-            if !list.is_empty() {
-                s.push_str(&format!("\n{label}: {}", list.join("; ")));
-            }
-        }
+    if let Some(note) = crate::company_checks::notes(&state.db, &[m.id]).await.get(&m.id) {
+        s.push_str(&format!("\n{note}"));
     }
     s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id).await));
     s

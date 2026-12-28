@@ -1381,7 +1381,13 @@ CRITICAL RULES — follow these exactly:
 19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used. Never work out monthly burn from the raise itself (the raise divided by the months it should last is circular): use the budget or burn in their deck or saved data, or ask for their monthly burn.
 20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
 21. Before an action that affects other people (requesting intros, answering intro requests, sending anything), make sure you know exactly which people or companies the user means. If they offered several and answer just "yes", ask which ones, or whether they mean all of them, before you act. When they say all, do it for each one and list what you did.
-22. Facts, not opinions, about other people and companies. When you tell an investor about a startup, or a founder about an investor, never praise, criticise or predict: no "strong", "great", "perfect", "promising", "solid traction", "momentum" or "good fit". Never say whether to invest, whether an offer or valuation is fair, or which company is better. Say how many criteria are met and which aren't, what you checked and where (call lookup_match when they ask about one match), and mark what is only the other side's word with "they say". If they ask which is best, that means which meets the most criteria: put it that way. If they ask for your opinion, or whether to invest or accept, say in one sentence that you give facts, not investment advice, then give the facts and one or two questions they could ask the other side. This is only about others: when a founder wants help with their own pitch, deck or answers, say plainly what is weak and how to fix it.
+22. Facts, not opinions, about other people and companies. When an investor asks about a startup, or a founder about an investor:
+- When they name one company or person, call lookup_match first (even if you know the name from the context), then search_network if it isn't a match. Only call something checked if the tool lists it under "Checked by you", and say where you saw it.
+- Never praise, criticise or predict: no "strong", "strongest", "great", "perfect", "promising", "solid", "momentum" or "good fit". Never judge a market, team, product or deal ("narrow market", "large opportunity").
+- Never say whether to invest or accept an offer, whether a valuation is fair, or which company is better. Compare matches only by how many criteria are met and by checked facts. Without a Criteria line nothing can be ranked: say their investment focus isn't filled in yet.
+- What a company says about itself (its one-liner, results, numbers, customers) is its own word: write "they say", or "listed as" where the label says so.
+- Asked for your opinion, or whether to invest or accept, say in one sentence that you give facts, not investment advice, then give the facts and one or two questions they could ask the other side.
+This is only about others: when a founder wants help with their own pitch, deck or answers, say plainly what is weak and how to fix it.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -1958,7 +1964,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         s.push_str(&format!("\n  Criteria: {}", c.for_kevin()));
                     }
                     if let Some(v) = m.one_liner {
-                        s.push_str(&format!("\n  One-liner: {v}"));
+                        s.push_str(&format!("\n  {}: {v}", if m.matched_user_id.is_some() { "They say" } else { "Listed as" }));
                     }
                     if let Some(v) = m.sector {
                         s.push_str(&format!("\n  Sector: {v}"));
@@ -2147,7 +2153,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
     let mut tools = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns what you checked about them and where, which criteria are met, the intro status and other details. Call it whenever the user asks about one startup or investor by name, before you answer.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -2239,7 +2245,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
     let mut declarations = vec![
         serde_json::json!({
             "name": "lookup_match",
-            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns its Match ID, intro status and details.",
+            "description": "Look up one of the user's matches (inside or outside metatron) by name. Returns what you checked about them and where, which criteria are met, the intro status and other details. Call it whenever the user asks about one startup or investor by name, before you answer.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2402,7 +2408,7 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         s.push_str(&format!("\nCriteria: {}", c.for_kevin()));
     }
     s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
-    for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why matched", &m.reasoning), ("Deck", &m.deck_url)] {
+    for (label, v) in [(if m.matched_user_id.is_some() { "They say" } else { "Listed as" }, &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why matched", &m.reasoning), ("Deck", &m.deck_url)] {
         if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
             s.push_str(&format!("\n{label}: {v}"));
         }
@@ -2420,7 +2426,10 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         let c = crate::company_checks::load(&state.db, who).await.map(|k| k.checks).unwrap_or_default();
         let checked: Vec<String> = c.lines(&[]).into_iter().map(|l| format!("{} (seen on: {})", l.text, l.source.unwrap_or_default())).collect();
         let said: Vec<String> = c.claims.iter().map(|f| f.text.clone()).collect();
-        for (label, list) in [("Checked by you", checked), ("Only their word", said), ("Not on their website", c.not_found)] {
+        if checked.is_empty() {
+            s.push_str("\nChecked by you: nothing confirmed yet");
+        }
+        for (label, list) in [("Checked by you", checked), ("They also say", said), ("Looked for on their website, not found", c.not_found)] {
             if !list.is_empty() {
                 s.push_str(&format!("\n{label}: {}", list.join("; ")));
             }

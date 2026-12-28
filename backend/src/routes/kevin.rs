@@ -1381,6 +1381,7 @@ CRITICAL RULES — follow these exactly:
 19. For sums (runway, burn, budgets, valuation, dilution), use one currency, the one the user used, show the working in a line or two, and check that the result makes sense before you send it. If a key number is missing (such as monthly burn), state the assumption you used. Never work out monthly burn from the raise itself (the raise divided by the months it should last is circular): use the budget or burn in their deck or saved data, or ask for their monthly burn.
 20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
 21. Before an action that affects other people (requesting intros, answering intro requests, sending anything), make sure you know exactly which people or companies the user means. If they offered several and answer just "yes", ask which ones, or whether they mean all of them, before you act. When they say all, do it for each one and list what you did.
+22. Facts, not opinions, about other people and companies. When you tell an investor about a startup, or a founder about an investor, never praise, criticise or predict: no "strong", "great", "perfect", "promising", "solid traction", "momentum" or "good fit". Never say whether to invest, whether an offer or valuation is fair, or which company is better. Say how many criteria are met and which aren't, what you checked and where (call lookup_match when they ask about one match), and mark what is only the other side's word with "they say". If they ask which is best, that means which meets the most criteria: put it that way. If they ask for your opinion, or whether to invest or accept, say in one sentence that you give facts, not investment advice, then give the facts and one or two questions they could ask the other side. This is only about others: when a founder wants help with their own pitch, deck or answers, say plainly what is weak and how to fix it.
 
 Do not use markdown formatting. No bold, no asterisks, no bullet point symbols. Plain text only.{channel_note}"#
     )
@@ -1972,7 +1973,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         s.push_str(&format!("\n  Investor Score (profile completeness): {}/100", v.score));
                     }
                     if let Some(v) = m.reasoning {
-                        s.push_str(&format!("\n  Why it's a fit: {v}"));
+                        s.push_str(&format!("\n  Why matched: {v}"));
                     }
                     if let Some(v) = m.deck_url {
                         s.push_str(&format!("\n  Deck: {v}"));
@@ -1988,7 +1989,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         if !top.is_empty() {
             let lines: Vec<String> = top.into_iter().map(describe).collect();
             parts.push(format!(
-                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with how many criteria are met (from its Criteria line, never a fit percentage), a few words on why it fits them and its Match page link; list more only if they ask for more. The labelled lines below are notes for you: write a normal message in your own words, never copy the lines or their labels, and never show a Match ID. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
+                "New matches, best first, none with an intro yet and none suggested lately: use these whenever they ask who's next, or for more or other matches (share these details directly when asked; no need to send the user to the platform). Matches inside and outside metatron are the same to the user: never say one is 'not on metatron' or that you can't introduce them. When they ask who to talk to next or for their best matches, suggest at most three, each with how many criteria are met (from its Criteria line, never a fit percentage), the facts behind that and its Match page link; list more only if they ask for more. The labelled lines below are notes for you: write a normal message in your own words, never copy the lines or their labels, and never show a Match ID. When you suggest or discuss a match, give its Match page link: it opens a short card where they can ask for the intro or pass, without signing in. When the user asks for an intro, call request_intro with the Match ID and tell them exactly what the tool returned:\n{}",
                 lines.join("\n\n")
             ));
         }
@@ -2401,9 +2402,28 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         s.push_str(&format!("\nCriteria: {}", c.for_kevin()));
     }
     s.push_str(&format!("\nIntro: {}", intro_status(m).unwrap_or_else(|| "none yet; call request_intro with this Match ID if the user wants one".into())));
-    for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why it's a fit", &m.reasoning), ("Deck", &m.deck_url)] {
+    for (label, v) in [("One-liner", &m.one_liner), ("Sector", &m.sector), ("Stage", &m.stage), ("Country", &m.country), ("Why matched", &m.reasoning), ("Deck", &m.deck_url)] {
         if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
             s.push_str(&format!("\n{label}: {v}"));
+        }
+    }
+    // What Kevin may state as fact, with where he saw it.
+    let contact: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>("SELECT contact_id FROM kevin_matches WHERE id = $1")
+        .bind(m.id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    let who = m.matched_user_id.map(crate::company_checks::Who::User).or(contact.map(crate::company_checks::Who::Contact));
+    if let Some(who) = who {
+        let c = crate::company_checks::load(&state.db, who).await.map(|k| k.checks).unwrap_or_default();
+        let checked: Vec<String> = c.lines(&[]).into_iter().map(|l| format!("{} (seen on: {})", l.text, l.source.unwrap_or_default())).collect();
+        let said: Vec<String> = c.claims.iter().map(|f| f.text.clone()).collect();
+        for (label, list) in [("Checked by you", checked), ("Only their word", said), ("Not on their website", c.not_found)] {
+            if !list.is_empty() {
+                s.push_str(&format!("\n{label}: {}", list.join("; ")));
+            }
         }
     }
     s.push_str(&format!("\nMatch page: {}", crate::routes::match_page::url(state, m.id, user_id).await));

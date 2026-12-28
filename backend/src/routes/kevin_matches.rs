@@ -1495,7 +1495,7 @@ Both texts:
 - Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
 - Never mention missing data, for either side (e.g. "ticket size is unstated", "region is unknown", "your thesis is not stated"): leave it out.
 - Traction is revenue, users, customers or growth. Money already raised is funding, never traction ("$280K raised to date", not "$280K traction"), even when it's listed under Traction. A funding ask or round size is the raise.
-- No hype words (massive, huge, incredible, game-changing).
+- Facts only: no praise or judgement of the startup, the investor or the fit (strong, great, perfect, ideal, innovative, proven, massive, incredible).
 - Always include currency symbols for amounts (e.g. $100K, $1M).
 
 Return ONLY a valid JSON array, no markdown, no code fences:

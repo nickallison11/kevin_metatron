@@ -50,6 +50,7 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .nest("/next-step", routes::next_step::router())
         .nest("/match-page", routes::match_page::router())
         .nest("/linkedin", crate::linkedin::router())
+        .nest("/company-checks", crate::company_checks::router())
         .nest("/cron", routes::kevin_learning::router())
         .nest("/api/admin", routes::admin::router())
         .nest("/whatsapp", routes::whatsapp::router())

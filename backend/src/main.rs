@@ -8,6 +8,7 @@ mod alerts;
 mod channel;
 mod investor_score;
 mod cleanup;
+mod company_checks;
 mod compliance;
 mod contact_enrich;
 mod contact_type;

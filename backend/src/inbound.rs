@@ -428,6 +428,10 @@ async fn read_link(state: &AppState, user_id: Uuid, link: &str) -> String {
 /// The readable text of a web page: title, description, then body text
 /// without scripts, styles or markup, cut to a few thousand characters.
 pub fn page_text(html: &str) -> String {
+    page_text_up_to(html, MAX_PAGE_CHARS)
+}
+
+pub fn page_text_up_to(html: &str, max: usize) -> String {
     let lower = html.to_ascii_lowercase();
     let title = between(html, &lower, "<title", "</title>")
         .map(|t| t.split_once('>').map(|(_, r)| r).unwrap_or(t))
@@ -486,8 +490,8 @@ pub fn page_text(html: &str) -> String {
         out.push_str(&format!("Description: {description}\n"));
     }
     out.push_str(&lines.join("\n"));
-    if out.chars().count() > MAX_PAGE_CHARS {
-        out = out.chars().take(MAX_PAGE_CHARS).collect::<String>() + "\n[…page cut short]";
+    if out.chars().count() > max {
+        out = out.chars().take(max).collect::<String>() + "\n[…page cut short]";
     }
     out.trim().to_string()
 }
@@ -519,8 +523,45 @@ fn meta_content(html: &str, lower: &str, name: &str) -> Option<String> {
     None
 }
 
+/// "&#8211;" and "&#x2013;" -> "–".
+fn decode_numeric(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find("&#") {
+        out.push_str(&rest[..at]);
+        let body = &rest[at + 2..];
+        let end = body.find(';').filter(|e| *e <= 7);
+        let code = end.and_then(|e| match body[..e].strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => body[..e].parse().ok(),
+        });
+        match (end, code.and_then(char::from_u32)) {
+            (Some(e), Some(c)) => {
+                out.push(c);
+                rest = &body[e + 1..];
+            }
+            _ => {
+                out.push_str("&#");
+                rest = body;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn decode_entities(s: &str) -> String {
-    s.replace("&nbsp;", " ")
+    decode_numeric(s)
+        .replace("&nbsp;", " ")
+        .replace("&ndash;", "–")
+        .replace("&mdash;", "—")
+        .replace("&rsquo;", "’")
+        .replace("&lsquo;", "‘")
+        .replace("&ldquo;", "“")
+        .replace("&rdquo;", "”")
+        .replace("&hellip;", "…")
+        .replace("&euro;", "€")
+        .replace("&pound;", "£")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
@@ -537,6 +578,11 @@ fn collapse(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entities() {
+        assert_eq!(decode_entities("$100k &#8211; $1.5m &amp; it&#x27;s &#broken; &#39;ok&#39;"), "$100k – $1.5m & it's &#broken; 'ok'");
+    }
 
     #[test]
     fn links() {

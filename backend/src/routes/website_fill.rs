@@ -29,7 +29,7 @@ const INVESTOR_SECTORS: &[&str] = &[
 ];
 /// Fills per user per day: each one is a few page fetches and one AI call.
 const DAILY_LIMIT: i64 = 10;
-const PAGE_BYTES: usize = 3 * 1024 * 1024;
+pub(crate) const PAGE_BYTES: usize = 3 * 1024 * 1024;
 /// Subpages worth reading besides the home page.
 const SUBPAGE_HINTS: &[&str] = &["about", "team", "thesis", "focus", "invest", "portfolio", "approach", "company", "mission", "product"];
 
@@ -43,7 +43,7 @@ fn err(code: StatusCode, msg: &str) -> (StatusCode, String) {
 }
 
 /// "acme.com" → "https://acme.com".
-fn normalize_url(raw: &str) -> Option<String> {
+pub(crate) fn normalize_url(raw: &str) -> Option<String> {
     let t = raw.trim();
     if t.is_empty() || t.contains(char::is_whitespace) {
         return None;
@@ -54,8 +54,8 @@ fn normalize_url(raw: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-/// Same-site links whose path suggests an about/team/thesis page.
-fn subpage_links(html: &str, base: &reqwest::Url, max: usize) -> Vec<String> {
+/// Same-site links whose path has one of `hints` in it.
+pub(crate) fn subpage_links(html: &str, base: &reqwest::Url, hints: &[&str], max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
@@ -73,7 +73,7 @@ fn subpage_links(html: &str, base: &reqwest::Url, max: usize) -> Vec<String> {
             continue;
         }
         let path = u.path().to_ascii_lowercase();
-        if path.len() <= 1 || !SUBPAGE_HINTS.iter().any(|h| path.contains(h)) {
+        if path.len() <= 1 || !hints.iter().any(|h| path.contains(h)) {
             continue;
         }
         let mut clean = u.clone();
@@ -96,7 +96,7 @@ async fn read_site(url: &str) -> Result<(String, usize), String> {
     let html = String::from_utf8_lossy(&home.bytes).to_string();
     let mut text = format!("[Page: {}]\n{}", home.final_url, crate::inbound::page_text(&html));
     let mut pages = 1;
-    for link in subpage_links(&html, &home.final_url, 2) {
+    for link in subpage_links(&html, &home.final_url, SUBPAGE_HINTS, 2) {
         if let Ok(f) = crate::net::safe_get(&link, PAGE_BYTES, true).await {
             let ct = f.content_type.to_ascii_lowercase();
             if ct.contains("html") || ct.is_empty() {
@@ -319,7 +319,7 @@ mod tests {
     fn subpages_same_site_only() {
         let base = reqwest::Url::parse("https://vc.example/").unwrap();
         let html = r#"<a href="/about-us">About</a><a href='https://other.com/team'>x</a><a href="/blog">b</a><a href="/team#x">t</a><a href="/about-us">dup</a>"#;
-        assert_eq!(subpage_links(html, &base, 5), vec!["https://vc.example/about-us", "https://vc.example/team"]);
+        assert_eq!(subpage_links(html, &base, SUBPAGE_HINTS, 5), vec!["https://vc.example/about-us", "https://vc.example/team"]);
     }
 
     #[test]

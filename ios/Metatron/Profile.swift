@@ -131,7 +131,6 @@ struct FounderProfileView: View {
             Fact("Website", s?.website)
             if [s?.stage, s?.sector, s?.country, s?.website].allSatisfy({ $0.filled == nil }) { Text("Stage, sector, country and website.").foregroundStyle(Color.muted) }
         }
-        OwnChecksCard(website: s?.website, seenBy: "Investors")
         Text("Pitch").font(.serif(27)).padding(.top, 6)
         Text("\(Pitch.sections.count - book.missing.count) of \(Pitch.sections.count) sections ready").font(.ui(14)).foregroundStyle(Color.muted)
         ForEach(Pitch.sections, id: \.key) { section($0.key, $0.label) }
@@ -226,7 +225,6 @@ struct InvestorProfileView: View {
             Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
             Fact("Based in", p?.country.filled?.placeName)
         }
-        OwnChecksCard(website: p?.website, seenBy: "Founders")
         PartCard(title: "About you") { editing = .about } content: { text(p?.bio, "Add a few lines about you.") }
         PartCard(title: "Investment team") { editing = .firmTeam } content: {
             let team = (p?.teamMembers ?? []).filter { $0.name.filled != nil }

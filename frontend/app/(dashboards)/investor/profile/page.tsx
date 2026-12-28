@@ -11,7 +11,6 @@ import { REGIONS } from "@/lib/places";
 import { useAuth } from "@/lib/auth";
 import InvestorReviewsCard from "@/components/investor/InvestorReviewsCard";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
-import { OwnChecks } from "@/components/profile/OwnChecks";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
 import { InvestorScoreBreakdown, type InvestorScore } from "@/components/investor/InvestorScore";
@@ -376,7 +375,6 @@ export default function InvestorProfilePage() {
                 <Missing onClick={() => start("thesis")}>Add your thesis</Missing>
               )}
             </ProfileSection>
-            <OwnChecks token={token} website={saved.website} seenBy="Founders" />
             <ProfileSection id="sec-bio" title="About you" editing={editing === "bio"} onEdit={() => start("bio")}>
               {editing === "bio" ? (
                 <>

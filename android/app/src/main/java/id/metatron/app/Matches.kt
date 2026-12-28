@@ -155,8 +155,7 @@ private fun MatchDetails(id: String, m: MatchPage, book: Book) {
         }
     } else if (c.details.isNotEmpty()) Card { c.details.forEach { Muted(it, size = 15) } } // Someone outside metatron: only what the match stored.
     m.checks?.let { k ->
-        if (k.checked.isEmpty()) Muted("Kevin hasn't confirmed anything about ${c.name} yet.", size = 15)
-        CheckLists(k.checked, k.saysLabel, k.says, k.notFound, k.checkedAt)
+        CheckLists(k.checked, k.saysLabel, k.says, k.checkedAt)
     }
     val site = c.website.filled?.webUrl
     val linkedin = c.linkedinUrl.filled?.webUrl

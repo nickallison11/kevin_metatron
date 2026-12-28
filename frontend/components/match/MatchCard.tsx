@@ -268,9 +268,7 @@ export function MatchCard({
   );
 
   const criteria = data.criteria && <CriteriaBox criteria={data.criteria} />;
-  const checks = data.checks && (
-    <CheckLists checks={data.checks} empty={<p className="text-sm text-[var(--text-muted)]">Kevin hasn&apos;t confirmed anything about {card.name} yet.</p>} />
-  );
+  const checks = data.checks && <CheckLists checks={data.checks} />;
   const disclaimer = card.kind === "startup" && !data.own_contact && <p className="text-xs text-[var(--text-muted)]">Not investment advice</p>;
 
   if (phone) {

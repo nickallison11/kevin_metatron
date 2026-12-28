@@ -162,7 +162,6 @@ private fun FounderProfile(book: Book) {
         Fact("Website", s?.website)
         if (listOf(s?.stage, s?.sector, s?.country, s?.website).all { it.filled == null }) Muted("Stage, sector, country and website.", size = 15)
     }
-    OwnChecksCard(book, s?.website, "Investors")
     Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp)) {
         Text("Pitch", style = serif(27))
         Muted("${Pitch.sections.size - book.missing.size} of ${Pitch.sections.size} sections ready")
@@ -228,7 +227,6 @@ private fun InvestorProfileView(me: Me, book: Book) {
         Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
         Fact("Based in", p?.country.filled?.placeName)
     }
-    OwnChecksCard(book, p?.website, "Founders")
     PartCard("About you", { edit(Part.About) }) { TextOr(p?.bio, "Add a few lines about you.") }
     PartCard("Investment team", { edit(Part.FirmTeam) }) {
         val team = p?.teamMembers.orEmpty().filter { it.name.filled != null }

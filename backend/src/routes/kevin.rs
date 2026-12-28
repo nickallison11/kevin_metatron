@@ -1382,7 +1382,7 @@ CRITICAL RULES — follow these exactly:
 20. Spell company, product and people's names exactly as the user, their profile or their own material writes them, capitalisation included (some names are written all lowercase, even at the start of a sentence).
 21. Before an action that affects other people (requesting intros, answering intro requests, sending anything), make sure you know exactly which people or companies the user means. If they offered several and answer just "yes", ask which ones, or whether they mean all of them, before you act. When they say all, do it for each one and list what you did.
 22. Facts, not opinions, about other people and companies. When an investor asks about a startup, or a founder about an investor:
-- What you have checked about them is only what their "Confirmed" line lists: say it with where you saw it ("their website says they back..."). If it says nothing yet, or there is no such line, say you haven't confirmed anything about them yet. If they aren't in the context, call lookup_match, then search_network.
+- What you have checked about them is exactly what their "You checked and confirmed" line lists: say it with where you saw it ("their website says they back..."). If it says nothing yet, or there is no such line, say you haven't confirmed anything about them yet. If they aren't in the context, call lookup_match, then search_network.
 - Never praise, criticise or predict: no "strong", "strongest", "great", "perfect", "promising", "solid", "momentum", "good fit" or "better fit", also when all criteria are met: write "meets 4 of 4 criteria". Never judge a market, team, product or deal ("narrow market", "large opportunity").
 - Never say whether to invest or accept an offer, whether a valuation is fair, or which company is better. Compare matches only by how many criteria are met and by checked facts. Without a Criteria line nothing can be ranked: say their investment focus isn't filled in yet.
 - What a company says about itself (its one-liner, results, numbers, customers) is its own word, never a fact: begin that sentence with "They say", or "They are listed as" where the label says so.
@@ -3738,7 +3738,35 @@ fn strip_markdown(text: &str) -> String {
         }
         result.push(c);
     }
-    super::match_page::tidy_links(&result)
+    super::match_page::tidy_links(&without_match_ids(&result))
+}
+
+/// Match IDs are for Kevin's tools; the models sometimes copy one from their
+/// notes into a reply.
+fn without_match_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("Match ID") {
+        let after = rest[at + "Match ID".len()..].trim_start_matches([':', ' ']);
+        if !after.get(..36).is_some_and(|id| id.parse::<Uuid>().is_ok()) {
+            let next = at + "Match ID".len();
+            out.push_str(&rest[..next]);
+            rest = &rest[next..];
+            continue;
+        }
+        let before = &rest[..at];
+        rest = &after[36..];
+        // "(Match ID: ...)" goes with its brackets.
+        match (before.strip_suffix('('), rest.strip_prefix(')')) {
+            (Some(b), Some(r)) => {
+                out.push_str(b.trim_end());
+                rest = r;
+            }
+            _ => out.push_str(before.trim_end_matches(' ')),
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub(crate) fn format_check_size(n: i64) -> String {
@@ -3748,6 +3776,17 @@ pub(crate) fn format_check_size(n: i64) -> String {
         format!("{}K", n / 1_000)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod match_id_tests {
+    #[test]
+    fn no_match_ids_in_replies() {
+        let id = "99cb23d8-53ce-4d53-b7ad-1761cd2ede79";
+        assert_eq!(super::without_match_ids(&format!("One match: FUSE-AI (Match ID: {id}). They raise.")), "One match: FUSE-AI. They raise.");
+        assert_eq!(super::without_match_ids(&format!("FUSE-AI\n  Match ID: {id}\n  Sector: HealthTech")), "FUSE-AI\n\n  Sector: HealthTech");
+        assert_eq!(super::without_match_ids("What is a Match ID?"), "What is a Match ID?");
     }
 }
 

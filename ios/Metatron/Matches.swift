@@ -222,9 +222,8 @@ struct MatchSheet: View {
                 }.font(.ui(16, "Medium"))
             }
             if p.criteria == nil { facts(p.card) }
-            if let c = p.checks {
-                if c.checked.isEmpty { Text("Kevin hasn't confirmed anything about \(p.card.name) yet.").foregroundStyle(Color.muted) }
-                CheckLists(checked: c.checked, says: c.says, saysLabel: c.saysLabel, notFound: c.notFound, at: c.checkedAt).padding(.vertical, 4)
+            if let c = p.checks, !c.checked.isEmpty || !c.says.isEmpty {
+                CheckLists(checked: c.checked, says: c.says, saysLabel: c.saysLabel, at: c.checkedAt).padding(.vertical, 4)
             }
             links(p)
             person(p.card)

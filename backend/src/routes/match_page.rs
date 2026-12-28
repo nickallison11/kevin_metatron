@@ -679,7 +679,6 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
                 "checked": c.lines(&wanted),
                 "says_label": if other.is_none() { "Listed as" } else if investor_reads { "Founder says" } else { "Investor says" },
                 "says": says(&state, &m, person.as_ref(), who, &c).await,
-                "not_found": c.not_found,
                 "checked_at": at,
             })
         }

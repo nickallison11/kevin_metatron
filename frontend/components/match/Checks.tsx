@@ -1,7 +1,4 @@
-// What Kevin confirmed about a company, what is only their word, and what
-// their website doesn't say. On the match card and on people's own profile.
-
-import type { ReactNode } from "react";
+// What Kevin confirmed about a company, and what is only their word.
 
 export type Line = { text: string; source?: string | null; url?: string | null };
 
@@ -10,7 +7,6 @@ export type Checks = {
   /** "Founder says", "Investor says" or "Listed as". */
   says_label: string;
   says: Line[];
-  not_found: string[];
   checked_at: string | null;
 };
 
@@ -64,17 +60,12 @@ function List({ title, note, icon, tone, lines }: { title: string; note?: string
   );
 }
 
-/** `own`: on the profile of the company itself, under its own title. */
-export function CheckLists({ checks, empty, own = false }: { checks: Checks; empty?: ReactNode; own?: boolean }) {
+export function CheckLists({ checks }: { checks: Checks }) {
+  if (checks.checked.length + checks.says.length === 0) return null;
   return (
     <div className="flex flex-col gap-5">
-      {checks.checked.length > 0 ? (
-        <List title={own ? "Confirmed" : "Checked by Kevin"} note={checks.checked_at ? day(checks.checked_at) : undefined} icon="check" tone="text-[var(--accent-fg)]" lines={checks.checked} />
-      ) : (
-        empty
-      )}
+      <List title="Checked by Kevin" note={checks.checked_at ? day(checks.checked_at) : undefined} icon="check" tone="text-[var(--accent-fg)]" lines={checks.checked} />
       <List title={checks.says_label} icon="says" tone="text-[var(--text-muted)]" lines={checks.says} />
-      <List title={own ? "Not on your website" : "Not on their website"} icon="missing" tone="text-[var(--text-muted)]" lines={checks.not_found.map((text) => ({ text }))} />
     </div>
   );
 }

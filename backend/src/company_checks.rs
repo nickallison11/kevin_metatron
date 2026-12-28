@@ -12,12 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::routing::post;
 use axum::{Json, Router};
-use axum_extra::{
-    headers::{authorization::Bearer, Authorization},
-    TypedHeader,
-};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,17 +62,6 @@ const CLAIM_WORDS: &[&str] = &[
 /// "Based in" needs one of these: a place in a customer's story isn't theirs.
 const PLACE_WORDS: &[&str] = &["based", "headquartered", "headquarters", "hq", "located", "head office"];
 const PITCH_WORDS: &[&str] = &["pitch", "pitches", "submit", "apply", "deck", "send us", "business plan"];
-/// Hints that the site does say it, even when the model didn't point at it:
-/// then it isn't called missing.
-const STAGE_HINTS: &[&str] = &["seed", "pre seed", "series a", "series b", "early stage", "growth stage", "earliest", "first check", "day one"];
-const CHEQUE_HINTS: &[&str] = &["check", "checks", "cheque", "cheques", "ticket", "tickets", "invest", "initial", "investment", "investments"];
-const REGION_HINTS: &[&str] = &[
-    "global", "globally", "worldwide", "international", "internationally", "based", "across", "headquartered", "africa", "african", "asia", "europe",
-    "european", "america", "american", "americas", "israel", "israeli", "india", "indian", "uk", "us", "u s", "usa", "canada", "canadian",
-    "latam", "mena", "middle east", "nordic", "nordics", "germany", "france",
-];
-const PORTFOLIO_HINTS: &[&str] = &["portfolio", "our companies", "companies", "investments", "founders we", "participations"];
-const CUSTOMER_HINTS: &[&str] = &["customers", "customer", "clients", "trusted by", "case study", "case studies", "testimonials", "partners"];
 /// A company is only "backed" when it is on such a page or the words say so.
 const BACKED_PAGES: &[&str] = &["portfolio", "companies", "invest", "participation", "portefeuille", "startups"];
 const BACKED_WORDS: &[&str] = &["portfolio", "backed", "invested", "investment", "investments", "led by", "investor in", "investors in"];
@@ -116,8 +101,6 @@ pub struct Checks {
     pub checked: Vec<Fact>,
     /// What they say about themselves that nobody else confirms.
     pub claims: Vec<Fact>,
-    /// What their website doesn't say. Empty when we couldn't tell.
-    pub not_found: Vec<String>,
     /// False when the site could not be tied to this company.
     pub right_company: bool,
 }
@@ -442,30 +425,6 @@ fn facts_from(v: &Value, pages: &[Page], s: &Subject) -> Checks {
         out.checked.insert(0, Fact { kind: "live".into(), text, values: vec![], source: "Website".into(), url: Some(p.url.clone()), quote: None });
     }
 
-    // A person who isn't listed is left out rather than shown as missing: team
-    // pages are often incomplete, and that would count against them.
-    let have: HashSet<&str> = out.checked.iter().map(|f| f.kind.as_str()).collect();
-    let site: String = pages.iter().map(|p| norm(&p.text) + " ").collect();
-    let hint = |words: &[&str]| words.iter().any(|w| has_words(&site, w));
-    let amounts = || {
-        pages.iter().flat_map(|p| p.text.lines()).map(norm).any(|l| {
-            l.split(' ').any(|w| w.starts_with(['$', '€', '£'])) && CHEQUE_HINTS.iter().any(|h| has_words(&l, h))
-        })
-    };
-    let missing: Vec<(&str, &str, bool)> = if s.investor {
-        vec![
-            ("stage", "Stages they invest at", hint(STAGE_HINTS)),
-            ("region", "Where they invest", hint(REGION_HINTS)),
-            ("cheque", "Cheque size", amounts()),
-            ("portfolio", "Companies they backed", hint(PORTFOLIO_HINTS)),
-        ]
-    } else {
-        vec![("customer", "Named customers", hint(CUSTOMER_HINTS))]
-    };
-    // The hints are English words: a site in another language gets no such list.
-    if out.right_company && !pages.iter().any(|p| p.foreign) {
-        out.not_found = missing.iter().filter(|(k, _, hinted)| !have.contains(k) && !hinted).map(|(_, t, _)| t.to_string()).collect();
-    }
     out
 }
 
@@ -581,19 +540,14 @@ async fn load_row(db: &PgPool, who: Who) -> Result<Option<Row>, sqlx::Error> {
 /// confirmed company email and LinkedIn job as they are today.
 pub struct Known {
     pub checks: Checks,
-    pub website: Option<String>,
     pub checked_at: Option<DateTime<Utc>>,
-    /// Why the website couldn't be read the last time, if it couldn't.
-    pub problem: Option<String>,
-    /// This website was read, or tried.
-    pub attempted: bool,
 }
 
 pub async fn load(db: &PgPool, who: Who) -> Option<Known> {
     let row = load_row(db, who).await.map_err(|e| tracing::warn!("company checks {who:?}: {e}")).ok()??;
     #[allow(clippy::type_complexity)]
-    let saved: Option<(Option<String>, Value, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
-        "SELECT website, result, problem, checked_at FROM company_checks WHERE {} = $1",
+    let saved: Option<(Option<String>, Value, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
+        "SELECT website, result, checked_at FROM company_checks WHERE {} = $1",
         who.column()
     ))
     .bind(who.id())
@@ -603,13 +557,11 @@ pub async fn load(db: &PgPool, who: Who) -> Option<Known> {
     .flatten();
     // Checks of a website they no longer have say nothing about them.
     let saved = saved.filter(|(site, ..)| *site == row.website);
-    let attempted = saved.is_some();
-    let mut known = Known { checks: Checks::default(), website: row.website.clone(), checked_at: None, problem: None, attempted };
-    if let Some((_, result, problem, at)) = saved {
+    let mut known = Known { checks: Checks::default(), checked_at: None };
+    if let Some((_, result, at)) = saved {
         known.checks = serde_json::from_value(result).unwrap_or_default();
         known.checks.tidy();
         known.checked_at = at;
-        known.problem = problem;
     }
     if let Some(name) = row.name.as_deref().filter(|n| !n.trim().is_empty()) {
         let verified = match who {
@@ -732,7 +684,7 @@ async fn refresh(db: &PgPool, client: &reqwest::Client, api_key: &str, model: &s
 }
 
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new().route("/backfill", post(backfill)).route("/me", get(mine).post(check_mine))
+    Router::new().route("/backfill", post(backfill))
 }
 
 /// One line of the "Checked by Kevin" list.
@@ -908,7 +860,7 @@ impl Checks {
                 None => l.text,
             })
             .collect();
-        let mut t = format!("Confirmed: {}", if confirmed.is_empty() { "nothing yet".into() } else { confirmed.join("; ") });
+        let mut t = format!("You checked and confirmed: {}", if confirmed.is_empty() { "nothing yet".into() } else { confirmed.join("; ") });
         if !self.claims.is_empty() {
             let said: Vec<&str> = self.claims.iter().map(|f| f.text.as_str()).collect();
             t.push_str(&format!("\nTheir website says (not checked): {}", said.join("; ")));
@@ -918,55 +870,6 @@ impl Checks {
     pub fn has(&self, kind: &str) -> bool {
         self.checked.iter().any(|f| f.kind == kind)
     }
-}
-
-/// A user's own checks, so they can spot a mistake before others see it.
-async fn own_view(state: &AppState, id: Uuid) -> Result<Json<Value>, (StatusCode, String)> {
-    let Some(k) = load(&state.db, Who::User(id)).await else { return Ok(Json(json!({ "checked": [], "claims": [], "not_found": [], "note": null, "pending": false, "checked_at": null }))) };
-    // What to fix, in their words.
-    let note = if k.website.is_none() {
-        Some("Add your website so Kevin can check it.")
-    } else if k.problem.is_some() && k.checked_at.is_none() {
-        Some("Kevin couldn't read your website.")
-    } else if k.checked_at.is_some() && !k.checks.right_company {
-        Some("Kevin couldn't find your company's name on your website.")
-    } else if !k.attempted {
-        Some("Kevin is checking your website.")
-    } else {
-        None
-    };
-    Ok(Json(json!({
-        "checked": k.checks.checked.iter().map(Line::from).collect::<Vec<_>>(),
-        "claims": k.checks.claims.iter().map(Line::from).collect::<Vec<_>>(),
-        "not_found": k.checks.not_found,
-        "note": note,
-        "pending": k.website.is_some() && !k.attempted,
-        "checked_at": k.checked_at,
-    })))
-}
-
-/// GET /company-checks/me
-async fn mine(
-    State(state): State<Arc<AppState>>,
-    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    let user = crate::identity::require_user(&state, bearer.token()).await?;
-    spawn(state.clone(), vec![Who::User(user.id)]);
-    own_view(&state, user.id).await
-}
-
-/// POST /company-checks/me — reads their website again now, after a change.
-async fn check_mine(
-    State(state): State<Arc<AppState>>,
-    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    let user = crate::identity::require_user(&state, bearer.token()).await?;
-    if let Some(key) = &state.ai_api_key {
-        if let Err(e) = refresh(&state.db, &state.http_client, key, &state.gemini_model, Who::User(user.id), true).await {
-            tracing::warn!("company checks {}: {e}", user.id);
-        }
-    }
-    own_view(&state, user.id).await
 }
 
 #[derive(Deserialize)]
@@ -1136,7 +1039,6 @@ mod tests {
         let other = Subject { name: "Zenith Capital".into(), ..investor() };
         let c = facts_from(&json!({"same_company": true, "sector": facts}), &site(), &other);
         assert!(c.checked.is_empty() && !c.right_company);
-        assert!(c.not_found.is_empty()); // we couldn't tell, which is not "missing"
     }
 
     #[test]
@@ -1159,7 +1061,6 @@ mod tests {
         assert!(c.checked.is_empty());
         assert_eq!(c.claims[0].text, "140 paying customers");
         assert!(f("1,000 players", "with more than 1,000 players").claims.is_empty());
-        assert!(c.not_found.is_empty()); // "customers" is on the page
     }
 
     #[test]
@@ -1171,16 +1072,6 @@ mod tests {
         assert!(f("Minnesota", "one of Minnesota's largest clubs").is_empty());
         assert!(f("30+ countries", "Work in 30+ countries").is_empty());
         assert_eq!(f("Nairobi", "Kasuku is based in Nairobi")[0].text, "Based in Nairobi");
-    }
-
-    #[test]
-    fn missing_only_when_nothing_hints_at_it() {
-        let c = |text: &str| {
-            let page = vec![Page { url: "https://acme.vc/".into(), text: format!("Acme Ventures\n{text}"), ..Default::default() }];
-            facts_from(&json!({"same_company": true}), &page, &investor()).not_found
-        };
-        assert_eq!(c("We back founders"), ["Stages they invest at", "Where they invest", "Cheque size", "Companies they backed"]);
-        assert_eq!(c("Seed founders across Kenya. Initial checks of $250K. See our portfolio"), Vec::<String>::new());
     }
 
     #[test]

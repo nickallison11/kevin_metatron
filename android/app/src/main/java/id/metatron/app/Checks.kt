@@ -14,12 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,8 +29,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Instant
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
@@ -52,18 +44,9 @@ data class Criteria(
 
 /** What Kevin confirmed about a company, and what is only their word. */
 @Serializable
-data class Checks(val checked: List<Line>, val saysLabel: String, val says: List<Line>, val notFound: List<String>, val checkedAt: Instant? = null) {
+data class Checks(val checked: List<Line>, val saysLabel: String, val says: List<Line>, val checkedAt: Instant? = null) {
     @Serializable data class Line(val text: String, val source: String? = null, val url: String? = null)
 }
-
-/** The user's own checks (GET /company-checks/me). */
-@Serializable
-data class OwnChecks(
-    val checked: List<Checks.Line>, val claims: List<Checks.Line>, val notFound: List<String>,
-    /** What to fix, when the website couldn't be checked. */
-    val note: String? = null,
-    val pending: Boolean, val checkedAt: Instant? = null,
-)
 
 @Composable
 fun criteriaColor(c: Criteria) = if (c.met == c.total) palette.good else palette.muted
@@ -91,20 +74,18 @@ fun CriteriaBox(c: Criteria) = Card(fill = palette.feature) {
     }
 }
 
-/** `own`: on the company's own profile, under its own title. */
 @Composable
-fun CheckLists(checked: List<Checks.Line>, saysLabel: String, says: List<Checks.Line>, notFound: List<String>, at: Instant?, own: Boolean = false) {
+fun CheckLists(checked: List<Checks.Line>, saysLabel: String, says: List<Checks.Line>, at: Instant?) {
     val p = palette
-    if (checked.isEmpty() && says.isEmpty() && notFound.isEmpty()) return
+    if (checked.isEmpty() && says.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Lines(if (own) "Confirmed" else "Checked by Kevin", R.drawable.check, p.brandText, checked, note = at?.longDay)
+        Lines("Checked by Kevin", R.drawable.check, p.brandText, checked, note = at?.longDay)
         Lines(saysLabel, R.drawable.chat, p.muted, says)
-        Lines(if (own) "Not on your website" else "Not on their website", R.drawable.minus, p.muted, notFound.map { Checks.Line(it) }, p.muted)
     }
 }
 
 @Composable
-private fun Lines(title: String, icon: Int, color: Color, lines: List<Checks.Line>, text: Color = palette.ink, note: String? = null) {
+private fun Lines(title: String, icon: Int, color: Color, lines: List<Checks.Line>, note: String? = null) {
     if (lines.isEmpty()) return
     val muted = palette.muted
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -115,7 +96,7 @@ private fun Lines(title: String, icon: Int, color: Color, lines: List<Checks.Lin
         lines.forEach { l ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(painterResource(icon), null, Modifier.offset(y = 2.dp).size(17.dp), color)
-                Text(l.shown(muted), Modifier.weight(1f), text, style = ui(15))
+                Text(l.shown(muted), Modifier.weight(1f), palette.ink, style = ui(15))
             }
         }
     }
@@ -129,41 +110,4 @@ private fun Checks.Line.shown(muted: Color) = buildAnnotatedString {
     val page = url.filled
     if (page != null) withLink(LinkAnnotation.Url(page, TextLinkStyles(SpanStyle(muted, textDecoration = TextDecoration.Underline)))) { append(from) }
     else withStyle(SpanStyle(muted)) { append(from) }
-}
-
-/**
- * What Kevin confirmed about the user, as their matches see it, so a mistake
- * can be fixed first. A new website is checked again.
- */
-@Composable
-fun OwnChecksCard(book: Book, website: String?, seenBy: String) = Card {
-    val scope = rememberCoroutineScope()
-    var own by remember { mutableStateOf<OwnChecks?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    suspend fun load() {
-        try { own = book.request { book.api.get("/company-checks/me") }; problem = null } catch (e: ApiError) { if (own == null) problem = e.message }
-    }
-    LaunchedEffect(website) {
-        load()
-        // A first check takes a few seconds: look again until it is done.
-        while (own?.pending == true) { delay(6000); load() }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("Checked by Kevin", style = serif(23))
-        Muted("$seenBy see this")
-    }
-    val o = own
-    if (o != null && !busy) {
-        o.note?.let { Muted(it, size = 15) }
-        CheckLists(o.checked, "Your website says", o.claims, o.notFound, o.checkedAt, own = true)
-        if (website.filled != null && !o.pending) Pill("Check again", primary = false) {
-            busy = true
-            scope.launch {
-                try { own = book.request { book.api.post("/company-checks/me") }; problem = null } catch (e: ApiError) { problem = e.message }
-                busy = false
-            }
-        }
-    } else if (busy || problem == null) Loader()
-    problem?.let { Bad(it) }
 }

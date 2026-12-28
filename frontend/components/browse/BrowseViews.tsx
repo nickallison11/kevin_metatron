@@ -369,8 +369,10 @@ export function BrowseViews({
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <Name item={it} className="truncate font-serif text-[19px] font-normal leading-tight text-[var(--text)]" />
                         <span className="truncate text-xs text-[var(--text-muted)]">{[it.place, it.chips[0], it.score].filter(Boolean).join(" · ")}</span>
+                        <span className="mt-1 flex empty:hidden">
+                          <CriteriaChip criteria={matches[it.id]?.criteria} />
+                        </span>
                       </div>
-                      <CriteriaChip criteria={matches[it.id]?.criteria} />
                     </div>,
                     n++,
                   ),
@@ -391,9 +393,11 @@ export function BrowseViews({
                 <LogoTile name={it.name} url={it.logoUrl} size={48} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <Name item={it} className="truncate font-serif text-[21px] font-normal leading-tight text-[var(--text)]" />
-                  {it.place && <span className="text-[13px] text-[var(--text-muted)]">{it.place}</span>}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+                    {it.place && <span className="text-[13px] text-[var(--text-muted)]">{it.place}</span>}
+                    <CriteriaChip criteria={matches[it.id]?.criteria} />
+                  </div>
                 </div>
-                <CriteriaChip criteria={matches[it.id]?.criteria} big />
               </div>
               <p className="line-clamp-3 text-sm leading-relaxed text-[var(--text-muted)]">{it.text || "No description yet."}</p>
               {it.chips.length > 0 && (

@@ -730,8 +730,72 @@ pub struct Line {
 impl From<&Fact> for Line {
     fn from(f: &Fact) -> Self {
         let url = f.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-        Self { text: f.text.clone(), source: Some(f.source.clone()), url }
+        let range = (f.kind == "stage").then(|| stage_range(&f.values, f.quote.as_deref()?)).flatten();
+        let text = range.map_or_else(|| f.text.clone(), |r| format!("Stages: {r}"));
+        Self { text, source: Some(f.source.clone()), url }
     }
+}
+
+/// "Seed to Series C" when that is what the website says: the reader returns
+/// the two ends, which on their own say the firm skips the rounds between.
+fn stage_range(values: &[String], quote: &str) -> Option<String> {
+    const STAGES: &[(&str, &str)] = &[
+        ("pre seed", "Pre-seed"), ("series seed", "Seed"), ("seed", "Seed"), ("early", "Early stage"), ("venture", "Venture"),
+        ("pre series a", "Pre-Series A"), ("series a", "Series A"), ("series b", "Series B"), ("series c", "Series C"),
+        ("series d", "Series D"), ("series e", "Series E"), ("series f", "Series F"),
+        ("growth", "Growth"), ("later", "Later stage"), ("late", "Late stage"), ("pre ipo", "Pre-IPO"), ("ipo", "IPO"),
+    ];
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .replace(['\u{2013}', '\u{2014}'], " to ")
+            .replace(" - ", " to ")
+            .replace('-', " ")
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+            .filter(|w| !w.is_empty())
+            .collect()
+    };
+    // The stage that starts here, and how many words it takes.
+    let stage = |w: &[String]| {
+        let (words, name) = STAGES
+            .iter()
+            .filter(|(k, _)| k.split(' ').eq(w.iter().take(k.split(' ').count()).map(String::as_str)))
+            .map(|(k, name)| (k.split(' ').count(), *name))
+            .max()?;
+        let after = w.get(words).is_some_and(|x| matches!(x.as_str(), "stage" | "stages" | "round" | "rounds"));
+        Some((name, words + usize::from(after)))
+    };
+    let q = words(quote);
+    let ranges = (0..q.len()).filter_map(|start| {
+        let (first, n) = stage(&q[start..])?;
+        let mut at = start + n;
+        let mut found = vec![first];
+        while q.get(at).is_some_and(|w| matches!(w.as_str(), "to" | "through" | "until")) {
+            let to = at + 1 + usize::from(q.get(at + 1).is_some_and(|w| w == "the"));
+            let Some((next, n)) = q.get(to..).and_then(stage) else { break };
+            found.push(next);
+            at = to + n;
+        }
+        (found.len() > 1).then_some(found)
+    });
+    // Only when it covers everything the reader found, so nothing gets lost.
+    let covered = |found: &[&str]| {
+        values.iter().all(|v| {
+            let w = words(v);
+            let mut at = 0;
+            while at < w.len() {
+                match stage(&w[at..]) {
+                    Some((name, n)) if found.contains(&name) => at += n,
+                    _ if matches!(w[at].as_str(), "to" | "through" | "and") => at += 1,
+                    _ => return false,
+                }
+            }
+            true
+        })
+    };
+    let r = ranges.into_iter().find(|r| covered(r))?;
+    let (first, last) = (r.first()?, r.last()?);
+    (first != last).then(|| format!("{first} to {last}"))
 }
 
 impl Checks {
@@ -875,6 +939,24 @@ async fn backfill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_of_stages_stays_a_range() {
+        let r = |values: &[&str], quote: &str| stage_range(&values.iter().map(|v| v.to_string()).collect::<Vec<_>>(), quote);
+        assert_eq!(r(&["Seed", "Series C"], "Seed to Series C.").as_deref(), Some("Seed to Series C"));
+        assert_eq!(r(&["pre-seed"], "Founder-centric approach from pre-seed to IPO").as_deref(), Some("Pre-seed to IPO"));
+        assert_eq!(r(&["growth", "Pre Seed"], "We support pre-seed to growth stage companies that embed finance").as_deref(), Some("Pre-seed to Growth"));
+        assert_eq!(r(&["Pre-Seed", "Series C"], "companies from Pre-Seed stage to Series C with a focus on technology").as_deref(), Some("Pre-seed to Series C"));
+        assert_eq!(r(&["Series Seed", "Series B"], "We invest from the Series Seed through the Series B to help").as_deref(), Some("Seed to Series B"));
+        assert_eq!(r(&["seed- and growth-stage"], "focuses on seed- to growth-stage investments").as_deref(), Some("Seed to Growth"));
+        assert_eq!(r(&["seed", "growth"], "with your team\u{2014}from seed to growth to IPO.").as_deref(), Some("Seed to IPO"));
+        assert_eq!(r(&["Seed \u{2013} Series A"], "Early Seed \u{2013} Series A Check size $1-15 MM").as_deref(), Some("Seed to Series A"));
+        // A list stays a list, and nothing the range leaves out is dropped.
+        assert_eq!(r(&["pre-seed", "seed"], "teaming up at the pre-seed and seed stage"), None);
+        assert_eq!(r(&["Seed", "Series A"], "We back Seed and Series A companies"), None);
+        assert_eq!(r(&["Seed - Series A", "Growth Stage / Series B+"], "Early Seed - Series A Check size $1-15 MM"), None);
+        assert_eq!(r(&["Seed", "Series A", "Series B"], "Seed to Series B, with a focus on Series A"), None);
+    }
 
     fn investor() -> Subject {
         Subject { investor: true, name: "Acme Ventures".into(), person: Some("Jane Doe".into()), website: None, listed: String::new() }

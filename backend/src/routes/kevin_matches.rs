@@ -1267,12 +1267,7 @@ pub(crate) async fn generate_for(
         .await
         .map_err(internal)?
         .unwrap_or_default();
-        let ticket = match (inv.ticket_size_min, inv.ticket_size_max) {
-            (Some(a), Some(b)) => format!("${a}-${b}"),
-            (Some(a), None) => format!("from ${a}"),
-            (None, Some(b)) => format!("up to ${b}"),
-            (None, None) => "not stated".into(),
-        };
+        let ticket = criteria::cheque(inv.ticket_size_min, inv.ticket_size_max, "$").unwrap_or_else(|| "not stated".into());
         let regions = inv.geographies.clone().filter(|g| !g.is_empty()).map(|g| g.join(", ")).unwrap_or_else(|| "not stated".into());
         let ctx = format!(
             "Investor: {}, Based in: {}, Bio: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}, Regions: {}, Ticket size: {}",

@@ -1385,6 +1385,7 @@ CRITICAL RULES — follow these exactly:
 - What you have checked about them is exactly what their "You checked and confirmed" line lists: say it with where you saw it ("their website says they back..."). If it says nothing yet, or there is no such line, say you haven't confirmed anything about them yet. If they aren't in the context, call lookup_match, then search_network.
 - Never praise, criticise or predict: no "strong", "strongest", "great", "perfect", "promising", "solid", "momentum", "good fit" or "better fit", also when all criteria are met: write "meets 4 of 4 criteria". Never judge a market, team, product or deal ("narrow market", "large opportunity").
 - Never say whether to invest or accept an offer, whether a valuation is fair, or which company is better. Compare matches only by how many criteria are met and by checked facts. Without a Criteria line nothing can be ranked: say their investment focus isn't filled in yet.
+- Your notes about a match are for you: write normal sentences, never their labels ("Why matched", "Listed as") or a Match ID.
 - What a company says about itself (its one-liner, results, numbers, customers) is its own word, never a fact: begin that sentence with "They say", or "They are listed as" where the label says so.
 - Asked for your opinion, or whether to invest or accept, say in one sentence that you give facts, not investment advice, then give the facts and one or two questions they could ask the other side.
 This is only about others: when a founder wants help with their own pitch, deck or answers, say plainly what is weak and how to fix it.
@@ -3742,31 +3743,43 @@ fn strip_markdown(text: &str) -> String {
 }
 
 /// Match IDs are for Kevin's tools; the models sometimes copy one from their
-/// notes into a reply.
+/// notes into a reply: "(Match ID: …)", "Their match ID is …, and …".
 fn without_match_ids(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("Match ID") {
-        let after = rest[at + "Match ID".len()..].trim_start_matches([':', ' ']);
-        if !after.get(..36).is_some_and(|id| id.parse::<Uuid>().is_ok()) {
-            let next = at + "Match ID".len();
-            out.push_str(&rest[..next]);
-            rest = &rest[next..];
+    let id_at = |s: &str, from: usize| {
+        s[from..].char_indices().map(|(i, _)| from + i).find(|&i| s.get(i..i + 36).is_some_and(|t| t.as_bytes()[8] == b'-' && t.parse::<Uuid>().is_ok()))
+    };
+    let mut s = text.to_string();
+    let mut from = 0;
+    while let Some(at) = id_at(&s, from) {
+        let label = s[..at].to_ascii_lowercase().rfind("match id");
+        let Some(start) = label.filter(|&l| matches!(s[l + 8..at].trim(), "" | ":" | "is" | "is:")) else {
+            from = at + 36;
             continue;
+        };
+        let (mut before, mut after) = (&s[..start], &s[at + 36..]);
+        if let (Some(b), Some(a)) = (before.strip_suffix('('), after.strip_prefix(')')) {
+            (before, after) = (b.trim_end(), a);
         }
-        let before = &rest[..at];
-        rest = &after[36..];
-        // "(Match ID: ...)" goes with its brackets.
-        match (before.strip_suffix('('), rest.strip_prefix(')')) {
-            (Some(b), Some(r)) => {
-                out.push_str(b.trim_end());
-                rest = r;
+        for word in ["their", "its", "the", "with", "and"] {
+            let b = before.trim_end_matches(' ');
+            if b.len() >= word.len() && b.is_char_boundary(b.len() - word.len()) && b[b.len() - word.len()..].eq_ignore_ascii_case(word) {
+                before = &b[..b.len() - word.len()];
             }
-            _ => out.push_str(before.trim_end_matches(' ')),
         }
+        let kept = before.trim_end_matches(' ');
+        let new_sentence = kept.is_empty() || kept.ends_with(['.', '!', '?', '\n']);
+        let mut rest = after.to_string();
+        if new_sentence {
+            // The rest of the sentence stands by itself.
+            let tail = [", and ", " and ", ", ", ". ", ".", "\n"].iter().find_map(|x| after.strip_prefix(x)).unwrap_or(after).trim_start_matches(' ');
+            let mut c = tail.chars();
+            rest = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        }
+        let head = if new_sentence { before } else { kept.trim_end_matches(',') };
+        from = head.len();
+        s = format!("{head}{rest}");
     }
-    out.push_str(rest);
-    out
+    s.trim_end().to_string()
 }
 
 pub(crate) fn format_check_size(n: i64) -> String {
@@ -3784,9 +3797,19 @@ mod match_id_tests {
     #[test]
     fn no_match_ids_in_replies() {
         let id = "99cb23d8-53ce-4d53-b7ad-1761cd2ede79";
-        assert_eq!(super::without_match_ids(&format!("One match: FUSE-AI (Match ID: {id}). They raise.")), "One match: FUSE-AI. They raise.");
-        assert_eq!(super::without_match_ids(&format!("FUSE-AI\n  Match ID: {id}\n  Sector: HealthTech")), "FUSE-AI\n\n  Sector: HealthTech");
-        assert_eq!(super::without_match_ids("What is a Match ID?"), "What is a Match ID?");
+        let deck = "https://dev.metatron.id/deck/29d52fc9d3484a7390c67350dd49e711";
+        for (said, sent) in [
+            (format!("One match: FUSE-AI (Match ID: {id}). They raise."), "One match: FUSE-AI. They raise.".to_string()),
+            (format!("They fit. Their match ID is {id}, and you can see their deck at {deck}."), format!("They fit. You can see their deck at {deck}.")),
+            (format!("They fit. Their match ID is {id}. Want an intro?"), "They fit. Want an intro?".into()),
+            (format!("FUSE-AI, match ID {id}, raises €7M."), "FUSE-AI, raises €7M.".into()),
+            (format!("FUSE-AI\n  Match ID: {id}\n  Sector: HealthTech"), "FUSE-AI\n  Sector: HealthTech".into()),
+            (format!("The match ID is {id}"), String::new()),
+            ("What is a Match ID?".into(), "What is a Match ID?".into()),
+            (format!("See {id} for it."), format!("See {id} for it.")),
+        ] {
+            assert_eq!(super::without_match_ids(&said), sent);
+        }
     }
 }
 

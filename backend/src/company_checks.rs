@@ -607,6 +607,7 @@ pub async fn load(db: &PgPool, who: Who) -> Option<Known> {
     let mut known = Known { checks: Checks::default(), website: row.website.clone(), checked_at: None, problem: None, attempted };
     if let Some((_, result, problem, at)) = saved {
         known.checks = serde_json::from_value(result).unwrap_or_default();
+        known.checks.tidy();
         known.checked_at = at;
         known.problem = problem;
     }
@@ -730,9 +731,72 @@ pub struct Line {
 impl From<&Fact> for Line {
     fn from(f: &Fact) -> Self {
         let url = f.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-        let range = (f.kind == "stage").then(|| stage_range(&f.values, f.quote.as_deref()?)).flatten();
-        let text = range.map_or_else(|| f.text.clone(), |r| format!("Stages: {r}"));
-        Self { text, source: Some(f.source.clone()), url }
+        Self { text: f.text.clone(), source: Some(f.source.clone()), url }
+    }
+}
+
+/// The place in the website's words: "European startups" -> "Europe".
+/// None for words that name no place ("countries", "nationwide").
+fn place_name(v: &str) -> Option<String> {
+    const WORLD: &[&str] = &["globally", "global", "global markets", "around the world", "worldwide", "all geographies", "many parts of the world", "anywhere"];
+    const NOWHERE: &[&str] = &["", "countries", "nationally", "nationwide", "national", "regions", "markets", "here"];
+    const NAMES: &[(&str, &str)] = &[
+        ("european", "Europe"), ("african", "Africa"), ("indian", "India"), ("israeli", "Israel"), ("asian", "Asia"), ("chinese", "China"),
+        ("nordic", "Nordics"), ("latin american", "Latin America"), ("north american", "North America"), ("american", "US"),
+        ("america", "US"), ("usa", "US"), ("u.s.", "US"), ("united states", "US"), ("southeast asian", "Southeast Asia"),
+        ("emerging markets", "Emerging markets"), ("australian", "Australia"), ("canadian", "Canada"), ("german", "Germany"),
+        ("british", "UK"), ("french", "France"), ("japanese", "Japan"), ("korean", "Korea"), ("brazilian", "Brazil"),
+    ];
+    let mut t = v.trim().trim_end_matches(['.', ',']).to_string();
+    if v.trim().to_lowercase().ends_with("u.s.") {
+        t.push('.');
+    }
+    // Longest first; each may leave another behind ("US-based companies").
+    let ends = ["companies", "company", "founders", "startups", "businesses", "headquartered", "based", "region"];
+    loop {
+        let low = t.to_lowercase();
+        let start = ["across ", "in ", "the "].iter().find(|w| low.starts_with(**w)).map(|w| w.len());
+        let end = ends.iter().find(|w| low.strip_suffix(**w).is_some_and(|r| r.is_empty() || r.ends_with([' ', '-']))).map(|w| w.len());
+        match (start, end) {
+            (Some(n), _) => t = t[n..].trim().to_string(),
+            (_, Some(n)) => t = t[..t.len() - n].trim_end_matches([' ', '-']).to_string(),
+            _ => break,
+        }
+    }
+    let low = t.to_lowercase();
+    if WORLD.contains(&low.as_str()) {
+        return Some("Worldwide".into());
+    }
+    // A whole sentence is not a place.
+    if NOWHERE.contains(&low.as_str()) || t.split_whitespace().count() > 5 {
+        return None;
+    }
+    Some(NAMES.iter().find(|(k, _)| *k == low).map_or(t, |(_, name)| name.to_string()))
+}
+
+impl Checks {
+    /// How the saved facts read on a card. Done when they are loaded, so
+    /// better wording needs no new visit to the website.
+    fn tidy(&mut self) {
+        self.checked.retain_mut(|f| {
+            if f.kind == "stage" {
+                if let Some(range) = f.quote.as_deref().and_then(|q| stage_range(&f.values, q)) {
+                    f.text = format!("Stages: {range}");
+                }
+            }
+            if f.kind == "region" {
+                let mut places: Vec<String> = vec![];
+                for p in f.values.iter().filter_map(|v| place_name(v)) {
+                    if !places.contains(&p) {
+                        places.push(p);
+                    }
+                }
+                places.truncate(3);
+                f.text = format!("Where they invest: {}", list(&places));
+                return !places.is_empty();
+            }
+            true
+        });
     }
 }
 
@@ -939,6 +1003,35 @@ async fn backfill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_read_as_places() {
+        for (text, want) in [
+            ("European", Some("Europe")),
+            ("European startups", Some("Europe")),
+            ("Indian businesses", Some("India")),
+            ("Latin American", Some("Latin America")),
+            ("U.S. based", Some("US")),
+            ("U.S.-based", Some("US")),
+            ("US-based companies", Some("US")),
+            ("Midwest-headquartered companies", Some("Midwest")),
+            ("across the US", Some("US")),
+            ("the United States", Some("US")),
+            ("U.S.", Some("US")),
+            ("ALL geographies", Some("Worldwide")),
+            ("APAC region", Some("APAC")),
+            ("Nordic founders", Some("Nordics")),
+            ("US & Canada", Some("US & Canada")),
+            ("San Francisco Bay Area", Some("San Francisco Bay Area")),
+            ("CEE and Ukrainian founders", Some("CEE and Ukrainian")),
+            ("outside of the US", Some("outside of the US")),
+            ("countries", None),
+            ("nationwide", None),
+            ("founders anywhere who want to win customers here", None),
+        ] {
+            assert_eq!(place_name(text).as_deref(), want, "{text}");
+        }
+    }
 
     #[test]
     fn a_range_of_stages_stays_a_range() {

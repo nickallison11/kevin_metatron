@@ -121,12 +121,13 @@ data class StartupProfile(
 data class Pitch(
     val id: String, val description: String? = null, val problem: String? = null, val solution: String? = null, val marketSize: String? = null,
     val businessModel: String? = null, val traction: String? = null, val fundingAsk: String? = null, val incorporationCountry: String? = null,
-    val useOfFunds: String? = null, val teamMembers: List<Member>? = null,
+    val useOfFunds: String? = null, val whyNow: String? = null, val progress: String? = null, val competitors: String? = null,
+    val teamBackground: String? = null, val teamMembers: List<Member>? = null,
 ) {
     /** One text of the pitch. `key` is the server's name for it. */
     class Text(val label: String, val key: String, val short: Boolean = false, val get: (Pitch) -> String?)
     class Section(val key: String, val label: String, vararg val texts: Text) {
-        fun done(p: Pitch) = if (texts.isEmpty()) p.team.isNotEmpty() else texts.all { it.get(p).filled != null }
+        fun done(p: Pitch) = (key != "team" || p.team.isNotEmpty()) && texts.all { it.get(p).filled != null }
     }
     val team get() = teamMembers.orEmpty().filter { it.name.filled != null }
 
@@ -134,12 +135,15 @@ data class Pitch(
         /** The website's pitch sections, in page order (lib/pitchSections.ts). */
         val sections = listOf(
             Section("overview", "Overview", Text("What does the company do?", "description") { it.description }),
-            Section("problem", "Problem & solution", Text("The problem", "problem") { it.problem }, Text("Our solution", "solution") { it.solution }),
-            Section("market", "Market & model", Text("Market size", "market_size") { it.marketSize }, Text("Business model", "business_model") { it.businessModel }),
-            Section("traction", "Traction", Text("What have you achieved so far?", "traction") { it.traction }),
+            Section("problem", "Problem & solution", Text("The problem", "problem") { it.problem }, Text("Our solution", "solution") { it.solution },
+                Text("Competitors, and what makes you different", "competitors") { it.competitors }),
+            Section("market", "Market & model", Text("Market size", "market_size") { it.marketSize }, Text("Why now?", "why_now") { it.whyNow },
+                Text("Business model", "business_model") { it.businessModel }),
+            Section("traction", "Traction", Text("What have you achieved so far?", "traction") { it.traction },
+                Text("What got done in the last 3 months?", "progress") { it.progress }),
             Section("raise", "The raise", Text("Raising", "funding_ask", true) { it.fundingAsk }, Text("Incorporated in", "incorporation_country", true) { it.incorporationCountry }),
             Section("funds", "Use of funds", Text("Where will the money go?", "use_of_funds") { it.useOfFunds }),
-            Section("team", "Team"),
+            Section("team", "Team", Text("What did the founders do before this?", "team_background") { it.teamBackground }),
         )
     }
 }

@@ -17,7 +17,11 @@ const PITCH_FIELDS: &[(&str, &str)] = &[
     ("solution", "How it solves it"),
     ("market_size", "The market and its size"),
     ("business_model", "How it makes money"),
+    ("why_now", "What changed that makes this the right time"),
+    ("competitors", "Who else does this, and what is different about them"),
     ("traction", "Users, revenue, growth and other traction"),
+    ("progress", "What they got done in the last 3 months"),
+    ("team_background", "What the founders did before this, with results, and how they know the problem"),
     ("funding_ask", "How much they're raising and on what terms"),
     ("use_of_funds", "What the money will be spent on"),
     ("incorporation_country", "Where the company is incorporated"),
@@ -64,7 +68,7 @@ fn tool_specs(role: &str) -> Vec<(&'static str, &'static str, Value, Vec<&'stati
         );
         specs.push((
             "update_pitch",
-            "Save the founder's pitch sections on metatron (overview, problem, solution, market, business model, traction, funding ask, use of funds, team size, team members). Write each in their words, as full sentences. Only pass the sections they gave; the rest stay as they are.",
+            "Save the founder's pitch sections on metatron (overview, problem, solution, competitors, market, why now, business model, traction, recent progress, funding ask, use of funds, team background, team size, team members). Write each in their words, as full sentences. Only pass the sections they gave; the rest stay as they are.",
             Value::Object(pitch),
             vec![],
         ));
@@ -308,6 +312,10 @@ async fn update_pitch(state: &AppState, user_id: Uuid, input: &Value) -> String 
                incorporation_country = COALESCE($10, incorporation_country),
                team_size = COALESCE($11, team_size),
                team_members = COALESCE($12, team_members),
+               why_now = COALESCE($13, why_now),
+               progress = COALESCE($14, progress),
+               competitors = COALESCE($15, competitors),
+               team_background = COALESCE($16, team_background),
                updated_at = now()
            WHERE id = $1"#,
     )
@@ -323,6 +331,10 @@ async fn update_pitch(state: &AppState, user_id: Uuid, input: &Value) -> String 
     .bind(get("incorporation_country"))
     .bind(team_size)
     .bind(team_members)
+    .bind(get("why_now"))
+    .bind(get("progress"))
+    .bind(get("competitors"))
+    .bind(get("team_background"))
     .execute(&state.db)
     .await;
     match result {

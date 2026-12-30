@@ -1736,7 +1736,8 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
     if let Ok(rows) = sqlx::query_as::<_, PitchCtx>(
         r#"
         SELECT title, description, problem, solution, market_size, business_model,
-               traction, funding_ask, use_of_funds, incorporation_country, team_size, team_members
+               traction, funding_ask, use_of_funds, incorporation_country, team_size, team_members,
+               why_now, progress, competitors, team_background
         FROM pitches WHERE created_by = $1 ORDER BY created_at DESC LIMIT 3
         "#,
     )
@@ -1768,6 +1769,11 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                     }
                     if let Some(v) = p.traction {
                         s.push_str(&format!("\n  Traction: {v}"));
+                    }
+                    for (label, v) in [("Why now", p.why_now), ("Last 3 months", p.progress), ("Competitors", p.competitors), ("Founders' background", p.team_background)] {
+                        if let Some(v) = v {
+                            s.push_str(&format!("\n  {label}: {v}"));
+                        }
                     }
                     if let Some(v) = p.funding_ask {
                         s.push_str(&format!("\n  Funding ask: {v}"));
@@ -2145,6 +2151,10 @@ struct PitchCtx {
     incorporation_country: Option<String>,
     team_size: Option<i32>,
     team_members: Option<sqlx::types::Json<serde_json::Value>>,
+    why_now: Option<String>,
+    progress: Option<String>,
+    competitors: Option<String>,
+    team_background: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]

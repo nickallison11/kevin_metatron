@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
-    routing::get,
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
     Json, Router,
 };
 use axum_extra::{
@@ -14,12 +14,14 @@ use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::angel_method as method;
 use crate::identity::require_user;
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(get_own_score).post(generate_score))
+        .route("/try", post(try_method))
         .route("/:user_id", get(get_score_by_id))
 }
 
@@ -434,4 +436,163 @@ Return ONLY valid JSON, no markdown, no code fences:
         score: redact_breakdown_if_free(row, user.is_basic, user.is_pro),
         up_to_date: true,
     }))
+}
+
+// ---- The 15-question score, next to the one above until it is tested ----
+
+/// What Kevin made of a startup's answers.
+#[derive(Serialize, Debug)]
+pub(crate) struct Rated {
+    stage: &'static str,
+    /// Per question, in the order they are asked.
+    answers: Vec<(&'static str, method::Answer)>,
+    /// Points and the most there are, per area.
+    areas: Vec<(&'static str, i32, i32)>,
+    answered: usize,
+    links: i32,
+    /// None with too few answers.
+    score: Option<i32>,
+}
+
+/// Rates what this founder has told Kevin (their pitch and deck) and saves
+/// it. None when there is nothing to rate, or the startup is past Series A.
+pub(crate) async fn rate_founder(state: &AppState, user_id: Uuid) -> Result<Option<Rated>, (StatusCode, String)> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        company_name: Option<String>,
+        one_liner: Option<String>,
+        sector: Option<String>,
+        stage: Option<String>,
+        deck_text: Option<String>,
+        pitch: Option<sqlx::types::Json<Value>>,
+        founder_linkedin: bool,
+        other_links: i32,
+        tier: String,
+    }
+    let Some(r): Option<Row> = sqlx::query_as(
+        r#"SELECT p.company_name, p.one_liner, p.sector, p.deck_text,
+                  COALESCE(NULLIF(TRIM(p.stage), ''), pi.stage) AS stage, to_jsonb(pi) AS pitch,
+                  NULLIF(TRIM(u.linkedin_url), '') IS NOT NULL AS founder_linkedin,
+                  num_nonnulls(NULLIF(TRIM(p.website), ''), NULLIF(TRIM(p.company_linkedin_url), ''),
+                               NULLIF(TRIM(p.company_x_url), ''), NULLIF(TRIM(p.company_github_url), '')) AS other_links,
+                  CASE WHEN u.is_pro THEN 'pro' WHEN u.is_basic THEN 'basic' ELSE 'free' END AS tier
+             FROM users u
+             JOIN profiles p ON p.user_id = u.id
+             LEFT JOIN LATERAL (SELECT * FROM pitches WHERE created_by = u.id ORDER BY created_at DESC LIMIT 1) pi ON true
+            WHERE u.id = $1 AND u.role::text = 'STARTUP'"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal)?
+    else {
+        return Ok(None);
+    };
+    let Some(stage) = r.stage.as_deref().and_then(method::Stage::parse) else { return Ok(None) };
+    let pitch = r.pitch.map(|p| p.0).unwrap_or_default();
+    let field = |k: &str| pitch[k].as_str().map(str::to_string);
+    let told = method::Told {
+        lines: vec![
+            ("Company", r.company_name),
+            ("In one line", r.one_liner),
+            ("Sector", r.sector),
+            ("Overview", field("description")),
+            ("Problem", field("problem")),
+            ("Solution", field("solution")),
+            ("Competitors", field("competitors")),
+            ("Market", field("market_size")),
+            ("Why now", field("why_now")),
+            ("How it earns money", field("business_model")),
+            ("Traction", field("traction")),
+            ("Last 3 months", field("progress")),
+            ("Raising", field("funding_ask")),
+            ("Use of funds", field("use_of_funds")),
+            ("What the founders did before", field("team_background")),
+            ("People working on it", pitch["team_size"].as_i64().map(|n| n.to_string())),
+        ],
+        team: pitch["team_members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let name = m["name"].as_str().map(str::trim).filter(|n| !n.is_empty())?;
+                Some((name.to_string(), m["role"].as_str().unwrap_or_default().trim().to_string()))
+            })
+            .collect(),
+        deck: r.deck_text,
+    };
+    let Some(key) = state.ai_api_key.as_deref() else {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "AI is not configured.".into()));
+    };
+    let (answers, usage) = method::rate(&state.http_client, key, stage, &told).await;
+    if usage.input_tokens > 0 {
+        crate::cost::record_llm_usage(
+            &state.db, Some(user_id), Some("STARTUP"), Some(&r.tier), "angel_score", "gemini", method::MODEL,
+            usage.input_tokens, usage.output_tokens,
+        )
+        .await;
+    }
+    let answers = answers.map_err(|e| {
+        tracing::warn!("angel score {user_id}: {e}");
+        (StatusCode::BAD_GATEWAY, "Kevin couldn't work out the Angel Score just now. Try again in a few minutes.".to_string())
+    })?;
+
+    let links = method::link_points(r.founder_linkedin, r.other_links.max(0) as usize);
+    let points = method::areas(stage, &answers);
+    let rated = Rated {
+        stage: stage.name(),
+        areas: method::AREAS.iter().zip(points).zip(stage.weights()).map(|((a, p), of)| (*a, p, of)).collect(),
+        answered: method::answered(&answers),
+        links,
+        score: method::score(stage, &answers, links),
+        answers: method::QUESTIONS.iter().zip(answers).map(|(q, a)| (q.key, a)).collect(),
+    };
+    sqlx::query(
+        r#"INSERT INTO angel_ratings (founder_user_id, method, stage, answers, areas, answered, links, score)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (founder_user_id) DO UPDATE SET
+               method = EXCLUDED.method, stage = EXCLUDED.stage, answers = EXCLUDED.answers, areas = EXCLUDED.areas,
+               answered = EXCLUDED.answered, links = EXCLUDED.links, score = EXCLUDED.score, generated_at = now()"#,
+    )
+    .bind(user_id)
+    .bind(method::METHOD)
+    .bind(rated.stage)
+    .bind(serde_json::to_value(&rated.answers).unwrap_or_default())
+    .bind(serde_json::to_value(&rated.areas).unwrap_or_default())
+    .bind(rated.answered as i32)
+    .bind(rated.links)
+    .bind(rated.score)
+    .execute(&state.db)
+    .await
+    .map_err(internal)?;
+    Ok(Some(rated))
+}
+
+#[derive(serde::Deserialize)]
+struct TryRequest {
+    email: String,
+}
+
+/// POST /angel-score/try (x-cron-secret) — works out the 15-question score of
+/// one founder and returns every rating. Nothing on the platform shows it yet.
+async fn try_method(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<TryRequest>,
+) -> Result<Json<Option<Rated>>, (StatusCode, String)> {
+    let expected = state
+        .cron_secret
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "CRON_SECRET not configured".to_string()))?;
+    if headers.get("x-cron-secret").and_then(|v| v.to_str().ok()) != Some(expected) {
+        return Err((StatusCode::UNAUTHORIZED, "invalid cron secret".into()));
+    }
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE LOWER(email) = LOWER(TRIM($1))")
+        .bind(&body.email)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .ok_or((StatusCode::NOT_FOUND, "no such account".to_string()))?;
+    rate_founder(&state, id).await.map(Json)
 }

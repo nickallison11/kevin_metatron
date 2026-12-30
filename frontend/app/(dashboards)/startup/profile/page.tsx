@@ -14,7 +14,7 @@ import { STAGES } from "@/lib/stages";
 import { LinkedInFacts } from "@/components/profile/LinkedInFacts";
 import { ProfileHeading } from "@/components/profile/ProfileHeading";
 import { Missing, Pill, ProfileSection, Row, Rows, prose } from "@/components/profile/ProfileSection";
-import { SECTIONS, membersFrom, pitchProgress, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
+import { SECTIONS, membersFrom, pitchProgress, sectionComplete, type Member, type Pitch, type PitchField, type Section } from "@/lib/pitchSections";
 import MetatronLoader from "@/components/MetatronLoader";
 
 /* ---------------- types ---------------- */
@@ -190,7 +190,9 @@ export default function StartupProfilePage() {
           : "unread";
   const members = membersFrom(pitch?.team_members);
   const value = (f: PitchField) => String((pitch?.[f] as string | null | undefined) ?? "").trim();
-  const complete = (s: Section) => (s.team ? members.length > 0 : (s.fields ?? []).every((x) => value(x.f)));
+  const complete = (s: Section) => sectionComplete(pitch, s);
+  /** Nothing filled in yet. */
+  const blank = (s: Section) => !(s.team && members.length) && !(s.fields ?? []).some((x) => value(x.f));
   const doneCount = SECTIONS.filter(complete).length;
   const name = profile?.company_name?.trim() || "Your startup";
 
@@ -390,13 +392,10 @@ export default function StartupProfilePage() {
 
   /* ---------- pitch sections ---------- */
   function startEdit(s: Section) {
-    if (s.team) {
-      setTeam(members.length ? members : [{ name: "", role: "", linkedin: "" }]);
-    } else {
-      const d: Record<string, string> = {};
-      for (const x of s.fields ?? []) d[x.f] = value(x.f);
-      setDraft(d);
-    }
+    if (s.team) setTeam(members.length ? members : [{ name: "", role: "", linkedin: "" }]);
+    const d: Record<string, string> = {};
+    for (const x of s.fields ?? []) d[x.f] = value(x.f);
+    setDraft(d);
     setEditing(s.k);
     window.setTimeout(() => {
       const el = document.getElementById(`sec-${s.k}`);
@@ -415,10 +414,9 @@ export default function StartupProfilePage() {
         body.team_members = team
           .map((m) => ({ name: m.name.trim(), role: m.role.trim(), linkedin: m.linkedin.trim() }))
           .filter((m) => m.name);
-      } else {
-        // Empty string (not null) so clearing a field sticks — the API keeps a field when it gets null.
-        for (const x of s.fields ?? []) body[x.f] = (draft[x.f] ?? "").trim();
       }
+      // Empty string (not null) so clearing a field sticks — the API keeps a field when it gets null.
+      for (const x of s.fields ?? []) body[x.f] = (draft[x.f] ?? "").trim();
       let res: Response;
       if (pitch) {
         res = await fetch(`${API_BASE}/pitches/${pitch.id}`, { method: "PUT", headers: authJsonHeaders(token), body: JSON.stringify(body) });
@@ -736,12 +734,10 @@ export default function StartupProfilePage() {
           <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
             {SECTIONS.map((s) => {
               const id = `sec-${s.k}`;
-              const ok = complete(s);
-
               if (editing === s.k) {
                 return (
                   <ProfileSection key={s.k} id={id} title={s.label} editing>
-                    {s.team ? (
+                    {s.team && (
                       <div className="flex flex-col gap-2.5">
                         {team.map((m, i) => (
                           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
@@ -757,18 +753,17 @@ export default function StartupProfilePage() {
                           + Add member
                         </button>
                       </div>
-                    ) : (
-                      (s.fields ?? []).map((x) => (
-                        <label key={x.f} className="flex flex-col gap-1.5 text-[13px] font-semibold">
-                          {x.label}
-                          {x.short ? (
-                            <input className={input} value={draft[x.f] ?? ""} onChange={(e) => setDraft({ ...draft, [x.f]: e.target.value })} />
-                          ) : (
-                            <textarea rows={4} className={`${input} resize-y leading-relaxed`} value={draft[x.f] ?? ""} onChange={(e) => setDraft({ ...draft, [x.f]: e.target.value })} />
-                          )}
-                        </label>
-                      ))
                     )}
+                    {(s.fields ?? []).map((x) => (
+                      <label key={x.f} className="flex flex-col gap-1.5 text-[13px] font-semibold">
+                        {x.label}
+                        {x.short ? (
+                          <input className={input} value={draft[x.f] ?? ""} onChange={(e) => setDraft({ ...draft, [x.f]: e.target.value })} />
+                        ) : (
+                          <textarea rows={4} className={`${input} resize-y leading-relaxed`} value={draft[x.f] ?? ""} onChange={(e) => setDraft({ ...draft, [x.f]: e.target.value })} />
+                        )}
+                      </label>
+                    ))}
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => setEditing(null)} className={`${btn} min-h-11 px-5`}>
                         Cancel
@@ -781,7 +776,7 @@ export default function StartupProfilePage() {
                 );
               }
 
-              if (!ok) {
+              if (blank(s)) {
                 return (
                   <article
                     key={s.k}
@@ -808,7 +803,7 @@ export default function StartupProfilePage() {
 
               return (
                 <ProfileSection key={s.k} id={id} title={s.label} note={s.team ? `${members.length} ${members.length === 1 ? "member" : "members"}` : undefined} onEdit={() => startEdit(s)}>
-                  {s.team ? (
+                  {s.team && members.length > 0 && (
                     <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))]">
                       {members.map((m, i) => (
                         <div key={i} className="flex items-center gap-3 rounded-[10px] bg-[var(--overlay-3)] p-3">
@@ -827,11 +822,20 @@ export default function StartupProfilePage() {
                         </div>
                       ))}
                     </div>
-                  ) : (s.fields ?? []).length > 1 ? (
+                  )}
+                  {s.team || (s.fields ?? []).length > 1 ? (
                     <Rows>
                       {(s.fields ?? []).map((x) => (
                         <Row key={x.f} label={x.label}>
-                          {x.short ? <span className="font-medium">{value(x.f)}</span> : <p className={prose}>{value(x.f)}</p>}
+                          {!value(x.f) ? (
+                            <button type="button" onClick={() => startEdit(s)} className="min-h-11 text-sm font-semibold text-[var(--warn)] hover:underline">
+                              Add
+                            </button>
+                          ) : x.short ? (
+                            <span className="font-medium">{value(x.f)}</span>
+                          ) : (
+                            <p className={prose}>{value(x.f)}</p>
+                          )}
                         </Row>
                       ))}
                     </Rows>

@@ -4,6 +4,7 @@ mod app;
 mod auth;
 mod ai;
 mod ai_budget;
+mod angel_method;
 mod alerts;
 mod channel;
 mod investor_score;

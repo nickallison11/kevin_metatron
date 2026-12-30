@@ -163,9 +163,18 @@ struct FounderProfileView: View {
             if key == "team" { TeamRows(team: team) }
             ForEach(filled, id: \.label) { f in
                 VStack(alignment: .leading, spacing: 4) {
-                    if fields.count > 1 { Text(f.label).font(.ui(13, "Medium")).foregroundStyle(Color.muted) }
+                    if fields.count > 1 || key == "team" { Text(f.label).font(.ui(13, "Medium")).foregroundStyle(Color.muted) }
                     let text = p?[keyPath: f.path] ?? ""
                     Text(f.path == \.incorporationCountry ? text.placeName : text).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // What's still open in a section that has something in it.
+            if !(filled.isEmpty && team.isEmpty) {
+                ForEach(fields.filter { p?[keyPath: $0.path].filled == nil }, id: \.label) { f in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(f.label).font(.ui(13, "Medium")).foregroundStyle(Color.muted)
+                        Button("Add") { editing = .pitch(key) }.font(.ui(15, "Medium")).frame(minHeight: 44).accessibilityLabel("Add: \(f.label)")
+                    }
                 }
             }
             if filled.isEmpty && team.isEmpty { Button("Add \(label == "Team" ? "your team" : label.lowercased())") { editing = .pitch(key) }.font(.ui(15, "Medium")).frame(minHeight: 44) }
@@ -177,11 +186,14 @@ enum PitchText {
     struct Item { let label: String; let path: KeyPath<Pitch, String?>; let set: WritableKeyPath<Book.PitchChange, String?>; var short = false }
     static let fields: [String: [Item]] = [
         "overview": [Item(label: "What does the company do?", path: \.description, set: \.description)],
-        "problem": [Item(label: "The problem", path: \.problem, set: \.problem), Item(label: "Our solution", path: \.solution, set: \.solution)],
-        "market": [Item(label: "Market size", path: \.marketSize, set: \.marketSize), Item(label: "Business model", path: \.businessModel, set: \.businessModel)],
-        "traction": [Item(label: "What have you achieved so far?", path: \.traction, set: \.traction)],
+        "problem": [Item(label: "The problem", path: \.problem, set: \.problem), Item(label: "Our solution", path: \.solution, set: \.solution),
+                    Item(label: "Competitors, and what makes you different", path: \.competitors, set: \.competitors)],
+        "market": [Item(label: "Market size", path: \.marketSize, set: \.marketSize), Item(label: "Why now?", path: \.whyNow, set: \.whyNow), Item(label: "Business model", path: \.businessModel, set: \.businessModel)],
+        "traction": [Item(label: "What have you achieved so far?", path: \.traction, set: \.traction),
+                     Item(label: "What got done in the last 3 months?", path: \.progress, set: \.progress)],
         "raise": [Item(label: "Raising", path: \.fundingAsk, set: \.fundingAsk, short: true), Item(label: "Incorporated in", path: \.incorporationCountry, set: \.incorporationCountry, short: true)],
         "funds": [Item(label: "Where will the money go?", path: \.useOfFunds, set: \.useOfFunds)],
+        "team": [Item(label: "What did the founders do before this?", path: \.teamBackground, set: \.teamBackground)],
     ]
 }
 

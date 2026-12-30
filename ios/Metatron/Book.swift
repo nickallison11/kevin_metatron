@@ -11,18 +11,18 @@ struct Member: Codable, Hashable { var name, role, linkedin: String? }
 
 struct Pitch: Decodable {
     let id: UUID
-    let description, problem, solution, marketSize, businessModel, traction, fundingAsk, incorporationCountry, useOfFunds: String?
+    let description, problem, solution, marketSize, businessModel, traction, fundingAsk, incorporationCountry, useOfFunds, whyNow, progress, competitors, teamBackground: String?
     let teamMembers: [Member]?
 
     /// The website's pitch sections, in page order (lib/pitchSections.ts).
     static let sections: [(key: String, label: String, done: (Pitch) -> Bool)] = [
         ("overview", "Overview", { $0.description.filled != nil }),
-        ("problem", "Problem & solution", { $0.problem.filled != nil && $0.solution.filled != nil }),
-        ("market", "Market & model", { $0.marketSize.filled != nil && $0.businessModel.filled != nil }),
-        ("traction", "Traction", { $0.traction.filled != nil }),
+        ("problem", "Problem & solution", { $0.problem.filled != nil && $0.solution.filled != nil && $0.competitors.filled != nil }),
+        ("market", "Market & model", { $0.marketSize.filled != nil && $0.whyNow.filled != nil && $0.businessModel.filled != nil }),
+        ("traction", "Traction", { $0.traction.filled != nil && $0.progress.filled != nil }),
         ("raise", "The raise", { $0.fundingAsk.filled != nil && $0.incorporationCountry.filled != nil }),
         ("funds", "Use of funds", { $0.useOfFunds.filled != nil }),
-        ("team", "Team", { ($0.teamMembers ?? []).contains { $0.name.filled != nil } }),
+        ("team", "Team", { ($0.teamMembers ?? []).contains { $0.name.filled != nil } && $0.teamBackground.filled != nil }),
     ]
 }
 
@@ -287,7 +287,7 @@ struct NextStep: Decodable {
         changed()
     }
     struct PitchChange: Encodable, Sendable {
-        var title, description, problem, solution, marketSize, businessModel, traction, fundingAsk, incorporationCountry, useOfFunds: String?
+        var title, description, problem, solution, marketSize, businessModel, traction, fundingAsk, incorporationCountry, useOfFunds, whyNow, progress, competitors, teamBackground: String?
         var teamMembers: [Member]?
     }
     func savePitch(_ change: PitchChange) async throws {

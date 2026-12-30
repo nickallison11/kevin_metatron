@@ -172,14 +172,21 @@ private fun FounderProfile(book: Book) {
         val team = pitch?.team.orEmpty()
         val filled = section.texts.mapNotNull { t -> pitch?.let(t.get).filled?.let { t to it } }
         PartCard(section.label, open) {
-            if (section.texts.isEmpty()) TeamRows(team)
+            if (section.key == "team") TeamRows(team)
             filled.forEach { (t, text) ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (section.texts.size > 1) Text(t.label, color = palette.muted, style = ui(13, 500))
+                    if (section.texts.size > 1 || section.key == "team") Text(t.label, color = palette.muted, style = ui(13, 500))
                     Text(if (t.key == "incorporation_country") text.placeName else text, style = ui(15))
                 }
             }
-            if (filled.isEmpty() && (section.texts.isNotEmpty() || team.isEmpty())) Quiet("Add ${if (section.texts.isEmpty()) "your team" else section.label.lowercase()}", onClick = open)
+            if (filled.isEmpty() && (section.key != "team" || team.isEmpty())) Quiet("Add ${if (section.key == "team") "your team" else section.label.lowercase()}", onClick = open)
+            // What's still open in a section that has something in it.
+            else section.texts.filter { t -> filled.none { it.first === t } }.forEach { t ->
+                Column {
+                    Text(t.label, color = palette.muted, style = ui(13, 500))
+                    Quiet("Add", onClick = open)
+                }
+            }
         }
     }
 }
@@ -359,15 +366,14 @@ private fun PitchEditor(key: String, book: Book) {
     val section = Pitch.sections.first { it.key == key }
     val saved = section.texts.map { t -> book.pitch?.let(t.get).orEmpty() }
     val texts = saved.map { rememberText(it) }
-    if (texts.isEmpty()) {
-        val team = rememberTeam(book.pitch?.teamMembers)
-        return EditPage(book.nav, section.label, team.toList(), save = { book.savePitch(mapOf("team_members" to team.json)) }) { TeamEditor(team) }
-    }
+    val team = if (key == "team") rememberTeam(book.pitch?.teamMembers) else null
     // The server keeps the old text when a field is sent empty.
     val emptied = saved.zip(texts).any { (old, new) -> old.isNotBlank() && new.text.isBlank() }
-    EditPage(book.nav, section.label, texts.map { it.typed }, ready = !emptied && texts.any { it.text.isNotBlank() }, save = {
-        book.savePitch(section.texts.indices.filter { texts[it].typed != saved[it].trim() }.associate { section.texts[it].key to JsonPrimitive(texts[it].typed) })
+    EditPage(book.nav, section.label, texts.map { it.typed } to team?.toList(), ready = !emptied && (team != null || texts.any { it.text.isNotBlank() }), save = {
+        val changed = section.texts.indices.filter { texts[it].typed != saved[it].trim() }.associate { section.texts[it].key to JsonPrimitive(texts[it].typed) }
+        book.savePitch(if (team == null) changed else changed + ("team_members" to team.json))
     }) {
+        team?.let { TeamEditor(it) }
         section.texts.forEachIndexed { i, t -> if (t.short) Field(t.label, texts[i]) else LongField(t.label, texts[i]) }
         if (emptied) Muted("This can be changed, but not left empty.")
     }

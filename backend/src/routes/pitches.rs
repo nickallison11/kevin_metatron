@@ -43,6 +43,14 @@ pub struct CreatePitchRequest {
     #[serde(default)]
     pub use_of_funds: Option<String>,
     #[serde(default)]
+    pub why_now: Option<String>,
+    #[serde(default)]
+    pub progress: Option<String>,
+    #[serde(default)]
+    pub competitors: Option<String>,
+    #[serde(default)]
+    pub team_background: Option<String>,
+    #[serde(default)]
     pub team_size: Option<i32>,
     #[serde(default)]
     pub incorporation_country: Option<String>,
@@ -71,6 +79,14 @@ pub struct UpdatePitchRequest {
     #[serde(default)]
     pub use_of_funds: Option<String>,
     #[serde(default)]
+    pub why_now: Option<String>,
+    #[serde(default)]
+    pub progress: Option<String>,
+    #[serde(default)]
+    pub competitors: Option<String>,
+    #[serde(default)]
+    pub team_background: Option<String>,
+    #[serde(default)]
     pub team_size: Option<i32>,
     #[serde(default)]
     pub incorporation_country: Option<String>,
@@ -90,6 +106,10 @@ pub struct PitchResponse {
     pub traction: Option<String>,
     pub funding_ask: Option<String>,
     pub use_of_funds: Option<String>,
+    pub why_now: Option<String>,
+    pub progress: Option<String>,
+    pub competitors: Option<String>,
+    pub team_background: Option<String>,
     pub team_size: Option<i32>,
     pub incorporation_country: Option<String>,
     pub team_members: Option<JsonValue>,
@@ -126,6 +146,10 @@ fn row_to_pitch_response(r: &sqlx::postgres::PgRow, include_stage: bool) -> Resu
         traction: r.try_get("traction")?,
         funding_ask: r.try_get("funding_ask")?,
         use_of_funds: r.try_get("use_of_funds")?,
+        why_now: r.try_get("why_now")?,
+        progress: r.try_get("progress")?,
+        competitors: r.try_get("competitors")?,
+        team_background: r.try_get("team_background")?,
         team_size: r.try_get("team_size")?,
         incorporation_country: r.try_get("incorporation_country")?,
         team_members: r.try_get("team_members")?,
@@ -153,9 +177,10 @@ async fn create_pitch(
         INSERT INTO pitches (
             id, organization_id, created_by, title, description,
             problem, solution, market_size, business_model, traction, funding_ask, use_of_funds,
-            team_size, incorporation_country, team_members
+            team_size, incorporation_country, team_members,
+            why_now, progress, competitors, team_background
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         "#,
     )
     .bind(pitch_id)
@@ -173,6 +198,10 @@ async fn create_pitch(
     .bind(body.team_size)
     .bind(opt_trim(body.incorporation_country))
     .bind(body.team_members)
+    .bind(opt_trim(body.why_now))
+    .bind(opt_trim(body.progress))
+    .bind(opt_trim(body.competitors))
+    .bind(opt_trim(body.team_background))
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -183,6 +212,7 @@ async fn create_pitch(
             id, title, description, problem, solution, market_size,
             business_model, traction, funding_ask, use_of_funds,
             team_size, incorporation_country, team_members,
+            why_now, progress, competitors, team_background,
             NULL::text AS profile_stage
         FROM pitches WHERE id = $1
         "#,
@@ -224,6 +254,10 @@ async fn list_pitches(
             p.team_size,
             p.incorporation_country,
             p.team_members,
+            p.why_now,
+            p.progress,
+            p.competitors,
+            p.team_background,
             pr.stage AS profile_stage
         FROM pitches p
         LEFT JOIN profiles pr ON pr.user_id = p.created_by
@@ -274,6 +308,10 @@ async fn update_pitch(
             team_size = COALESCE($11, team_size),
             incorporation_country = COALESCE($12, incorporation_country),
             team_members = COALESCE($13, team_members),
+            why_now = COALESCE($15, why_now),
+            progress = COALESCE($16, progress),
+            competitors = COALESCE($17, competitors),
+            team_background = COALESCE($18, team_background),
             updated_at = now()
         WHERE id = $1 AND organization_id = $14
         "#,
@@ -292,6 +330,10 @@ async fn update_pitch(
     .bind(opt_trim(body.incorporation_country))
     .bind(body.team_members.as_ref())
     .bind(org_id)
+    .bind(opt_trim(body.why_now))
+    .bind(opt_trim(body.progress))
+    .bind(opt_trim(body.competitors))
+    .bind(opt_trim(body.team_background))
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -316,6 +358,10 @@ async fn update_pitch(
             p.team_size,
             p.incorporation_country,
             p.team_members,
+            p.why_now,
+            p.progress,
+            p.competitors,
+            p.team_background,
             pr.stage AS profile_stage
         FROM pitches p
         LEFT JOIN profiles pr ON pr.user_id = p.created_by
@@ -354,6 +400,10 @@ pub async fn pitch_response_for_org_pitch(
             p.team_size,
             p.incorporation_country,
             p.team_members,
+            p.why_now,
+            p.progress,
+            p.competitors,
+            p.team_background,
             pr.stage AS profile_stage
         FROM pitches p
         LEFT JOIN profiles pr ON pr.user_id = p.created_by

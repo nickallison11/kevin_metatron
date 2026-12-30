@@ -13,6 +13,10 @@ export type Pitch = {
   traction?: string | null;
   funding_ask?: string | null;
   use_of_funds?: string | null;
+  why_now?: string | null;
+  progress?: string | null;
+  competitors?: string | null;
+  team_background?: string | null;
   team_size?: number | null;
   incorporation_country?: string | null;
   team_members?: unknown;
@@ -27,7 +31,11 @@ export type PitchField =
   | "traction"
   | "funding_ask"
   | "incorporation_country"
-  | "use_of_funds";
+  | "use_of_funds"
+  | "why_now"
+  | "progress"
+  | "competitors"
+  | "team_background";
 
 export type Section = {
   k: string;
@@ -44,6 +52,7 @@ export const SECTIONS: Section[] = [
     fields: [
       { f: "problem", label: "The problem" },
       { f: "solution", label: "Our solution" },
+      { f: "competitors", label: "Competitors, and what makes you different" },
     ],
   },
   {
@@ -51,10 +60,18 @@ export const SECTIONS: Section[] = [
     label: "Market & model",
     fields: [
       { f: "market_size", label: "Market size" },
+      { f: "why_now", label: "Why now?" },
       { f: "business_model", label: "Business model" },
     ],
   },
-  { k: "traction", label: "Traction", fields: [{ f: "traction", label: "What have you achieved so far?" }] },
+  {
+    k: "traction",
+    label: "Traction",
+    fields: [
+      { f: "traction", label: "What have you achieved so far?" },
+      { f: "progress", label: "What got done in the last 3 months?" },
+    ],
+  },
   {
     k: "raise",
     label: "The raise",
@@ -64,7 +81,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   { k: "funds", label: "Use of funds", fields: [{ f: "use_of_funds", label: "Where will the money go?" }] },
-  { k: "team", label: "Team", team: true },
+  { k: "team", label: "Team", team: true, fields: [{ f: "team_background", label: "What did the founders do before this?" }] },
 ];
 
 export function membersFrom(raw: unknown): Member[] {
@@ -78,7 +95,7 @@ export function membersFrom(raw: unknown): Member[] {
 }
 
 export function sectionComplete(pitch: Pitch | null, s: Section): boolean {
-  if (s.team) return membersFrom(pitch?.team_members).length > 0;
+  if (s.team && !membersFrom(pitch?.team_members).length) return false;
   return (s.fields ?? []).every((x) => String((pitch?.[x.f] as string | null | undefined) ?? "").trim());
 }
 

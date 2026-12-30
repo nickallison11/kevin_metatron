@@ -85,12 +85,12 @@ struct Part {
 /// Pitch sections as on the Startup Profile page (`lib/pitchSections.ts`).
 const SECTIONS: [(&str, &str, &[&str]); 7] = [
     ("overview", "Add your overview", &["description"]),
-    ("problem", "Add your problem & solution", &["problem", "solution"]),
-    ("market", "Add your market & model", &["market_size", "business_model"]),
-    ("traction", "Add your traction", &["traction"]),
+    ("problem", "Add your problem & solution", &["problem", "solution", "competitors"]),
+    ("market", "Add your market & model", &["market_size", "why_now", "business_model"]),
+    ("traction", "Add your traction", &["traction", "progress"]),
     ("raise", "Add your raise", &["funding_ask", "incorporation_country"]),
     ("funds", "Add your use of funds", &["use_of_funds"]),
-    ("team", "Add your team", &[]),
+    ("team", "Add your team", &["team_background"]),
 ];
 
 /// Below this, out of 25, a part of the Angel Score is worth working on.
@@ -164,7 +164,10 @@ fn filled(v: Option<&Value>) -> bool {
 fn section_done(pitch: Option<&Value>, key: &str, fields: &[&str]) -> bool {
     let Some(p) = pitch else { return false };
     if key == "team" {
-        return p["team_members"].as_array().is_some_and(|m| m.iter().any(|m| filled(m.get("name"))));
+        let named = p["team_members"].as_array().is_some_and(|m| m.iter().any(|m| filled(m.get("name"))));
+        if !named {
+            return false;
+        }
     }
     fields.iter().all(|f| filled(p.get(*f)))
 }

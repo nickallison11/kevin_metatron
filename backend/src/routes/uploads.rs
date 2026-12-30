@@ -610,9 +610,10 @@ async fn insert_pitch_from_extracted(
         INSERT INTO pitches (
             id, organization_id, created_by, title, description,
             problem, solution, market_size, business_model, traction, funding_ask, use_of_funds,
-            team_size, incorporation_country, team_members
+            team_size, incorporation_country, team_members,
+            why_now, progress, competitors, team_background
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         "#,
     )
     .bind(pitch_id)
@@ -630,6 +631,10 @@ async fn insert_pitch_from_extracted(
     .bind(Option::<i32>::None)
     .bind(&incorporation_country)
     .bind(team_members)
+    .bind(ev_str(extracted, "why_now"))
+    .bind(ev_str(extracted, "progress"))
+    .bind(ev_str(extracted, "competitors"))
+    .bind(ev_str(extracted, "team_background"))
     .execute(db)
     .await?;
 
@@ -739,7 +744,7 @@ async fn apply_deck_extraction(
         "UPDATE pitches SET \
          title = CASE WHEN $2 THEN COALESCE($3, title) \
                  ELSE COALESCE(NULLIF(NULLIF(TRIM(title), ''), 'Untitled pitch'), $3) END, \
-         {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \
+         {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \
          team_members = CASE \
              WHEN $2 THEN COALESCE($15, team_members) \
              WHEN team_members IS NULL OR team_members = '[]'::jsonb THEN COALESCE($15, team_members) \
@@ -757,6 +762,10 @@ async fn apply_deck_extraction(
         fill_col("incorporation_country", "$12"),
         fill_col("stage", "$13"),
         fill_col("sector", "$14"),
+        fill_col("why_now", "$16"),
+        fill_col("progress", "$17"),
+        fill_col("competitors", "$18"),
+        fill_col("team_background", "$19"),
     );
     sqlx::query(&pitch_sql)
         .bind(pitch_id)
@@ -774,6 +783,10 @@ async fn apply_deck_extraction(
         .bind(&stage)
         .bind(&sectors)
         .bind(normalize_team_members(extracted))
+        .bind(ev_str(extracted, "why_now"))
+        .bind(ev_str(extracted, "progress"))
+        .bind(ev_str(extracted, "competitors"))
+        .bind(ev_str(extracted, "team_background"))
         .execute(db)
         .await?;
 

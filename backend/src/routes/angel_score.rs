@@ -22,6 +22,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(get_own_score).post(generate_score))
         .route("/try", post(try_method))
+        .route("/rating", get(get_own_rating))
         .route("/:user_id", get(get_score_by_id))
 }
 
@@ -201,6 +202,11 @@ async fn generate_score(
             StatusCode::FORBIDDEN,
             "Angel score is only available for founder accounts".to_string(),
         ));
+    }
+
+    // Founders with a new score don't get the old one worked out again.
+    if rating_of(&state.db, user.id).await.map_err(internal)?.is_some() {
+        return Err((StatusCode::CONFLICT, "Your Angel Score is up to date.".to_string()));
     }
 
     // Only call the AI when the score is missing or the profile/pitch changed
@@ -440,6 +446,126 @@ Return ONLY valid JSON, no markdown, no code fences:
 
 // ---- The 15-question score, next to the one above until it is tested ----
 
+#[derive(Serialize, Debug)]
+pub(crate) struct Area {
+    label: &'static str,
+    points: i32,
+    of: i32,
+}
+
+/// An unanswered question and the pitch section where it belongs.
+#[derive(Serialize, Debug)]
+pub(crate) struct Gap {
+    label: &'static str,
+    section: &'static str,
+}
+
+/// The saved score as the apps show it. Never calls the AI.
+#[derive(Serialize, Debug)]
+pub(crate) struct RatingView {
+    /// None with too few answers.
+    pub score: Option<i32>,
+    answered: usize,
+    needed: usize,
+    questions: usize,
+    /// Empty without a paid plan, and without a score.
+    areas: Vec<Area>,
+    /// For the founder only.
+    missing: Vec<Gap>,
+    generated_at: chrono::DateTime<chrono::Utc>,
+    /// The points for the answers alone, without the shared accounts.
+    #[serde(skip)]
+    pub answer_points: Option<i32>,
+}
+
+impl RatingView {
+    /// What everyone but the founder sees.
+    pub(crate) fn public(mut self) -> Self {
+        self.areas.clear();
+        self.missing.clear();
+        self
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct SavedRating {
+    answers: sqlx::types::Json<Vec<(String, method::Answer)>>,
+    areas: sqlx::types::Json<Vec<(String, i32, i32)>>,
+    answered: i32,
+    links: i32,
+    score: Option<i32>,
+    generated_at: chrono::DateTime<chrono::Utc>,
+    founder_linkedin: bool,
+    other_links: i32,
+}
+
+fn view(r: SavedRating) -> RatingView {
+    // Shared accounts count as they are now, not as they were when rated.
+    let links = method::link_points(r.founder_linkedin, r.other_links.max(0) as usize);
+    let answer_points = r.score.map(|s| s - r.links);
+    let mut areas: Vec<Area> = Vec::new();
+    if answer_points.is_some() {
+        for (key, points, of) in &r.areas.0 {
+            let label = match key.as_str() {
+                "team" => "Team",
+                "market" => "Market",
+                "product" => "Product",
+                "business" => "Business",
+                _ => "Traction",
+            };
+            areas.push(Area { label, points: *points, of: *of });
+        }
+        areas.push(Area { label: "Accounts", points: links, of: 10 });
+    }
+    RatingView {
+        score: answer_points.map(|p| p + links),
+        answered: r.answered.max(0) as usize,
+        needed: method::MIN_ANSWERS,
+        questions: method::QUESTIONS.len(),
+        areas,
+        missing: r
+            .answers
+            .0
+            .iter()
+            .filter(|(_, a)| a.rating < 0.5)
+            .filter_map(|(k, _)| method::gap(k))
+            .map(|(label, section)| Gap { label, section })
+            .collect(),
+        generated_at: r.generated_at,
+        answer_points,
+    }
+}
+
+pub(crate) async fn rating_of(db: &sqlx::PgPool, user_id: Uuid) -> Result<Option<RatingView>, sqlx::Error> {
+    let row: Option<SavedRating> = sqlx::query_as(
+        r#"SELECT r.answers, r.areas, r.answered, r.links, r.score, r.generated_at,
+                  NULLIF(TRIM(u.linkedin_url), '') IS NOT NULL AS founder_linkedin,
+                  num_nonnulls(NULLIF(TRIM(p.website), ''), NULLIF(TRIM(p.company_linkedin_url), ''),
+                               NULLIF(TRIM(p.company_x_url), ''), NULLIF(TRIM(p.company_github_url), '')) AS other_links
+             FROM angel_ratings r
+             JOIN users u ON u.id = r.founder_user_id
+             LEFT JOIN profiles p ON p.user_id = u.id
+            WHERE r.founder_user_id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(view))
+}
+
+/// GET /angel-score/rating — the founder's own new score, or null.
+async fn get_own_rating(
+    State(state): State<Arc<AppState>>,
+    TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
+) -> Result<Json<Option<RatingView>>, (StatusCode, String)> {
+    let user = require_user(&state, bearer.token()).await?;
+    let mut rating = rating_of(&state.db, user.id).await.map_err(internal)?;
+    if let Some(r) = rating.as_mut().filter(|_| !user.is_basic && !user.is_pro) {
+        r.areas.clear();
+    }
+    Ok(Json(rating))
+}
+
 /// What Kevin made of a startup's answers.
 #[derive(Serialize, Debug)]
 pub(crate) struct Rated {
@@ -595,4 +721,43 @@ async fn try_method(
         .map_err(internal)?
         .ok_or((StatusCode::NOT_FOUND, "no such account".to_string()))?;
     rate_founder(&state, id).await.map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(score: Option<i32>, founder_linkedin: bool, other_links: i32) -> SavedRating {
+        let answer = |rating| method::Answer { rating, said: vec![] };
+        SavedRating {
+            answers: sqlx::types::Json(vec![("problem".into(), answer(4.0)), ("why_now".into(), answer(0.0)), ("unit".into(), answer(0.33))]),
+            areas: sqlx::types::Json(vec![("team".into(), 0, 27), ("market".into(), 12, 18)]),
+            answered: 11,
+            links: 2,
+            score,
+            generated_at: chrono::Utc::now(),
+            founder_linkedin,
+            other_links,
+        }
+    }
+
+    #[test]
+    fn shared_accounts_count_as_they_are_now() {
+        assert_eq!(view(saved(Some(46), false, 1)).score, Some(46));
+        assert_eq!(view(saved(Some(46), true, 4)).score, Some(54));
+    }
+
+    #[test]
+    fn unanswered_questions_are_listed_for_the_founder_only() {
+        let v = view(saved(Some(46), false, 1));
+        assert_eq!(v.missing.iter().map(|g| g.section).collect::<Vec<_>>(), ["market", "market"]);
+        let p = v.public();
+        assert!(p.missing.is_empty() && p.areas.is_empty() && p.score == Some(46));
+    }
+
+    #[test]
+    fn too_few_answers_give_no_score_and_no_points() {
+        let v = view(saved(None, true, 4));
+        assert!(v.score.is_none() && v.areas.is_empty() && !v.missing.is_empty());
+    }
 }

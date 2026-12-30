@@ -101,6 +101,7 @@ struct ScoreRow: View {
     let value: Double
     var max: Double = 100
     var color: Color = .brand
+    var showsMax = false
     var body: some View {
         HStack(spacing: 12) {
             Text(label).font(.ui(14)).foregroundStyle(Color.muted).frame(width: 70, alignment: .leading)
@@ -108,7 +109,7 @@ struct ScoreRow: View {
                 Capsule().fill(Color.tint)
                 Capsule().fill(color).frame(width: g.size.width * value / max)
             }.frame(height: 5)
-            Text(max == 5 ? value.oneDecimal : "\(Int(value))").font(.mono(13)).frame(width: 30, alignment: .trailing)
+            Text(max == 5 ? value.oneDecimal : showsMax ? "\(Int(value))/\(Int(max))" : "\(Int(value))").font(.mono(13)).frame(width: showsMax ? 48 : 30, alignment: .trailing)
         }
     }
 }

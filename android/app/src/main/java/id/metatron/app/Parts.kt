@@ -169,14 +169,14 @@ fun Muted(text: String, modifier: Modifier = Modifier, size: Int = 14, maxLines:
     Text(text, modifier, palette.muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = ui(size))
 
 @Composable
-fun ScoreRow(label: String, value: Double, max: Double, color: Color) = Row(
+fun ScoreRow(label: String, value: Double, max: Double, color: Color, showsMax: Boolean = false) = Row(
     Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Muted(label, Modifier.width(76.dp))
     Box(Modifier.weight(1f).height(5.dp).background(palette.tint, CircleShape)) {
         Box(Modifier.fillMaxWidth((value / max).toFloat().coerceIn(0f, 1f)).height(5.dp).background(color, CircleShape))
     }
-    Text(if (max == 5.0) value.oneDecimal else "${value.toInt()}", Modifier.width(34.dp), textAlign = TextAlign.End, style = mono(13))
+    Text(if (max == 5.0) value.oneDecimal else if (showsMax) "${value.toInt()}/${max.toInt()}" else "${value.toInt()}", Modifier.width(if (showsMax) 50.dp else 34.dp), textAlign = TextAlign.End, style = mono(13))
 }
 
 /** What went wrong, with a way to try again. */

@@ -224,10 +224,31 @@ struct FounderCards: View {
         ProgressCard(title: "Your pitch", done: Pitch.sections.count - book.missing.count, total: Pitch.sections.count, missing: book.missing.first?.label.lowercased()) {
             if let m = book.missing.first { store.edit(.pitch(m.key)) }
         }
-        angel
+        if let r = book.angelRating { rating(r) } else { angel }
         if let c = book.community { community(c) }
         deckViews
         if let page = publicPage { share(page) }
+    }
+
+    private func rating(_ r: AngelRating) -> some View {
+        Card {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("Angel Score").font(.serif(23)); Spacer()
+                Text(r.score.map(String.init) ?? "–").font(.serif(40)); Text("/100").foregroundStyle(Color.muted)
+            }
+            Text(r.score == nil ? "Not enough answers yet: \(r.answered) of \(r.questions). Your score starts at \(r.needed)." : "Based on what you told Kevin.")
+                .font(.ui(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            ForEach(r.areas, id: \.label) { ScoreRow(label: $0.label, value: Double($0.points), max: Double($0.of), showsMax: true) }
+            if r.score != nil && r.areas.isEmpty { Text("Points per area are part of Basic and Pro.").font(.ui(14)).foregroundStyle(Color.muted) }
+            if !r.missing.isEmpty {
+                Text("Missing answers").font(.ui(14, "Medium"))
+                Flow(gap: 8) {
+                    ForEach(r.missing, id: \.label) { m in
+                        Button { store.edit(.pitch(m.section)) } label: { FilterPill(text: m.label, on: false) }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     private var angel: some View {

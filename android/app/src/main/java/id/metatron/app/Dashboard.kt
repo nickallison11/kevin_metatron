@@ -263,7 +263,7 @@ private fun FounderCards(me: Me, book: Book) {
     Box(side) { ProgressCard("Your pitch", total - book.missing.size, total, book.missing.firstOrNull()?.label?.lowercase()) {
         book.missing.firstOrNull()?.let { book.nav.edit(Part.PitchSection(it.key)) }
     } }
-    Box(side) { AngelCard(book) }
+    Box(side) { book.angelRating?.let { RatingCard(it, book) } ?: AngelCard(book) }
     book.community?.let { Box(side) { CommunityCard(it, book.reviews) } }
     Card(side) {
         val recent = book.deckViews.count { it.viewedAt > daysAgo(30) }
@@ -298,6 +298,21 @@ private fun FounderCards(me: Me, book: Book) {
 private fun Context.share(text: String, subject: String? = null) = startActivity(
     Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, subject), null)
 )
+
+@Composable
+private fun RatingCard(r: AngelRating, book: Book) = Card {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Angel Score", Modifier.weight(1f), style = serif(23))
+        Text(r.score?.toString() ?: "–", style = serif(40)); Muted(" /100", size = 15)
+    }
+    Muted(if (r.score == null) "Not enough answers yet: ${r.answered} of ${r.questions}. Your score starts at ${r.needed}." else "Based on what you told Kevin.")
+    r.areas.forEach { ScoreRow(it.label, it.points.toDouble(), it.of.toDouble(), palette.brand, showsMax = true) }
+    if (r.score != null && r.areas.isEmpty()) Muted("Points per area are part of Basic and Pro.")
+    if (r.missing.isNotEmpty()) {
+        Text("Missing answers", style = ui(14, 500))
+        Flow(8) { r.missing.forEach { m -> FilterPill(m.label, false) { book.nav.edit(Part.PitchSection(m.section)) } } }
+    }
+}
 
 @Composable
 private fun AngelCard(book: Book) = Card {

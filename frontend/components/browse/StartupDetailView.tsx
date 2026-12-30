@@ -53,6 +53,8 @@ export type StartupDetail = {
     logo_url?: string | null;
   };
   angel_score: AngelScore | null;
+  /** The new score, where there is one. */
+  angel_rating?: { score: number | null } | null;
   community_score: CommunityScoreSummary | null;
   reviews: ReviewRow[];
 };
@@ -97,7 +99,7 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
   const data = await fetchStartupDetail(id);
   if (!data) notFound();
 
-  const { profile, angel_score, community_score, reviews } = data;
+  const { profile, angel_score, angel_rating, community_score, reviews } = data;
   const chips = [profile.sector, profile.stage, profile.country].filter(Boolean) as string[];
   const subScores = angel_score
     ? ([
@@ -162,7 +164,16 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5 rounded-[var(--radius)] border border-metatron-accent/30 bg-metatron-accent/10 p-5">
             <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-metatron-accent">Angel Score · Kevin</span>
-            {angel_score ? (
+            {angel_rating ? (
+              angel_rating.score != null ? (
+                <>
+                  <span className="text-[34px] font-semibold text-[var(--text)]">{angel_rating.score}</span>
+                  <span className="text-[13px] text-[var(--text-muted)]">Based on what the founder told us.</span>
+                </>
+              ) : (
+                <span className="text-sm text-[var(--text-muted)]">Not enough answers yet.</span>
+              )
+            ) : angel_score ? (
               <>
                 <span className="text-[34px] font-semibold text-[var(--text)]">{angel_score.score}</span>
                 {subScores.length > 0 && (

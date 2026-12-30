@@ -282,6 +282,29 @@ pub fn link_points(founder_linkedin: bool, others: usize) -> i32 {
     own + 2 * others.min(3) as i32
 }
 
+/// What an unanswered question is called on screen, and the pitch section
+/// where its answer goes.
+pub fn gap(key: &str) -> Option<(&'static str, &'static str)> {
+    Some(match key {
+        "insight" => ("How you know the problem", "team"),
+        "experience" => ("What the founders did before", "team"),
+        "ability" => ("Who builds and who sells", "team"),
+        "problem" => ("The problem", "problem"),
+        "size" => ("Market size", "market"),
+        "why_now" => ("Why now", "market"),
+        "better" => ("Why you're better", "problem"),
+        "built" => ("What's built so far", "traction"),
+        "revenue" => ("How you earn money", "market"),
+        "unit" => ("What a customer costs and brings in", "market"),
+        "edge" => ("Competitors", "problem"),
+        "raise" => ("What the raise is for", "funds"),
+        "proof" => ("Proof that people want it", "traction"),
+        "progress" => ("The last 3 months", "traction"),
+        "retention" => ("Customers who stay or come back", "traction"),
+        _ => return None,
+    })
+}
+
 /// What the founder told Kevin, as the AI reads it.
 #[derive(Default)]
 pub struct Told {
@@ -566,5 +589,15 @@ mod tests {
         };
         assert_eq!(t.text(), "Company: Acme\nTeam:\n- Ama: CEO\nPitch deck:\nSlide 1");
         assert!(prompt(Stage::Seed, &t.text()).contains("(stage: seed)"));
+    }
+
+    #[test]
+    fn every_question_has_a_gap_label_and_a_section() {
+        let sections = ["problem", "market", "traction", "funds", "team"];
+        for q in &QUESTIONS {
+            let (label, section) = gap(q.key).unwrap_or_else(|| panic!("{} has none", q.key));
+            assert!(!label.is_empty() && sections.contains(&section));
+        }
+        assert!(gap("nope").is_none());
     }
 }

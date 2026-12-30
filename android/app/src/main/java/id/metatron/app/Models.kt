@@ -195,6 +195,13 @@ data class AngelScore(
         .mapNotNull { (l, v) -> v?.let { l to it } }
 }
 
+/** The 15-question score (GET /angel-score/rating). No score with too few answers. */
+@Serializable
+data class AngelRating(val score: Int? = null, val answered: Int, val needed: Int, val questions: Int, val areas: List<Area>, val missing: List<Gap>) {
+    @Serializable data class Area(val label: String, val points: Int, val of: Int)
+    @Serializable data class Gap(val label: String, val section: String)
+}
+
 @Serializable
 data class CommunityScore(
     val ratingCount: Int, val communityScore: Double? = null, val avgTeamScore: Double? = null, val avgMarketScore: Double? = null,

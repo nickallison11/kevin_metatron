@@ -112,6 +112,14 @@ struct ExtrasResponse {
     angel_potential: Option<i32>,
 }
 
+/// What each account still missing adds to the new score: the founder's
+/// LinkedIn 4, and 2 each until three others are shared.
+fn new_boosts(linkedin: bool, missing: Vec<&'static str>, shared: usize) -> Vec<Boost> {
+    let own = (!linkedin).then_some(Boost { id: "linkedin", points: 4 });
+    let others = missing.into_iter().filter(|_| shared < 3).map(|id| Boost { id, points: 2 });
+    own.into_iter().chain(others).collect()
+}
+
 async fn respond(state: &AppState, user_id: Uuid) -> Result<Json<ExtrasResponse>, (StatusCode, String)> {
     let r = load(&state.db, user_id).await.map_err(internal)?;
     let scores: Option<(i32, Option<i32>)> =
@@ -121,6 +129,25 @@ async fn respond(state: &AppState, user_id: Uuid) -> Result<Json<ExtrasResponse>
             .await
             .map_err(internal)?;
     let all: i32 = BOOSTS.iter().map(|(_, p)| p).sum();
+    let rating = super::angel_score::rating_of(&state.db, user_id).await.map_err(internal)?;
+    let (missing, angel_score, angel_potential) = match rating {
+        Some(new) => {
+            let website: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profiles WHERE user_id = $1 AND NULLIF(TRIM(website), '') IS NOT NULL)")
+                .bind(user_id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(internal)?;
+            let others = ["company_linkedin", "x", "github"];
+            let shared = others.iter().filter(|id| r.filled(id)).count() + usize::from(website);
+            let missing = new_boosts(r.filled("linkedin"), others.into_iter().filter(|id| !r.filled(id)).collect(), shared);
+            (missing, new.score, new.answer_points.map(|p| p + crate::angel_method::link_points(true, 3)))
+        }
+        None => (
+            BOOSTS.iter().filter(|(id, _)| !r.filled(id)).map(|(id, points)| Boost { id, points: *points }).collect(),
+            scores.map(|s| s.0),
+            scores.map(|(score, base)| (base.unwrap_or(score) + all).min(100)),
+        ),
+    };
     let name = [r.first_name.as_deref(), r.last_name.as_deref()]
         .into_iter()
         .flatten()
@@ -130,13 +157,9 @@ async fn respond(state: &AppState, user_id: Uuid) -> Result<Json<ExtrasResponse>
         .join(" ");
     Ok(Json(ExtrasResponse {
         founder_name: (!name.is_empty()).then_some(name),
-        missing: BOOSTS
-            .iter()
-            .filter(|(id, _)| !r.filled(id))
-            .map(|(id, points)| Boost { id, points: *points })
-            .collect(),
-        angel_score: scores.map(|s| s.0),
-        angel_potential: scores.map(|(score, base)| (base.unwrap_or(score) + all).min(100)),
+        missing,
+        angel_score,
+        angel_potential,
         founder_linkedin: r.linkedin_url,
         company_linkedin: r.company_linkedin_url,
         company_x: r.company_x_url,

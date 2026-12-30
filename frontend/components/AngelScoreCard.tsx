@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authJsonHeaders } from "@/lib/api";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
+import AngelRatingCard, { type AngelRating } from "@/components/startup/AngelRating";
 import { ScoreBar, card, eyebrow } from "@/components/startup/dashboardStyles";
 
 type AngelScore = {
@@ -31,6 +32,7 @@ const PARTS = [
 export default function AngelScoreCard({ token }: { token: string }) {
   const { openUpgrade } = useUpgrade();
   const [score, setScore] = useState<AngelScore | null>(null);
+  const [rating, setRating] = useState<AngelRating | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showReasoning, setShowReasoning] = useState(false);
@@ -57,10 +59,16 @@ export default function AngelScoreCard({ token }: { token: string }) {
   }, [token]);
 
   useEffect(() => {
-    void load().then((s) => {
+    void (async () => {
+      const res = await fetch(`${API_BASE}/angel-score/rating`, { headers: authJsonHeaders(token) }).catch(() => null);
+      const saved = res?.ok ? ((await res.json()) as AngelRating | null) : null;
+      if (saved) return setRating(saved);
+      const s = await load();
       if (!s || !s.up_to_date) void generate();
-    });
-  }, [load, generate]);
+    })();
+  }, [token, load, generate]);
+
+  if (rating) return <AngelRatingCard rating={rating} />;
 
   const parts = PARTS.map((p) => ({ ...p, value: score ? score[p.k] : null }));
   const hasBreakdown = parts.some((p) => p.value != null);

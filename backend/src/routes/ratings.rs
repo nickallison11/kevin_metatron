@@ -224,6 +224,8 @@ struct PublicReviewRow {
 struct StartupDetailResponse {
     profile: StartupProfilePublic,
     angel_score: Option<AngelScore>,
+    /// The new score, where there is one; shown instead of the old.
+    angel_rating: Option<super::angel_score::RatingView>,
     community_score: Option<CommunityScoreSummary>,
     reviews: Vec<PublicReviewRow>,
 }
@@ -292,6 +294,7 @@ async fn get_startup(
     Ok(Json(StartupDetailResponse {
         profile,
         angel_score,
+        angel_rating: super::angel_score::rating_of(&state.db, startup_user_id).await.map_err(internal)?.map(|r| r.public()),
         community_score,
         reviews,
     }))

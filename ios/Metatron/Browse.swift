@@ -36,6 +36,7 @@ struct StartupDetail: Decodable {
     }
     let profile: Profile
     let angelScore: AngelScore?
+    let angelRating: AngelRating?
     let communityScore: CommunityScore?
     let reviews: [Entry]
 }
@@ -399,7 +400,12 @@ struct StartupPage: View {
                 MatchCard(user: id)
                 if let u = p.pitchDeckUrl.filled { DeckButton(startup: id, url: u, shown: p.deckPublic ?? true) }
                 if let u = p.website.filled?.webURL { Link("Website", destination: u).buttonStyle(Pill(primary: false, wide: true)) }
-                if let a = d.angelScore {
+                if let r = d.angelRating {
+                    Card {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) { Text("Angel Score").font(.serif(23)); Spacer(); Text(r.score.map(String.init) ?? "–").font(.serif(36)); Text("/100").foregroundStyle(Color.muted) }
+                        Text(r.score == nil ? "Not enough answers yet." : "Based on what the founder told us.").font(.ui(14)).foregroundStyle(Color.muted)
+                    }
+                } else if let a = d.angelScore {
                     Card {
                         HStack(alignment: .firstTextBaseline, spacing: 4) { Text("Angel Score").font(.serif(23)); Spacer(); Text("\(a.score)").font(.serif(36)); Text("/100").foregroundStyle(Color.muted) }
                         ForEach(a.parts, id: \.0) { ScoreRow(label: $0.0, value: Double($0.1), max: 25) }

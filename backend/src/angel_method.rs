@@ -93,9 +93,9 @@ pub const QUESTIONS: [Question; 15] = [
         text: "Do the founders know the problem first-hand?",
         answers: [
             "they say why the problem matters to them, no contact with it",
-            "some contact with it: worked near it, or talked to people who have it",
-            "worked in the field, or had the problem themselves",
-            "years in the field or lived the problem, and they say what they learned from it that others miss",
+            "one line says a founder has experience in this field, or that they talked to people who have the problem",
+            "it is said what a founder did in this field, or how they had the problem themselves",
+            "the same, and what they learned from it that others miss",
         ],
     },
     Question {
@@ -332,10 +332,10 @@ What is usual at this stage (for "built" and "proof"):
 Rules:
 - Take what they say as given. Don't judge whether it is true and don't ask for proof.
 - Rate only what is said, never how well it is written, designed or translated, and never how long it is.
-- These never change a rating: the country, city or nationality; the name of a university; the name of a well-known employer, investor or accelerator (what someone did there does count); links; awards; age or gender.
+- These never change a rating: the country, city or nationality; the name of a university; the name of an employer, investor or accelerator (what someone did there does count, the name alone is 0); links; awards; age or gender.
 - A founder working alone is not a weakness: rate what they cover themselves and how they fill the rest.
-- Insight and experience are about what the people did before or beside this startup. Describing the problem says nothing about knowing it first-hand, and a title in this startup is not experience: 0.
-- Ability is about who does what in this startup now.
+- Insight and experience are about what the people did before or beside this startup. A line on a founder's past work in this field, however short, answers both. Describing the problem says nothing about knowing it first-hand, and a title in this startup is not experience: 0.
+- Ability is about who does what in this startup now. A technical role or CTO covers building; a CEO, sales or business role covers selling. A product in use and customers they report anywhere show that this team has built and sold it.
 - Results they present as current count as recent, dated or not.
 - Planned or expected is not done: a forecast is not progress, a target is not a customer.
 - Money raised is not proof that customers want it.

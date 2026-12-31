@@ -54,6 +54,8 @@ struct SpendTopup {
     provider: String,
     amount: f64,
     message_id: Option<String>,
+    #[serde(default)]
+    reference: Option<String>,
     subject: Option<String>,
 }
 
@@ -83,7 +85,7 @@ async fn spend_topup(
     if !matches!(t.provider.as_str(), "claude" | "gemini") || !(t.amount > 0.0 && t.amount < 100_000.0) {
         return Err((StatusCode::BAD_REQUEST, "bad top-up".into()));
     }
-    crate::spend_console::add_topup(&state, &t.provider, t.amount, t.message_id.as_deref(), t.subject.as_deref().unwrap_or("")).await;
+    crate::spend_console::add_topup(&state, &t.provider, t.amount, t.message_id.as_deref(), t.reference.as_deref(), t.subject.as_deref().unwrap_or("")).await;
     Ok(StatusCode::OK)
 }
 

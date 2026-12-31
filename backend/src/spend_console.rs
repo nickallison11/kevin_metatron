@@ -16,6 +16,7 @@
 //! `process_receipt`). Alerts go out from production, or from dev while
 //! `SPEND_ALERTS=1` is set there.
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -158,6 +159,7 @@ pub async fn is_low(db: &sqlx::PgPool, provider: &str) -> bool {
 }
 
 pub async fn refresh(state: &AppState) {
+    record_unlogged_gemini(state).await;
     for p in providers(&state.db).await {
         let reading = match p.provider.as_str() {
             "claude" => claude(state, &p).await,
@@ -307,7 +309,12 @@ pub async fn local_spend_since(db: &sqlx::PgPool, provider: &str, since: DateTim
 /// The other environment's spend (0 when it doesn't answer, e.g. before this
 /// code is deployed there).
 async fn other_spend_since(state: &AppState, provider: &str, since: DateTime<Utc>) -> f64 {
-    let Some(secret) = state.cron_secret.as_deref() else { return 0.0 };
+    try_other_spend_since(state, provider, since).await.unwrap_or(0.0)
+}
+
+/// As `other_spend_since`, but None when the other environment doesn't answer.
+async fn try_other_spend_since(state: &AppState, provider: &str, since: DateTime<Utc>) -> Option<f64> {
+    let secret = state.cron_secret.as_deref()?;
     let url = format!("{}/cron/spend-since", other_backend(state));
     let r = state
         .http_client
@@ -318,8 +325,58 @@ async fn other_spend_since(state: &AppState, provider: &str, since: DateTime<Utc
         .send()
         .await;
     match r {
-        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["cost_usd"].as_f64()).unwrap_or(0.0),
-        _ => 0.0,
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["cost_usd"].as_f64()),
+        _ => None,
+    }
+}
+
+/// When Google last said the prepaid credit is used up (unix seconds, 0 = not
+/// since the last check). Set by `alerts`, read by `record_unlogged_gemini`.
+static GEMINI_RAN_OUT: AtomicI64 = AtomicI64::new(0);
+
+pub fn gemini_ran_out() {
+    let _ = GEMINI_RAN_OUT.compare_exchange(0, Utc::now().timestamp(), Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// Spend Kevin never logged: what his own sum says was still left when Google
+/// said the credit was gone. Nothing when a top-up had just come in, because
+/// Google can go on refusing calls for a few minutes after a payment.
+fn unlogged_spend(balance_then: f64, just_topped_up: bool) -> Option<f64> {
+    (!just_topped_up && balance_then >= 0.05).then_some(balance_then)
+}
+
+/// Google has no balance API, so running out is the one moment the real Gemini
+/// balance is known: zero. The difference is recorded as spend, which brings
+/// both consoles to zero and shows up in the daily report.
+async fn record_unlogged_gemini(state: &AppState) {
+    let secs = GEMINI_RAN_OUT.swap(0, Ordering::SeqCst);
+    let Some(at) = DateTime::<Utc>::from_timestamp(secs, 0).filter(|_| secs > 0) else { return };
+    let Some(p) = providers(&state.db).await.into_iter().find(|p| p.provider == "gemini") else { return };
+    let (Some(start), Some(anchor)) = (p.anchor_balance, p.anchor_at) else { return };
+    if at <= anchor {
+        return;
+    }
+    let (Some(other_all), Some(other_after)) =
+        (try_other_spend_since(state, "gemini", anchor).await, try_other_spend_since(state, "gemini", at).await)
+    else {
+        // Without the other environment's spend the difference would be too big.
+        let _ = GEMINI_RAN_OUT.compare_exchange(0, secs, Ordering::SeqCst, Ordering::SeqCst);
+        return;
+    };
+    let spent = local_spend_since(&state.db, "gemini", anchor).await - local_spend_since(&state.db, "gemini", at).await + other_all - other_after;
+    let topped_up = topups_since(state, "gemini", anchor).await - topups_since(state, "gemini", at).await;
+    let just_topped_up = topups_since(state, "gemini", at - chrono::Duration::minutes(30)).await > topups_since(state, "gemini", at).await;
+    let Some(gap) = unlogged_spend(start + topped_up - spent, just_topped_up) else { return };
+    tracing::warn!("spend console: ${gap:.2} of Gemini spend was never logged");
+    if let Err(e) = sqlx::query(
+        "INSERT INTO llm_usage (feature, provider, model, cost_usd, created_at) VALUES ('not_logged_by_kevin', 'gemini', 'unknown', $1::float8::numeric, $2)",
+    )
+    .bind(gap)
+    .bind(at)
+    .execute(&state.db)
+    .await
+    {
+        tracing::error!("spend console: unlogged spend not saved: {e}");
     }
 }
 
@@ -525,6 +582,17 @@ pub fn is_receipts_copy(to: &str) -> bool {
 
 const RECEIPT_SYSTEM: &str = "You read a forwarded billing email. Return JSON: {\"provider\": \"anthropic\" | \"google_gemini\" | \"other\", \"credit_purchase\": true if this confirms money paid for prepaid API credits (a receipt or payment confirmation), false for anything else (invoices for other products, usage reports, marketing, failed payments), \"amount\": the amount paid as a number or null, \"currency\": three-letter code or null}. Google Cloud / Google Payments emails about Gemini API prepayment count as google_gemini. Subscriptions are never a credit purchase: Claude Pro, Max or Team plans, Claude Code, Google Workspace.";
 
+/// The payment reference in a Google receipt: "Your payment of $20.00
+/// (reference CLOUD ZKw4QW on Mastercard ...) was applied".
+fn payment_reference(body: &str) -> Option<String> {
+    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = text.to_ascii_lowercase().find("(reference ")? + "(reference ".len();
+    let rest = &text[start..];
+    let rest = &rest[..rest.find(')').unwrap_or(rest.len())];
+    let reference = rest.split(" on ").next()?.trim();
+    (4..=64).contains(&reference.len()).then(|| reference.to_string())
+}
+
 /// A receipt forwarded to receipts@mail.metatron.id.
 pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, raw: &str) {
     let msg = mail_parser::MessageParser::default().parse(raw.as_bytes());
@@ -597,8 +665,9 @@ pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, ra
         .await;
         return;
     };
-    if add_topup(&state, provider, amount, message_id.as_deref(), &subj).await {
-        relay_topup(&state, provider, amount, message_id.as_deref(), &subj).await;
+    let reference = payment_reference(&body);
+    if add_topup(&state, provider, amount, message_id.as_deref(), reference.as_deref(), &subj).await {
+        relay_topup(&state, provider, amount, message_id.as_deref(), reference.as_deref(), &subj).await;
         let console = format!("{}/admin/spend", state.frontend_url.trim_end_matches('/'));
         email(
             &state,
@@ -613,22 +682,45 @@ pub async fn process_receipt(state: Arc<AppState>, from: &str, subject: &str, ra
     }
 }
 
-/// Records a top-up once (by Message-ID) and re-checks the balances.
-pub async fn add_topup(state: &AppState, provider: &str, amount: f64, message_id: Option<&str>, subject: &str) -> bool {
-    let inserted = sqlx::query("INSERT INTO spend_topups (provider, amount_usd, message_id, subject) VALUES ($1, $2, $3, $4) ON CONFLICT (message_id) DO NOTHING")
-        .bind(provider)
-        .bind(amount)
-        .bind(message_id)
-        .bind(subject)
-        .execute(&state.db)
-        .await
-        .map(|r| r.rows_affected() == 1)
-        .unwrap_or(false);
+/// Records a top-up once and re-checks the balances. The same email never
+/// counts twice, nor does the same payment reference and amount within 3 days
+/// (Google mails every billing contact).
+pub async fn add_topup(state: &AppState, provider: &str, amount: f64, message_id: Option<&str>, reference: Option<&str>, subject: &str) -> bool {
+    let inserted = match insert_topup(&state.db, provider, amount, message_id, reference, subject).await {
+        Ok(new) => new,
+        Err(e) => {
+            tracing::error!("spend console: top-up not saved: {e}");
+            false
+        }
+    };
     if inserted {
         tracing::info!("spend console: {provider} top-up ${amount:.2}");
         refresh(state).await;
     }
     inserted
+}
+
+async fn insert_topup(db: &sqlx::PgPool, provider: &str, amount: f64, message_id: Option<&str>, reference: Option<&str>, subject: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    // Copies arrive a second apart: one at a time, so the second sees the first.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('spend_topups'))").execute(&mut *tx).await?;
+    let r = sqlx::query(
+        "INSERT INTO spend_topups (provider, amount_usd, message_id, reference, subject)
+         SELECT $1, $2::float8::numeric, $3, $4, $5
+          WHERE NOT EXISTS (SELECT 1 FROM spend_topups
+                             WHERE provider = $1 AND reference = $4 AND amount_usd = $2::float8::numeric
+                               AND created_at > now() - INTERVAL '3 days')
+         ON CONFLICT (message_id) DO NOTHING",
+    )
+    .bind(provider)
+    .bind(amount)
+    .bind(message_id)
+    .bind(reference)
+    .bind(subject)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(r.rows_affected() == 1)
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -681,13 +773,13 @@ pub async fn remove_topup_by_message(state: &AppState, message_id: &str) {
 }
 
 /// Passes a top-up to the other environment, so both consoles agree.
-async fn relay_topup(state: &AppState, provider: &str, amount: f64, message_id: Option<&str>, subject: &str) {
+async fn relay_topup(state: &AppState, provider: &str, amount: f64, message_id: Option<&str>, reference: Option<&str>, subject: &str) {
     let Some(secret) = state.cron_secret.as_deref() else { return };
     let _ = state
         .http_client
         .post(format!("{}/cron/spend-topup", other_backend(state)))
         .header("x-cron-secret", secret)
-        .json(&json!({ "provider": provider, "amount": amount, "message_id": message_id, "subject": subject }))
+        .json(&json!({ "provider": provider, "amount": amount, "message_id": message_id, "reference": reference, "subject": subject }))
         .timeout(Duration::from_secs(15))
         .send()
         .await;
@@ -744,6 +836,21 @@ mod tests {
         let t = Utc.with_ymd_and_hms(2027, 1, 1, 5, 0, 0).unwrap();
         assert_eq!(pacific_month_start(t), Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap());
         assert!(is_receipts_copy("Receipts@mail.metatron.id"));
+    }
+
+    #[test]
+    fn google_payment_reference() {
+        let body = "Payment received Your payment of $20.00 (reference CLOUD\n ZKw4QW on Mastercard \u{2022}\u{2022}\u{2022}\u{2022} 2853) was applied";
+        assert_eq!(payment_reference(body).as_deref(), Some("CLOUD ZKw4QW"));
+        assert_eq!(payment_reference("Your receipt from Anthropic, PBC"), None);
+    }
+
+    #[test]
+    fn unlogged_is_what_was_thought_to_be_left() {
+        assert_eq!(unlogged_spend(9.55, false), Some(9.55));
+        assert_eq!(unlogged_spend(9.55, true), None);
+        assert_eq!(unlogged_spend(0.01, false), None);
+        assert_eq!(unlogged_spend(-3.0, false), None);
     }
 
     #[test]

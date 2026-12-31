@@ -103,6 +103,10 @@ static LAST_ALERT: Mutex<Option<HashMap<(String, Problem), Instant>>> = Mutex::n
 /// 6 hours. Rate limits and one-off server errors are ignored.
 pub fn check_provider_error(provider: &str, status: u16, body: &str) {
     let Some(problem) = classify(status, body) else { return };
+    // Only the prepaid message: a rate limit also says "exceeded your current quota".
+    if provider == "gemini" && body.to_ascii_lowercase().contains("credits are depleted") {
+        crate::spend_console::gemini_ran_out();
+    }
     {
         let mut guard = LAST_ALERT.lock().unwrap_or_else(|e| e.into_inner());
         let last = guard.get_or_insert_with(HashMap::new);

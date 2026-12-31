@@ -7,6 +7,7 @@ struct KevinView: View {
     @Environment(\.scenePhase) private var phase
     @State private var draft = ""
     @FocusState private var focused: Bool
+    @State private var box = CGRect.zero
     private var ideas: [String] {
         switch session.me?.kind {
         case .founder: ["Show my best match", "Prep me for a call", "Draft a follow-up"]
@@ -35,8 +36,6 @@ struct KevinView: View {
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
                 .overlay { empty }
-                // A tap on the messages closes the keyboard, which covers the tabs. Links still open.
-                .simultaneousGesture(TapGesture().onEnded { focused = false })
                 .onChange(of: chat.messages.last?.id) { withAnimation { proxy.scrollTo("end") } }
                 // Older messages were added above: stay where the reader was.
                 .onChange(of: chat.messages.first?.id) { old, _ in
@@ -49,6 +48,8 @@ struct KevinView: View {
             .background(Color.bg).foregroundStyle(Color.ink)
             .topBar()
         }
+        // A tap anywhere outside the message box closes the keyboard, which covers the tabs. Links and buttons still work.
+        .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { if !box.contains($0.location) { focused = false } })
         .onChange(of: store.draft, initial: true) {
             guard let text = store.draft else { return }
             store.draft = nil
@@ -116,7 +117,8 @@ struct KevinView: View {
                 Button { send(draft) } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(canSend ? Color.brand : Color.muted.opacity(0.4)).frame(width: 48, height: 50)
                 }.buttonStyle(.plain).disabled(!canSend).accessibilityLabel("Send")
-            }.padding(.leading, 16).padding(.trailing, 8)
+            }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box = $0 }
+                .padding(.leading, 16).padding(.trailing, 8)
         }.padding(.vertical, 8).background(Color.bg)
     }
 

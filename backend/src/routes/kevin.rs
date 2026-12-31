@@ -498,14 +498,53 @@ async fn messaging_session(state: &AppState, user_id: Uuid, via: Via) -> Option<
     Some((session_id, is_new))
 }
 
-/// Kevin's last reply in a conversation; alerts he sent in between don't count.
-async fn last_reply_in_session(state: &AppState, session_id: Uuid) -> Option<String> {
+/// How many earlier messages a new conversation starts with.
+const CARRIED_TURNS: i64 = 8;
+
+/// The user sees one long chat, so a new conversation starts with the last
+/// messages of the one before: without them "Yes" to yesterday's offer meant
+/// nothing to Kevin (2026-12-31). Returns when the last of them was sent.
+async fn carry_over(state: &AppState, user_id: Uuid, session_id: Uuid) -> Option<chrono::DateTime<chrono::Utc>> {
+    let mut turns: Vec<(String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        r#"SELECT role, LEFT(content, 2000), created_at FROM kevin_chat_turns
+            WHERE user_id = $1 AND kind = 'chat' AND TRIM(content) <> ''
+              AND created_at > now() - interval '30 days'
+            ORDER BY created_at DESC, (role = 'assistant') DESC LIMIT $2"#,
+    )
+    .bind(user_id)
+    .bind(CARRIED_TURNS)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!("kevin: earlier messages not loaded: {e}");
+        Vec::new()
+    });
+    let last = turns.first()?.2;
+    turns.reverse();
+    let rows: Vec<_> = turns.iter().map(|(role, text, _)| crate::kevin_context::text_row(role, text)).collect();
+    crate::kevin_context::append(state, session_id, user_id, &rows).await;
+    Some(last)
+}
+
+fn back_after_a_break_note(gap: chrono::Duration) -> String {
+    let ago = match gap.num_hours() {
+        h if h < 2 => "an hour".to_string(),
+        h if h < 48 => format!("{h} hours"),
+        h => format!("{} days", h / 24),
+    };
+    format!(
+        "## The user is back after a break\nThe messages before their newest one are from about {ago} ago, and the user still sees them. If their newest message is a short answer (\"yes\", \"no\", \"the first one\"), it answers the last thing you asked or offered, in your last message or in a newer update you sent: act on it now, for example call request_intro when you offered an intro. If you offered several people and they didn't say which, ask which. Otherwise answer what they wrote and don't bring the old messages up."
+    )
+}
+
+/// Kevin's last reply to this user; alerts he sent in between don't count.
+async fn last_reply(state: &AppState, user_id: Uuid) -> Option<String> {
     sqlx::query_scalar(
         r#"SELECT content FROM kevin_chat_turns
-            WHERE session_id = $1 AND role = 'assistant' AND kind = 'chat'
+            WHERE user_id = $1 AND role = 'assistant' AND kind = 'chat'
             ORDER BY created_at DESC LIMIT 1"#,
     )
-    .bind(session_id)
+    .bind(user_id)
     .fetch_optional(&state.db)
     .await
     .ok()
@@ -661,7 +700,9 @@ pub(crate) async fn kevin_reply_for_linked_user(
         }
     };
 
-    let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(state, user.id).await;
+    let earlier = if new_conversation { carry_over(state, user.id, session_id).await } else { None };
+
+    let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(state, user.id, false).await;
     let alerts = crate::channel::recent_alerts_section(state, user.id).await;
     let context = format!("{}{follow_ups}{alerts}", build_context(state, user.id, &user.role).await);
     let memory_section = memory_section_from_recalled(recalled);
@@ -669,6 +710,10 @@ pub(crate) async fn kevin_reply_for_linked_user(
         &format!("{context}{memory_section}"),
         if via == Via::App { APP_NOTE } else { MESSAGING_NOTE },
     ));
+    let system = match earlier {
+        Some(at) => format!("{system}\n\n{}", back_after_a_break_note(chrono::Utc::now() - at)),
+        None => system,
+    };
 
     // The same intro follow-up as web chat: ask on a greeting that opens a
     // conversation (at most every 3 days here, since people say hi often),
@@ -685,8 +730,8 @@ pub(crate) async fn kevin_reply_for_linked_user(
             format!("{system}\n\n{ask}")
         }
         Some((_, question))
-            if !new_conversation
-                && last_reply_in_session(state, session_id).await.is_some_and(|t| t.contains(&question)) =>
+            if !is_greeting(&message)
+                && last_reply(state, user.id).await.is_some_and(|t| t.contains(&question)) =>
         {
             force_tool = Some("record_feedback");
             system
@@ -714,9 +759,11 @@ pub(crate) async fn kevin_reply_for_linked_user(
     )
     .await;
     let mut reply = strip_markdown(&reply);
-    // Models sometimes greet back with a generic question instead.
-    if let Some(question) = asking.filter(|q| !reply.contains(q.as_str())) {
-        reply = format!("{}\n\n{question}", reply.trim_end());
+    match asking {
+        // Models sometimes greet back with a generic question instead.
+        Some(question) if !reply.contains(question.as_str()) => reply = format!("{}\n\n{question}", reply.trim_end()),
+        Some(_) => {}
+        None => reply = super::kevin_feedback::without_follow_up(&reply),
     }
 
     if let Some(gemini_key) = state.ai_api_key.clone() {
@@ -1192,7 +1239,7 @@ async fn chat(
         }
     };
 
-    let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(&state, user.id).await;
+    let (follow_ups, opening_ask) = super::kevin_feedback::follow_up_section(&state, user.id, false).await;
     let alerts = crate::channel::recent_alerts_section(&state, user.id).await;
     let context = format!("{}{follow_ups}{alerts}", build_context(&state, user.id, &user.role).await);
     let memory_section = memory_section_from_recalled(recalled);
@@ -1286,6 +1333,11 @@ async fn chat(
         force_tool,
     )
     .await;
+    let reply = if msgs.len() == 1 && is_greeting(&last_user_message) {
+        reply
+    } else {
+        super::kevin_feedback::without_follow_up(&reply)
+    };
 
     if let Some(gemini_key) = state.ai_api_key.clone() {
         let db = state.db.clone();
@@ -1373,7 +1425,7 @@ CRITICAL RULES — follow these exactly:
 11. You are metatron's fundraising and network assistant, not a general-purpose assistant. Only help with fundraising, investing, the user's startup or investment focus, pitches and decks, matches and intros, the people and firms in their network, and their metatron account. If asked for something unrelated (general knowledge, homework, recipes, creative writing, coding, other personal tasks), say briefly that you only help with fundraising and their metatron network, and offer something you can do instead.
 12. Only say you have read or seen something (their deck, a document, a website) if its contents are in the context above or a tool returned them. If the context says the deck has not been read, say so plainly and ask for the key facts (what they do, traction, the raise) in one message. Never invent what a startup does, its traction or its numbers; if you don't know, ask.
 13. When the user names an investor, firm or person they are meeting or pitching, look them up before advising: search_network first, then search_web. Use what you find (their focus, portfolio, stage) to tailor the advice, and say which facts came from the search. When they want to prepare for a call or meeting without saying who with, ask once, naming up to three people from the context they have an intro with (accepted ones first). If they still don't say, don't ask again and don't give general advice: pick the likeliest one, look them up, prepare for that call and say who you assumed. Prepare with what that investor will probably ask this startup and an answer from its own numbers, its weakest point and how to handle it, and one thing to ask them. Money already raised is funding, not traction. Never ask how that call went in the same reply: it hasn't happened yet. If they have no intros yet, prepare them for their pitch and say so.
-14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation. Never hand back a generic template, slide outline or general tips in place of what they asked for: if you need facts about their startup that aren't in the context (what it does, traction, the raise), ask for them in one short message, and mention they can send their pitch deck here (PDF or PowerPoint) for you to read.
+14. Do what the user asked in this message. Ask at most one question, and only when you cannot do the task without the answer; don't end every message with a question or an offer. If the user repeats a request or is frustrated, deliver the thing they asked for immediately, using what you know and marking any facts you are missing, instead of apologising and asking more questions. Never repeat a sentence or suggestion you already gave in this conversation. If the user says they already asked, answered or told you something, read back through this conversation and act on it now; never tell them you have no record of it, and if you really can't find it, say sorry and ask only for the missing detail. Never hand back a generic template, slide outline or general tips in place of what they asked for: if you need facts about their startup that aren't in the context (what it does, traction, the raise), ask for them in one short message, and mention they can send their pitch deck here (PDF or PowerPoint) for you to read.
 15. If the user wants to reach a person at metatron, or you cannot solve their problem, tell them to email hello@metatron.id and a member of the team will reply.
 16. When the user corrects a name, a word or a spelling, use their version from then on and never ask for it again. Voice notes are transcribed automatically and often garble names, so when a voice note and the user's typed text disagree, the typed text is right.
 17. Screenshots and messages the user forwards from another chat (with another person, AI or company) are background for the user's own question. The user is not that other party, and is not raising money for them unless they say so.
@@ -3834,6 +3886,20 @@ pub(crate) fn format_check_size(n: i64) -> String {
         format!("{}K", n / 1_000)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod break_tests {
+    #[test]
+    fn says_how_long_ago() {
+        for (gap, said) in [
+            (chrono::Duration::minutes(10), "about an hour ago"),
+            (chrono::Duration::hours(7), "about 7 hours ago"),
+            (chrono::Duration::hours(69), "about 2 days ago"),
+        ] {
+            assert!(super::back_after_a_break_note(gap).contains(said), "{said}");
+        }
     }
 }
 

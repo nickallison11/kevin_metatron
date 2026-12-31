@@ -27,8 +27,8 @@ fn properties() -> Value {
     json!({
         "kind": {
             "type": "string",
-            "enum": ["intro_outcome", "preference"],
-            "description": "intro_outcome: about a specific match or intro. preference: what the user wants in general."
+            "enum": ["intro_outcome", "preference", "not_feedback"],
+            "description": "intro_outcome: about a specific match or intro. preference: what the user wants in general. not_feedback: their message doesn't say how an intro went or what they want (they asked for something else, or changed the subject); nothing is saved."
         },
         "about_user_id": {
             "type": "string",
@@ -95,6 +95,11 @@ fn with_name(name: &str, detail: &str) -> String {
 
 pub(crate) async fn record(state: &AppState, user_id: Uuid, input: &Value) -> String {
     let kind = input["kind"].as_str().unwrap_or("");
+    // The reply to "How did it go with X?" always goes through this tool, also
+    // when the user wrote about something else (saved as an outcome until 2026-12-31).
+    if kind == "not_feedback" {
+        return "Nothing saved, and don't say anything was. Now do what the user's message asks, with your other tools where needed.".to_string();
+    }
     if kind != "intro_outcome" && kind != "preference" {
         return "Not saved: kind must be intro_outcome or preference.".to_string();
     }
@@ -257,7 +262,12 @@ pub(crate) async fn saved_section(state: &AppState, user_id: Uuid) -> String {
 /// instruction for the opening "Hi" of a conversation (the models follow it
 /// far more reliably than the general rule in the section) and the question
 /// it asks, so the reply to that question can be made to call record_feedback.
-pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid) -> (String, Option<(String, String)>) {
+///
+/// `may_ask`: whether Kevin may bring the question up himself (the user's own
+/// AI over MCP). In his own channels only the opening instruction makes him
+/// ask, on a greeting: left to judge "small talk", he answered "Yes" to an
+/// offered intro with "How did it go with ...?" (2026-12-31).
+pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid, may_ask: bool) -> (String, Option<(String, String)>) {
     let mut rows = follow_ups(state, user_id).await;
     rows.truncate(3);
 
@@ -275,17 +285,36 @@ pub(crate) async fn follow_up_section(state: &AppState, user_id: Uuid) -> (Strin
         .into_iter()
         .map(|(id, name, what, days)| {
             if what == "passed" {
-                format!("- {name} (about_user_id {id}): this user passed on the intro {days} days ago. Ask what was missing.")
+                format!("- {name} (about_user_id {id}): this user passed on the intro {days} days ago; what was missing isn't known.")
             } else {
-                format!("- {name} (about_user_id {id}): intro accepted {days} days ago. Ask whether they met and how it went.")
+                format!("- {name} (about_user_id {id}): intro accepted {days} days ago; whether they met and how it went isn't known.")
             }
         })
         .collect();
+    let asking = if may_ask {
+        "Asking: if the user's message is a greeting or small talk, or they've just got what they came for, your reply must end with this exact question about the first intro below: \"How did it go with <name>?\" Ask about only one intro per conversation, never a second one (a general question about fundraising doesn't count). Don't interrupt a task to ask. If they'd rather not say, drop it."
+    } else {
+        "Asking: never ask how one of these went, unless an instruction at the very end of this prompt tells you to."
+    };
     let section = format!(
-        "\n\n{FOLLOW_UP_HEADING}\nAsking: if the user's message is a greeting or small talk, or they've just got what they came for, your reply must end with this exact question about the first intro below: \"How did it go with <name>?\" Ask about only one intro per conversation, never a second one (a general question about fundraising doesn't count). Don't interrupt a task to ask. If they'd rather not say, drop it.\n\nThese intros have no outcome saved yet:\n{}\n\nSaving: this list is the truth; anything about these in your memory notes is NOT saved. Whenever the user says how one of these went, including a short reply to your question like \"yes, it went well\", call record_feedback with its about_user_id before you reply. Only say \"Noted\" after it returns \"Saved.\".",
+        "\n\n{FOLLOW_UP_HEADING}\n{asking}\n\nThese intros have no outcome saved yet:\n{}\n\nSaving: this list is the truth; anything about these in your memory notes is NOT saved. Whenever the user says how one of these went, including a short reply to your question like \"yes, it went well\", call record_feedback with its about_user_id before you reply. Only say \"Noted\" after it returns \"Saved.\".",
         lines.join("\n")
     );
     (section, Some((opening, question)))
+}
+
+/// Takes "How did it go with X?" out of a reply that wasn't meant to ask it.
+/// A reply that is nothing else stays as it is.
+pub(crate) fn without_follow_up(text: &str) -> String {
+    const ASK: &str = "How did it go with ";
+    let mut out = text.to_string();
+    while let Some(at) = out.find(ASK) {
+        let Some(end) = out[at..].find(['?', '\n']).filter(|e| out[at + e..].starts_with('?')) else { break };
+        let before = out[..at].trim_end();
+        let after = &out[at + end + 1..];
+        out = if after.trim().is_empty() { before.to_string() } else { format!("{}{}", &out[..at], after.trim_start()) };
+    }
+    if out.trim().is_empty() { text.to_string() } else { out }
 }
 
 /// The intro the dashboard asks about: accepted one to four weeks ago. Later
@@ -435,7 +464,21 @@ pub(crate) async fn asked_recently(state: &AppState, user_id: Uuid, question: &s
 
 #[cfg(test)]
 mod tests {
-    use super::with_name;
+    use super::{with_name, without_follow_up};
+
+    #[test]
+    fn a_follow_up_question_is_only_asked_on_purpose() {
+        for (said, sent) in [
+            ("Would you like an intro to Accel? How did it go with VU Venture Partners?", "Would you like an intro to Accel?"),
+            ("You can view Accel here.\n\nHow did it go with Test VC Capital II?", "You can view Accel here."),
+            ("Hello. How did it go with Valor? Accel is next.", "Hello. Accel is next."),
+            ("How did it go with Valor?", "How did it go with Valor?"),
+            ("How did it go with Valor\nand the rest?", "How did it go with Valor\nand the rest?"),
+            ("Accel meets 4 of 4 criteria.", "Accel meets 4 of 4 criteria."),
+        ] {
+            assert_eq!(without_follow_up(said), sent);
+        }
+    }
 
     #[test]
     fn names_who_it_is_about() {

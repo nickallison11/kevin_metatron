@@ -238,7 +238,7 @@ async fn call_tool(state: &AppState, user: &McpUser, name: &str, args: &Value) -
     }
     let text = match name {
         "get_my_overview" => {
-            let (follow_ups, _) = super::kevin_feedback::follow_up_section(state, user.id).await;
+            let (follow_ups, _) = super::kevin_feedback::follow_up_section(state, user.id, true).await;
             format!("{}{follow_ups}", super::kevin::build_context(state, user.id, &user.role).await)
         }
         "search_network" => search_network(state, user, args).await,

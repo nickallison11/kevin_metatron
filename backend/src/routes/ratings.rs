@@ -183,6 +183,9 @@ struct StartupProfilePublic {
     sector: Option<String>,
     country: Option<String>,
     website: Option<String>,
+    company_linkedin_url: Option<String>,
+    company_x_url: Option<String>,
+    company_github_url: Option<String>,
     pitch_deck_url: Option<String>,
     #[sqlx(default)]
     deck_public: Option<bool>,
@@ -239,6 +242,7 @@ async fn get_startup(
         r#"
         SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector,
                p.country::text AS country, p.website,
+               p.company_linkedin_url, p.company_x_url, p.company_github_url,
                CASE WHEN p.deck_expires_at IS NOT NULL AND p.deck_expires_at <= NOW() THEN NULL
                     ELSE p.pitch_deck_url END AS pitch_deck_url,
                 COALESCE(p.deck_public, TRUE) AS deck_public,

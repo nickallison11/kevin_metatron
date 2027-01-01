@@ -24,7 +24,7 @@ struct InvestorRow: Decodable {
 struct ReviewSummary: Decodable { let investorUserId: UUID; let reviewCount: Int; let avgStars: Double? }
 
 struct StartupDetail: Decodable {
-    struct Profile: Decodable { let companyName, oneLiner, stage, sector, country, website, pitchDeckUrl, logoUrl: String?; let deckPublic: Bool? }
+    struct Profile: Decodable { let companyName, oneLiner, stage, sector, country, website, companyLinkedinUrl, companyXUrl, companyGithubUrl, pitchDeckUrl, logoUrl: String?; let deckPublic: Bool? }
     struct Entry: Decodable {
         let id: UUID
         let label: String
@@ -399,7 +399,8 @@ struct StartupPage: View {
                 if let o = p.oneLiner.filled { Text(o).font(.ui(17)).fixedSize(horizontal: false, vertical: true) }
                 MatchCard(user: id)
                 if let u = p.pitchDeckUrl.filled { DeckButton(startup: id, url: u, shown: p.deckPublic ?? true) }
-                if let u = p.website.filled?.webURL { Link("Website", destination: u).buttonStyle(Pill(primary: false, wide: true)) }
+                let links = [("Website", p.website), ("LinkedIn", p.companyLinkedinUrl), ("X", p.companyXUrl), ("GitHub", p.companyGithubUrl)].compactMap { l, u in u.filled?.webURL.map { (l, $0) } }
+                if !links.isEmpty { Flow(gap: 8) { ForEach(links, id: \.0) { Link($0.0, destination: $0.1).buttonStyle(Pill(primary: false)) } } }
                 if let r = d.angelRating {
                     Card {
                         HStack(alignment: .firstTextBaseline, spacing: 4) { Text("Angel Score").font(.serif(23)); Spacer(); Text(r.score.map(String.init) ?? "–").font(.serif(36)); Text("/100").foregroundStyle(Color.muted) }

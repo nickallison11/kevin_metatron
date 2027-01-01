@@ -1308,7 +1308,6 @@ pub(crate) async fn generate_for(
             stage: Option<String>,
             sector: Option<String>,
             country: Option<String>,
-            angel_score: Option<i32>,
             deck_excerpt: Option<String>,
             /// What they're raising, from their latest pitch.
             raise: Option<String>,
@@ -1317,7 +1316,6 @@ pub(crate) async fn generate_for(
         }
         let founders: Vec<FounderCandidate> = sqlx::query_as(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
-                      a.score AS angel_score,
                       NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
                       (SELECT COALESCE(NULLIF(TRIM(pi.funding_ask), ''), pi.target_raise::text || ' ' || COALESCE(pi.currency, ''))
                          FROM pitches pi WHERE pi.created_by = p.user_id
@@ -1325,7 +1323,6 @@ pub(crate) async fn generate_for(
                       le.summary AS founder_background
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
-                 LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
                  LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
                  WHERE CASE WHEN $3 THEN p.user_id IN (
                      SELECT matched_user_id FROM kevin_matches
@@ -1346,8 +1343,9 @@ pub(crate) async fn generate_for(
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'STARTUP'
                    AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
-                 ORDER BY COALESCE(a.score, 0) DESC
-                 LIMIT $5"#,
+                 -- Fit alone decides matches: the Angel Score neither picks the
+                 -- startups nor reaches the AI (2026-12-30).
+                 ORDER BY RANDOM() LIMIT $5"#,
         )
         .bind(&sectors)
         .bind(&stages)
@@ -1460,6 +1458,14 @@ pub(crate) async fn generate_for(
     if role == "STARTUP" {
         feedback = format!("{}{feedback}", super::readiness::matching_line(&state, user.id).await);
     }
+    // Their own LinkedIn background, as for the candidates; only what is saved.
+    let background: Option<String> = sqlx::query_scalar("SELECT NULLIF(TRIM(summary), '') FROM linkedin_enrichment WHERE user_id = $1")
+        .bind(user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?
+        .flatten();
+    let background = background.map(|b| format!(". LinkedIn background: {b}")).unwrap_or_default();
     // `reasoning` is read by the person these matches are for; `intro_reasoning`
     // goes to the other side when an intro is made.
     let (subject_label, candidates_label, reasoning_rule, intro_rule) = if match_type == "founder_investor" {
@@ -1480,7 +1486,7 @@ pub(crate) async fn generate_for(
     let build_prompt = |candidates_json: &str, return_rule: &str| format!(
         r#"You are Kevin, metatron's AI matchmaking engine. Score how well each candidate fits.
 
-{subject_label}: {user_context}{feedback}
+{subject_label}: {user_context}{background}{feedback}
 
 {candidates_label} (JSON array):
 {candidates_json}

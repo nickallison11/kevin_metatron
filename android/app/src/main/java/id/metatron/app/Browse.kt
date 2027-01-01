@@ -83,7 +83,8 @@ data class StartupDetail(val profile: Profile, val angelScore: AngelScore? = nul
     @Serializable
     data class Profile(
         val companyName: String? = null, val oneLiner: String? = null, val stage: String? = null, val sector: String? = null, val country: String? = null,
-        val website: String? = null, val pitchDeckUrl: String? = null, val logoUrl: String? = null, val deckPublic: Boolean? = null,
+        val website: String? = null, val companyLinkedinUrl: String? = null, val companyXUrl: String? = null, val companyGithubUrl: String? = null,
+        val pitchDeckUrl: String? = null, val logoUrl: String? = null, val deckPublic: Boolean? = null,
     )
     @Serializable
     data class Entry(
@@ -434,7 +435,8 @@ fun StartupPage(id: String, book: Book) {
         s.oneLiner.filled?.let { Text(it, style = ui(17)) }
         MatchCard(id, book)
         s.pitchDeckUrl.filled?.let { DeckButton(id, it, s.deckPublic ?: true, book) }
-        s.website.filled?.let { u -> Pill("Website", Modifier.fillMaxWidth(), primary = false) { web.openUri(u.webUrl) } }
+        val links = listOf("Website" to s.website, "LinkedIn" to s.companyLinkedinUrl, "X" to s.companyXUrl, "GitHub" to s.companyGithubUrl).filter { it.second.filled != null }
+        if (links.isNotEmpty()) Flow(8) { links.forEach { (l, u) -> Pill(l, primary = false) { web.openUri(u.orEmpty().trim().webUrl) } } }
         d.angelRating?.let { r ->
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {

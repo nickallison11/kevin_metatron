@@ -48,6 +48,9 @@ export type StartupDetail = {
     sector: string | null;
     country: string | null;
     website: string | null;
+    company_linkedin_url?: string | null;
+    company_x_url?: string | null;
+    company_github_url?: string | null;
     pitch_deck_url: string | null;
     deck_public?: boolean | null;
     logo_url?: string | null;
@@ -101,6 +104,14 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
 
   const { profile, angel_score, angel_rating, community_score, reviews } = data;
   const chips = [profile.sector, profile.stage, profile.country].filter(Boolean) as string[];
+  const links = (
+    [
+      ["Website", profile.website],
+      ["LinkedIn", profile.company_linkedin_url],
+      ["X", profile.company_x_url],
+      ["GitHub", profile.company_github_url],
+    ] as const
+  ).flatMap(([label, url]) => (url?.trim() ? [{ label, url }] : []));
   const subScores = angel_score
     ? ([
         ["Team", angel_score.team_score],
@@ -119,23 +130,24 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
 
         <MatchHeader otherUserId={profile.user_id}>
           <div className={`${card} flex flex-col gap-4 p-6`}>
-            {/* Top row: logo and name on the left, website and deck on the right. */}
+            {/* Top row: logo and name on the left, links and deck on the right. */}
             <div className="flex flex-wrap items-center gap-4">
               <LogoTile name={profile.company_name || "Unnamed company"} url={profile.logo_url} size={64} wide />
               <h1 className="min-w-0 flex-1 text-[26px] font-semibold tracking-tight text-[var(--text)]">
                 {profile.company_name || "Unnamed company"}
               </h1>
               <div className="flex flex-wrap gap-2.5">
-                {profile.website && (
+                {links.map((l) => (
                   <a
-                    href={webHref(profile.website)}
+                    key={l.label}
+                    href={webHref(l.url)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex min-h-11 items-center rounded-xl border border-[var(--overlay-12)] px-4 text-sm font-medium text-[var(--text)] hover:bg-[var(--overlay-4)]"
                   >
-                    Website
+                    {l.label}
                   </a>
-                )}
+                ))}
                 {profile.pitch_deck_url && (
                   <TrackedDeckLink
                     startupUserId={profile.user_id}

@@ -6,10 +6,9 @@ import { useCallback, useEffect, useState } from "react";
 import { API_BASE, authHeaders, authJsonHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { chequeRange } from "@/lib/utils";
-import { COUNTRIES } from "@/lib/countries";
 import { MatchHeader } from "@/components/match/MatchHeader";
 import { CriteriaChip, type Criteria } from "@/components/match/Criteria";
-import { stageName } from "@/components/browse/BrowseViews";
+import { countryName, stageName } from "@/components/browse/BrowseViews";
 import { InvestorScoreChip, type InvestorScore } from "@/components/investor/InvestorScore";
 import MetatronLoader from "@/components/MetatronLoader";
 
@@ -23,6 +22,7 @@ type Profile = {
   ticket_size_min: number | null;
   ticket_size_max: number | null;
   country: string | null;
+  countries: string[];
   website: string | null;
   logo_url: string | null;
   team_members?: { name: string; role: string; linkedin: string }[];
@@ -477,7 +477,7 @@ function InvestorFacts({ profile: p, linkedin: li }: { profile: Profile; linkedi
         </Fact>
       )}
       {cheque && <Fact label="Cheque size">{cheque}</Fact>}
-      {p.country && <Fact label="Based in">{COUNTRIES.find((x) => x.code === p.country!.toUpperCase())?.name ?? p.country}</Fact>}
+      {p.country && <Fact label="Based in">{p.countries.map(countryName).join(", ")}</Fact>}
       {firm.length > 0 && <Fact label="Firm">{firm.join(" · ")}</Fact>}
       {li?.headline && <Fact label={li.person_name ?? "Partner"}>{li.headline}</Fact>}
       {(li?.career.length ?? 0) > 0 && (

@@ -18,6 +18,7 @@ type InvestorPublic = {
   ticket_size_min?: number | null;
   ticket_size_max?: number | null;
   country?: string | null;
+  countries?: string[];
   logo_url?: string | null;
   investor_score?: InvestorScore | null;
   verified?: boolean;
@@ -87,7 +88,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
       name: inv.firm_name || "Independent investor",
       verified: inv.verified,
       logoUrl: inv.logo_url,
-      place: inv.country ?? null,
+      place: inv.countries?.join(", ") || null,
       text: inv.bio?.trim() || null,
       chips: [
         ...(inv.stages ?? []).slice(0, 2),
@@ -100,7 +101,7 @@ export function InvestorDirectory({ detailBase }: { detailBase?: string }) {
       facets: {
         stages: inv.stages ?? [],
         sectors: inv.sectors ?? [],
-        country: inv.country,
+        countries: inv.countries,
         chequeMin: inv.ticket_size_min,
         chequeMax: inv.ticket_size_max,
       },

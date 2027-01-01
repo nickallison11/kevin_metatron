@@ -219,6 +219,7 @@ pub(crate) async fn fetch_kevin_matches_for_user(
     user_id: Uuid,
     match_type: Option<&str>,
 ) -> Result<Vec<KevinMatch>, (StatusCode, String)> {
+    crate::match_criteria::refresh(state, user_id).await;
     let rows = if let Some(mt) = match_type {
         sqlx::query_as::<_, KevinMatch>(FETCH_TYPED_SQL)
             .bind(user_id)
@@ -360,6 +361,7 @@ async fn get_received_intros(
 
 /// Intros others asked this user for, answered or not, newest first.
 pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<Vec<ReceivedIntro>, (StatusCode, String)> {
+    crate::match_criteria::refresh(state, user_id).await;
     let investor_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_one(&state.db)
@@ -967,6 +969,13 @@ pub(crate) async fn generate_for(
         return fetch_kevin_matches_for_user(&state, user.id, None).await;
     }
 
+    // Both sides need all four criteria before Kevin matches them (Nick,
+    // 2027-01-01). Until then no ranking and no outside search; matches they
+    // already have stay. The dashboard's next step and Kevin ask for the rest.
+    if !rescore && !crate::match_criteria::gaps(&state, user.id, role).await.map_err(internal)?.is_empty() {
+        return fetch_kevin_matches_for_user(&state, user.id, None).await;
+    }
+
     let gemini_key = std::env::var("GEMINI_API_KEY")
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GEMINI_API_KEY not set".to_string()))?;
 
@@ -1092,12 +1101,13 @@ pub(crate) async fn generate_for(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            countries: Vec<String>,
             geographies: Option<Vec<String>>,
             background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, le.summary AS background
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.countries, ip.geographies, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
                  LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
@@ -1113,7 +1123,10 @@ pub(crate) async fn generate_for(
                    AND ip.user_id NOT IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $3 AND matched_user_id IS NOT NULL
-                   ) AND NOT users_connected($3, ip.user_id) END
+                   ) AND NOT users_connected($3, ip.user_id)
+                   -- Only investors who filled in all four criteria.
+                   AND cardinality(ip.sectors) > 0 AND cardinality(ip.stages) > 0 AND cardinality(ip.geographies) > 0
+                   AND GREATEST(ip.ticket_size_min, ip.ticket_size_max) > 0 END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'INVESTOR'
                  ORDER BY RANDOM() LIMIT $5"#,
@@ -1197,7 +1210,7 @@ pub(crate) async fn generate_for(
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
                 "ticket_fit": fit.label(),
-                "country": inv.country,
+                "based_in": crate::countries::names(&inv.countries),
                 "regions": inv.geographies,
                 "background": inv.background,
             }));
@@ -1220,14 +1233,7 @@ pub(crate) async fn generate_for(
                 display_stage: c.stage_focus.clone(),
                 display_country: c.geography.clone(),
                 ticket_fit: fit,
-                side: Side::Investor(criteria::Investor {
-                    sectors: c.sector_focus.iter().cloned().collect(),
-                    stages: c.stage_focus.iter().cloned().collect(),
-                    places: c.geography.iter().cloned().collect(),
-                    min,
-                    max,
-                    sign: c.ticket_size.as_deref().map(criteria::sign),
-                }),
+                side: Side::Investor(crate::match_criteria::outside_investor(c.sector_focus.as_deref(), c.stage_focus.as_deref(), c.geography.as_deref(), c.ticket_size.as_deref())),
             });
             all.push(serde_json::json!({
                 "id": id,
@@ -1261,12 +1267,12 @@ pub(crate) async fn generate_for(
             sectors: Option<Vec<String>>,
             stages: Option<Vec<String>>,
             geographies: Option<Vec<String>>,
-            country: Option<String>,
+            countries: Vec<String>,
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
         }
         let inv: InvSubject = sqlx::query_as(
-            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, country,
+            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, countries,
                     ticket_size_min, ticket_size_max
                FROM investor_profiles WHERE user_id = $1",
         )
@@ -1280,7 +1286,7 @@ pub(crate) async fn generate_for(
         let ctx = format!(
             "Investor: {}, Based in: {}, Bio: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}, Regions: {}, Ticket size: {}",
             inv.firm_name.clone().unwrap_or_default(),
-            inv.country.clone().unwrap_or_else(|| "not stated".into()),
+            crate::countries::names(&inv.countries).unwrap_or_else(|| "not stated".into()),
             inv.bio.clone().unwrap_or_default(),
             inv.investment_thesis.clone().unwrap_or_default(),
             inv.sectors.clone().unwrap_or_default(),
@@ -1314,7 +1320,7 @@ pub(crate) async fn generate_for(
             /// The founder's LinkedIn headline and past roles, when fetched.
             founder_background: Option<String>,
         }
-        let founders: Vec<FounderCandidate> = sqlx::query_as(
+        let mut founders: Vec<FounderCandidate> = sqlx::query_as(
             r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country,
                       NULLIF(LEFT(TRIM(p.deck_text), 400), '') AS deck_excerpt,
                       (SELECT COALESCE(NULLIF(TRIM(pi.funding_ask), ''), pi.target_raise::text || ' ' || COALESCE(pi.currency, ''))
@@ -1339,7 +1345,10 @@ pub(crate) async fn generate_for(
                    AND p.user_id NOT IN (
                      SELECT matched_user_id FROM kevin_matches
                      WHERE for_user_id = $4 AND matched_user_id IS NOT NULL
-                   ) AND NOT users_connected($4, p.user_id) END
+                   ) AND NOT users_connected($4, p.user_id)
+                   -- Only startups that filled in all four criteria (the raise below).
+                   AND NULLIF(TRIM(p.sector), '') IS NOT NULL AND NULLIF(TRIM(p.stage), '') IS NOT NULL AND NULLIF(TRIM(p.country), '') IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM pitches pi WHERE pi.created_by = p.user_id AND (NULLIF(TRIM(pi.funding_ask), '') IS NOT NULL OR pi.target_raise IS NOT NULL)) END
                    AND NOT COALESCE(u.is_suspended, false)
                    AND u.role::text = 'STARTUP'
                    AND NULLIF(TRIM(COALESCE(p.company_name, '')), '') IS NOT NULL
@@ -1355,6 +1364,7 @@ pub(crate) async fn generate_for(
         .fetch_all(&state.db)
         .await
         .map_err(internal)?;
+        founders.retain(|f| rescore || f.raise.as_deref().and_then(criteria::raise).is_some());
 
         #[derive(sqlx::FromRow)]
         struct OutsideCandidate {
@@ -1427,13 +1437,7 @@ pub(crate) async fn generate_for(
                 display_stage: c.stage_focus.clone(),
                 display_country: c.geography.clone(),
                 ticket_fit: TicketFit::Unknown,
-                side: Side::Startup(criteria::Startup {
-                    sectors: c.sector_focus.iter().cloned().collect(),
-                    stage: c.stage_focus.clone(),
-                    country: c.geography.clone(),
-                    raise: None,
-                    text: c.one_liner.clone().unwrap_or_default(),
-                }),
+                side: Side::Startup(crate::match_criteria::outside_startup(c.sector_focus.as_deref(), c.stage_focus.as_deref(), c.geography.as_deref(), c.one_liner.as_deref())),
             });
             all.push(serde_json::json!({
                 "id": id,

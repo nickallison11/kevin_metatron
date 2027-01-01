@@ -153,7 +153,9 @@ data class InvestorProfile(
     val firmName: String? = null, val investmentThesis: String? = null, val bio: String? = null, val country: String? = null,
     val sectors: List<String>? = null, val stages: List<String>? = null,
     /** Where they invest: regions and countries by name. */
-    val geographies: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
+    val geographies: List<String>? = null,
+    /** Every country they are based in, as codes; `country` is the first. */
+    val countries: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
     val website: String? = null, val linkedinUrl: String? = null, val passMessageTemplate: String? = null, val isAccredited: Boolean? = null,
     val teamMembers: List<Member>? = null,
     /** Worked out by the server. */

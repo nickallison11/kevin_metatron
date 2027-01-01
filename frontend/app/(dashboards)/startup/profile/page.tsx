@@ -741,7 +741,7 @@ export default function StartupProfilePage() {
                       <div className="flex flex-col gap-2.5">
                         {team.map((m, i) => (
                           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                            <input className={input} placeholder="Name" aria-label={`Member ${i + 1} name`} value={m.name} onChange={(e) => setTeam(team.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                            <input className={input} placeholder="Full name" aria-label={`Member ${i + 1} full name`} value={m.name} onChange={(e) => setTeam(team.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                             <input className={input} placeholder="Role" aria-label={`Member ${i + 1} role`} value={m.role} onChange={(e) => setTeam(team.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))} />
                             <input className={input} placeholder="LinkedIn URL" aria-label={`Member ${i + 1} LinkedIn`} value={m.linkedin} onChange={(e) => setTeam(team.map((x, j) => (j === i ? { ...x, linkedin: e.target.value } : x)))} />
                             <button type="button" aria-label={`Remove member ${i + 1}`} onClick={() => setTeam(team.filter((_, j) => j !== i))} className={`${btn} min-h-11`}>

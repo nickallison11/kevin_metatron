@@ -2029,7 +2029,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
 
     if let Ok(row) = sqlx::query_as::<_, InvestorCtx>(
         r#"
-        SELECT firm_name, sectors, stages FROM investor_profiles WHERE user_id = $1
+        SELECT firm_name, sectors, stages, geographies, countries, ticket_size_min, ticket_size_max FROM investor_profiles WHERE user_id = $1
         "#,
     )
     .bind(user_id)
@@ -2041,8 +2041,12 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                 parts.push(format!("Investment firm: {v}"));
             }
             parts.push(format!(
-                "Investor preferences: sectors={:?} stages={:?}",
-                i.sectors, i.stages
+                "Investor preferences: sectors={:?} stages={:?} where they invest={:?} based in={} cheques={}",
+                i.sectors.unwrap_or_default(),
+                i.stages.unwrap_or_default(),
+                i.geographies.unwrap_or_default(),
+                crate::countries::names(&i.countries).unwrap_or_else(|| "not given".into()),
+                crate::criteria::cheque(i.ticket_size_min, i.ticket_size_max, "$").unwrap_or_else(|| "not given".into())
             ));
         }
     }
@@ -2060,6 +2064,26 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                 )
             });
         }
+    }
+
+    // No new matches until all four criteria are in (2027-01-01).
+    let gaps = crate::match_criteria::gaps(state, user_id, role).await.unwrap_or_default();
+    if !gaps.is_empty() {
+        use crate::criteria::Gap;
+        let founder = role == "STARTUP";
+        let words: Vec<&str> = gaps
+            .iter()
+            .map(|g| match g {
+                Gap::Sector => if founder { "their sector" } else { "the sectors they invest in" },
+                Gap::Stage => if founder { "their stage" } else { "the stages they invest in" },
+                Gap::Region => if founder { "the country they're based in" } else { "the countries or regions they invest in" },
+                Gap::Money => if founder { "how much they're raising" } else { "their cheque size (smallest and largest)" },
+            })
+            .collect();
+        parts.push(format!(
+            "New matches are on hold: you can't find new ones until the user has given {}. When they ask about matches, say so and ask for the first one; save each answer with your profile tools. Matches they already have stay.",
+            words.join(", ")
+        ));
     }
 
     // WhatsApp/Telegram users never open the dashboard, which is what
@@ -2324,6 +2348,10 @@ struct InvestorCtx {
     firm_name: Option<String>,
     sectors: Option<Vec<String>>,
     stages: Option<Vec<String>>,
+    geographies: Option<Vec<String>>,
+    countries: Vec<String>,
+    ticket_size_min: Option<i64>,
+    ticket_size_max: Option<i64>,
 }
 
 pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {

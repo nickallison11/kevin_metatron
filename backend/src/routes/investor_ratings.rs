@@ -39,6 +39,7 @@ pub struct InvestorPublicProfile {
     pub ticket_size_min: Option<i64>,
     pub ticket_size_max: Option<i64>,
     pub country: Option<String>,
+    pub countries: Vec<String>,
     pub website: Option<String>,
     pub logo_url: Option<String>,
     #[serde(skip)]
@@ -133,7 +134,7 @@ async fn has_connected(state: &AppState, founder: Uuid, investor: Uuid) -> bool 
 async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_role: &str) -> Result<InvestorDetail, (StatusCode, String)> {
     let mut profile = sqlx::query_as::<_, InvestorPublicProfile>(
         r#"SELECT u.id AS user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                  ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.website, u.logo_url,
+                  ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.countries, ip.website, u.logo_url,
                   ip.team_members AS team_json
            FROM users u JOIN investor_profiles ip ON ip.user_id = u.id
            WHERE u.id = $1 AND u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)"#,
@@ -185,6 +186,7 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
 
     #[allow(clippy::type_complexity)]
     let matched: Option<(i32, Option<sqlx::types::Json<Vec<crate::criteria::Criterion>>>)> = if is_founder {
+        crate::match_criteria::refresh(state, viewer).await;
         sqlx::query_as("SELECT score, criteria FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND match_type <> 'own_contact' ORDER BY generated_at DESC LIMIT 1")
             .bind(viewer)
             .bind(investor_id)

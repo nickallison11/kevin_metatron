@@ -141,16 +141,16 @@ fn claim_hint(l: &Link) -> Value {
 /// The person who asked, as the page shows them.
 async fn requester(state: &AppState, l: &Link) -> Value {
     if l.requester_role == "INVESTOR" {
-        let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT firm_name, COALESCE(NULLIF(TRIM(investment_thesis), ''), bio), website, country FROM investor_profiles WHERE user_id = $1",
+        let row: Option<(Option<String>, Option<String>, Option<String>, Vec<String>)> = sqlx::query_as(
+            "SELECT firm_name, COALESCE(NULLIF(TRIM(investment_thesis), ''), bio), website, countries FROM investor_profiles WHERE user_id = $1",
         )
         .bind(l.requester_id)
         .fetch_optional(&state.db)
         .await
         .ok()
         .flatten();
-        let (name, about, website, country) = row.unwrap_or_default();
-        json!({"kind": "investor", "name": name.unwrap_or_else(|| "An investor".into()), "about": about, "website": website, "country": country})
+        let (name, about, website, countries) = row.unwrap_or_default();
+        json!({"kind": "investor", "name": name.unwrap_or_else(|| "An investor".into()), "about": about, "website": website, "country": crate::countries::names(&countries)})
     } else {
         let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool)> = sqlx::query_as(
             "SELECT company_name, one_liner, stage, sector, website, country, COALESCE(is_publicly_listed, false) FROM profiles WHERE user_id = $1",

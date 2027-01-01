@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::identity::{require_role, require_user, AuthedUser};
+use crate::countries::clean_codes;
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -35,7 +36,12 @@ pub struct InvestorProfileDto {
     pub stages: Option<Vec<String>>,
     pub ticket_size_min: Option<i64>,
     pub ticket_size_max: Option<i64>,
+    /// The main country they're based in: the first of `countries`.
     pub country: Option<String>,
+    /// Every country they're based in, as 2-letter codes, main one first.
+    /// Left out of a save (older apps), the other stored ones are kept.
+    #[serde(default)]
+    pub countries: Option<Vec<String>>,
     /// Where they invest: regions and countries by name. Left out of a save
     /// (older apps), the stored list is kept.
     #[serde(default)]
@@ -83,7 +89,7 @@ pub fn clean_team(team: &[TeamMember]) -> Vec<TeamMember> {
 }
 
 /// Trims each place and drops repeats; at most 30.
-fn clean_places(places: &[String]) -> Vec<String> {
+pub(crate) fn clean_places(places: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in places.iter().map(|p| p.trim().chars().take(60).collect::<String>()) {
         if !p.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
@@ -92,6 +98,25 @@ fn clean_places(places: &[String]) -> Vec<String> {
     }
     out.truncate(30);
     out
+}
+
+/// The countries to store, main one first. Older apps send only `country`:
+/// it then takes the main one's place and the others stay.
+fn bases(country: Option<&str>, countries: Option<&[String]>, saved: &[String]) -> Vec<String> {
+    let main = country.and_then(|c| clean_codes(&[c.to_string()]).pop());
+    let mut all = match (countries, &main) {
+        (Some(c), _) => clean_codes(c),
+        (None, Some(_)) => clean_codes(saved),
+        (None, None) => vec![],
+    };
+    if let Some(m) = main {
+        match all.iter().position(|c| *c == m) {
+            Some(i) => all[..=i].rotate_right(1),
+            None if all.is_empty() => all.push(m),
+            None => all[0] = m,
+        }
+    }
+    all
 }
 
 /// Reads the stored JSON; anything malformed reads as no team.
@@ -109,6 +134,7 @@ pub struct InvestorPublicDto {
     pub ticket_size_min: Option<i64>,
     pub ticket_size_max: Option<i64>,
     pub country: Option<String>,
+    pub countries: Vec<String>,
     pub logo_url: Option<String>,
     /// Profile completeness; breakdown only for Basic/Pro viewers.
     #[sqlx(skip)]
@@ -128,6 +154,7 @@ struct InvestorRow {
     ticket_size_min: Option<i64>,
     ticket_size_max: Option<i64>,
     country: Option<String>,
+    countries: Vec<String>,
     geographies: Option<Vec<String>>,
     investor_tier: Option<String>,
     is_accredited: bool,
@@ -144,7 +171,7 @@ async fn fetch_dto(
     let row = sqlx::query_as::<_, InvestorRow>(
         r#"
         SELECT ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-               ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, ip.investor_tier,
+               ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.countries, ip.geographies, ip.investor_tier,
                COALESCE(ip.is_accredited, false) AS is_accredited, ip.pass_message_template, ip.website,
                u.linkedin_url, ip.team_members
         FROM users u LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -190,6 +217,7 @@ fn into_dto(r: InvestorRow) -> InvestorProfileDto {
         ticket_size_min: r.ticket_size_min,
         ticket_size_max: r.ticket_size_max,
         country: r.country,
+        countries: Some(r.countries),
         geographies: r.geographies,
         investor_tier: r.investor_tier,
         is_accredited: r.is_accredited,
@@ -209,18 +237,12 @@ async fn put_own(
     let AuthedUser { id, .. } =
         require_role(&state, bearer.token(), &["INVESTOR"]).await?;
 
-    let country = body.country.as_ref().and_then(|c| {
-        let s: String = c
-            .chars()
-            .filter(|ch| ch.is_ascii_alphabetic())
-            .take(2)
-            .collect();
-        if s.len() == 2 {
-            Some(s.to_uppercase())
-        } else {
-            None
-        }
-    });
+    let stored: Option<Vec<String>> = sqlx::query_scalar("SELECT countries FROM investor_profiles WHERE user_id = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?;
+    let countries = bases(body.country.as_deref(), body.countries.as_deref(), &stored.unwrap_or_default());
 
     use crate::input::{LONG, NAME, SHORT};
     crate::input::texts(&[
@@ -239,9 +261,9 @@ async fn put_own(
         INSERT INTO investor_profiles (
             user_id, firm_name, bio, investment_thesis, sectors, stages,
             ticket_size_min, ticket_size_max, country, is_accredited, pass_message_template, website,
-            team_members, geographies
+            team_members, geographies, countries
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         ON CONFLICT (user_id) DO UPDATE SET
             firm_name = EXCLUDED.firm_name,
             bio = EXCLUDED.bio,
@@ -251,6 +273,7 @@ async fn put_own(
             ticket_size_min = EXCLUDED.ticket_size_min,
             ticket_size_max = EXCLUDED.ticket_size_max,
             country = EXCLUDED.country,
+            countries = EXCLUDED.countries,
             is_accredited = EXCLUDED.is_accredited,
             pass_message_template = EXCLUDED.pass_message_template,
             website = EXCLUDED.website,
@@ -267,12 +290,13 @@ async fn put_own(
     .bind(&body.stages)
     .bind(body.ticket_size_min)
     .bind(body.ticket_size_max)
-    .bind(&country)
+    .bind(countries.first())
     .bind(body.is_accredited)
     .bind(&body.pass_message_template)
     .bind(crate::domains::web_address(body.website.as_deref()))
     .bind(body.team_members.as_deref().map(|t| serde_json::json!(clean_team(t))))
     .bind(body.geographies.as_deref().map(clean_places))
+    .bind(&countries)
     .execute(&state.db)
     .await
     .map_err(internal)?;
@@ -316,6 +340,7 @@ async fn list_all(
             ip.ticket_size_min,
             ip.ticket_size_max,
             ip.country,
+            ip.countries,
             COALESCE(u.icon_url, u.logo_url) AS logo_url
         FROM users u
         INNER JOIN investor_profiles ip ON ip.user_id = u.id
@@ -350,6 +375,20 @@ fn internal<E: std::fmt::Debug>(_e: E) -> (axum::http::StatusCode, String) {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+
+    #[test]
+    fn several_bases() {
+        let l = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let (saved, none) = (l(&["GB", "KE"]), l(&[]));
+        assert_eq!(super::bases(Some("gb"), Some(&l(&["GB", "Kenya", "ke", "Narnia"])), &none), ["GB", "KE"]);
+        assert_eq!(super::bases(None, Some(&none), &saved), none);
+        // Older apps know one country.
+        assert_eq!(super::bases(Some("GB"), None, &saved), ["GB", "KE"]);
+        assert_eq!(super::bases(Some("DE"), None, &saved), ["DE", "KE"]);
+        assert_eq!(super::bases(Some("DE"), Some(&saved), &saved), ["DE", "KE"]);
+        assert_eq!(super::bases(Some("KE"), None, &saved), ["KE", "GB"]);
+        assert_eq!(super::bases(None, None, &saved), none);
+    }
 
     #[test]
     fn team_is_cleaned() {

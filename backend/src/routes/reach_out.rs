@@ -145,13 +145,13 @@ async fn load_sender(state: &AppState, user_id: Uuid, role: &str) -> Result<Send
         None
     };
     if role == "INVESTOR" {
-        let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT firm_name, COALESCE(NULLIF(TRIM(investment_thesis), ''), bio), website, country FROM investor_profiles WHERE user_id = $1",
+        let row: Option<(Option<String>, Option<String>, Option<String>, Vec<String>)> = sqlx::query_as(
+            "SELECT firm_name, COALESCE(NULLIF(TRIM(investment_thesis), ''), bio), website, countries FROM investor_profiles WHERE user_id = $1",
         )
         .bind(user_id)
         .fetch_optional(&state.db)
         .await?;
-        let (firm, about, website, country) = row.unwrap_or_default();
+        let (firm, about, website, countries) = row.unwrap_or_default();
         let Some(name) = clean(firm) else {
             return block("profile", "Add your firm name to your profile first.");
         };
@@ -164,7 +164,7 @@ async fn load_sender(state: &AppState, user_id: Uuid, role: &str) -> Result<Send
             share_email,
             about: clean(about).map(|a| crate::outside_founders::short_description(&a, 300)),
             website: clean(website),
-            facts: clean(country).map(|c| ("Based in", country_name(c))).into_iter().collect(),
+            facts: crate::countries::names(&countries).map(|c| ("Based in", c)).into_iter().collect(),
             deck_url: None,
             raising: None,
         });

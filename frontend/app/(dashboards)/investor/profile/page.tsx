@@ -27,7 +27,10 @@ type InvestorProfile = {
   stages?: string[];
   ticket_size_min?: number | null;
   ticket_size_max?: number | null;
+  /** The main one: the first of `countries`. */
   country?: string | null;
+  /** Every country they are based in, as codes. */
+  countries?: string[] | null;
   /** Where they invest: regions and countries by name. */
   geographies?: string[] | null;
   is_accredited?: boolean;
@@ -148,7 +151,7 @@ export default function InvestorProfilePage() {
     setEditing(edit);
   }, [loading]);
 
-  function toggle(key: "sectors" | "stages" | "geographies", v: string) {
+  function toggle(key: "sectors" | "stages" | "geographies" | "countries", v: string) {
     setP((prev) => {
       const cur = prev[key] ?? [];
       return { ...prev, [key]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] };
@@ -200,7 +203,8 @@ export default function InvestorProfilePage() {
           stages: (p.stages?.length ?? 0) > 0 ? p.stages : null,
           ticket_size_min: p.ticket_size_min ?? null,
           ticket_size_max: p.ticket_size_max ?? null,
-          country: p.country ?? null,
+          country: p.countries?.[0] ?? null,
+          countries: p.countries ?? [],
           geographies: p.geographies ?? null,
           is_accredited: p.is_accredited ?? false,
           pass_message_template: p.pass_message_template ?? null,
@@ -409,7 +413,7 @@ export default function InvestorProfilePage() {
                   <div className="flex flex-col gap-2.5">
                     {(p.team_members ?? []).map((m, i) => (
                       <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_1.2fr_auto]">
-                        <input className={input} placeholder="Name" aria-label={`Member ${i + 1} name`} value={m.name} onChange={(e) => setMember(i, { name: e.target.value })} />
+                        <input className={input} placeholder="Full name" aria-label={`Member ${i + 1} full name`} value={m.name} onChange={(e) => setMember(i, { name: e.target.value })} />
                         <input className={input} placeholder="Role" aria-label={`Member ${i + 1} role`} value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} />
                         <input className={input} placeholder="LinkedIn URL" aria-label={`Member ${i + 1} LinkedIn`} value={m.linkedin} onChange={(e) => setMember(i, { linkedin: e.target.value })} />
                         <button
@@ -565,17 +569,32 @@ export default function InvestorProfilePage() {
                     <Field label="Cheque up to (USD)">
                       <input className={input} type="number" min={0} value={p.ticket_size_max ?? ""} onChange={(e) => setP((x) => ({ ...x, ticket_size_max: e.target.value ? Number(e.target.value) : null }))} />
                     </Field>
-                    <Field label="Based in">
-                      <select className={input} value={p.country ?? ""} onChange={(e) => setP((x) => ({ ...x, country: e.target.value || null }))}>
-                        <option value="">Select…</option>
-                        {COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
                   </div>
+                  <fieldset className="flex flex-col gap-2">
+                    <legend className="mb-2 text-[13px] font-semibold">Based in</legend>
+                    {(p.countries ?? []).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {(p.countries ?? []).map((c) => (
+                          <Chip key={c} on onClick={() => toggle("countries", c)}>
+                            {countryName(c)}
+                          </Chip>
+                        ))}
+                      </div>
+                    )}
+                    <select
+                      aria-label="Add a country you are based in"
+                      className={input}
+                      value=""
+                      onChange={(e) => e.target.value && !(p.countries ?? []).includes(e.target.value) && toggle("countries", e.target.value)}
+                    >
+                      <option value="">Add a country…</option>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </fieldset>
                   {footer}
                 </>
               ) : (
@@ -618,7 +637,7 @@ export default function InvestorProfilePage() {
                   <div className="grid grid-cols-2 gap-2 pt-3">
                     {[
                       ["Cheque size", cheque],
-                      ["Based in", countryName(saved.country)],
+                      ["Based in", (saved.countries ?? []).map(countryName).join(", ")],
                     ].map(([l, v]) => (
                       <div key={l} className="flex flex-col gap-0.5 rounded-[10px] bg-[var(--overlay-4)] px-3.5 py-2.5">
                         <span className="text-xs text-[var(--text-muted)]">{l}</span>
@@ -662,7 +681,7 @@ export default function InvestorProfilePage() {
                       stages: p.stages,
                       ticket_size_min: p.ticket_size_min,
                       ticket_size_max: p.ticket_size_max,
-                      country: p.country,
+                      country: p.countries?.[0],
                     }}
                     format={(k, v: FoundValue) =>
                       k === "country"
@@ -675,7 +694,9 @@ export default function InvestorProfilePage() {
                               ? `$${v.toLocaleString("en-US")}`
                               : String(v)
                     }
-                    onUse={(k, v) => setP((x) => ({ ...x, [k]: v }))}
+                    onUse={(k, v) =>
+                      setP((x) => (k === "country" ? { ...x, countries: [...new Set([...(x.countries ?? []), String(v)])] } : { ...x, [k]: v }))
+                    }
                   />
                   <label className="flex items-center gap-2.5 text-sm">
                     <input type="checkbox" checked={p.is_accredited ?? false} onChange={(e) => setP((x) => ({ ...x, is_accredited: e.target.checked }))} className="h-4 w-4 accent-[var(--accent)]" />

@@ -234,6 +234,15 @@ fun PlacesField(label: String, chosen: List<String>, onChange: (List<String>) ->
     if (adding) PickList("Add a country", "", Options.countries.map { it.second to it.second }, { adding = false }) { if (it !in chosen) onChange(chosen + it) }
 }
 
+/** Countries to add, and to tap away again. Keeps codes. */
+@Composable
+fun CountriesField(label: String, codes: List<String>, onChange: (List<String>) -> Unit) = Labeled(label) {
+    var adding by remember { mutableStateOf(false) }
+    if (codes.isNotEmpty()) Flow(8) { codes.forEach { c -> FilterPill(c.placeName, true) { onChange(codes - c) } } }
+    Pill("Add a country", primary = false) { adding = true }
+    if (adding) PickList("Add a country", "", Options.countries, { adding = false }) { if (it !in codes) onChange(codes + it) }
+}
+
 @Composable
 fun FilterPill(text: String, on: Boolean, menu: Boolean = false, onClick: () -> Unit) {
     val p = palette
@@ -288,7 +297,7 @@ fun TeamEditor(team: MutableList<PersonDraft>) {
     team.forEach { m ->
         key(m) {
             Card {
-                Field("Name", m.name); Field("Role", m.role); Field("LinkedIn", m.linkedin, "linkedin.com/in/…", Input.Web)
+                Field("Full name", m.name); Field("Role", m.role); Field("LinkedIn", m.linkedin, "linkedin.com/in/…", Input.Web)
                 Quiet("Remove", color = palette.danger) { team.remove(m) }
             }
         }

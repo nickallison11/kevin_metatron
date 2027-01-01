@@ -372,7 +372,7 @@ struct Person {
     ticket_size_max: Option<i64>,
     geographies: Option<Vec<String>>,
     is_accredited: Option<bool>,
-    i_country: Option<String>,
+    i_countries: Option<Vec<String>>,
     i_website: Option<String>,
 }
 
@@ -382,7 +382,7 @@ async fn load_person(state: &AppState, user_id: Uuid) -> Result<Option<Person>, 
                   p.company_name, p.one_liner, p.stage, p.sector, p.country AS p_country,
                   p.website AS p_website, p.company_linkedin_url, p.pitch_deck_url,
                   ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                  ip.ticket_size_min, ip.ticket_size_max, ip.geographies, ip.is_accredited, ip.country AS i_country, ip.website AS i_website
+                  ip.ticket_size_min, ip.ticket_size_max, ip.geographies, ip.is_accredited, ip.countries AS i_countries, ip.website AS i_website
              FROM users u
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN investor_profiles ip ON ip.user_id = u.id
@@ -517,7 +517,8 @@ fn card_for(p: &Person) -> Card {
             let label = if st.len() == 1 { "stage" } else { "stages" };
             facts.push((st.iter().map(|s| stage_name(s)).collect::<Vec<_>>().join(", "), label.to_string()));
         }
-        if let Some(c) = clean(&p.i_country) {
+        let based = crate::countries::names(p.i_countries.as_deref().unwrap_or_default());
+        if let Some(c) = based.clone() {
             facts.push((c, "based in".to_string()));
         }
         Card {
@@ -526,7 +527,7 @@ fn card_for(p: &Person) -> Card {
             // Their thesis is the investor's one-liner, kept to two lines or so.
             headline: clean(&p.investment_thesis).or_else(|| clean(&p.bio)).map(|t| short(&t, 220)),
             person,
-            location: clean(&p.i_country),
+            location: based,
             logo_url: clean(&p.logo_url),
             website: clean(&p.i_website),
             linkedin_url: clean(&p.linkedin_url),

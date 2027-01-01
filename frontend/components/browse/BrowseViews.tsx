@@ -30,6 +30,8 @@ export type BrowseItem = {
     stages?: string[];
     sectors?: string[];
     country?: string | null;
+    /** An investor can be based in several. */
+    countries?: string[];
     hasDeck?: boolean;
     chequeMin?: number | null;
     chequeMax?: number | null;
@@ -48,6 +50,7 @@ const CHEQUES: { id: string; label: string; min: number; max: number }[] = [
 const norm = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, "-");
 export const stageName = (v: string) =>
   STAGES.find((x) => x.v === norm(v))?.label ?? v.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Pre /, "Pre-");
+const basedIn = (it: BrowseItem) => [it.facets?.country, ...(it.facets?.countries ?? [])].map((c) => c?.trim().toUpperCase()).filter((c): c is string => !!c);
 export const countryName = (c: string) => COUNTRIES.find((x) => x.code === c.toUpperCase())?.name ?? c;
 
 function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
@@ -213,8 +216,7 @@ export function BrowseViews({
     for (const it of items) {
       for (const v of it.facets?.stages ?? []) if (v.trim()) st.set(norm(v), stageName(v));
       for (const v of it.facets?.sectors ?? []) if (v.trim()) se.set(v.trim().toLowerCase(), v.trim());
-      const c = it.facets?.country?.trim();
-      if (c) co.set(c.toUpperCase(), countryName(c));
+      for (const c of basedIn(it)) co.set(c, countryName(c));
     }
     const order = (v: string) => {
       const i = STAGES.findIndex((x) => x.v === v);
@@ -238,7 +240,7 @@ export function BrowseViews({
       if (it.matchOnly && !onlyMatches) return false;
       if (stage && !(f.stages ?? []).some((v) => norm(v) === stage)) return false;
       if (sector && !(f.sectors ?? []).some((v) => v.trim().toLowerCase() === sector)) return false;
-      if (country && (f.country ?? "").toUpperCase() !== country) return false;
+      if (country && !basedIn(it).includes(country)) return false;
       if (deck && !f.hasDeck) return false;
       if (band) {
         if (f.chequeMin == null && f.chequeMax == null) return false;

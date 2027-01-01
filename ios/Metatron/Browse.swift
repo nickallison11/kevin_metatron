@@ -16,7 +16,7 @@ struct StartupRow: Decodable {
 struct InvestorRow: Decodable {
     let userId: UUID
     let firmName, bio, country, logoUrl: String?
-    let sectors, stages: [String]?
+    let sectors, stages, countries: [String]?
     let ticketSizeMin, ticketSizeMax: Int?
     let investorScore: InvestorScore?
     let verified: Bool
@@ -45,7 +45,7 @@ struct MyStartupReview: Decodable { let review: StartupDetail.Entry?; let namedL
 struct InvestorDetail: Decodable {
     struct Profile: Decodable {
         let firmName, bio, investmentThesis, country, website, logoUrl: String?
-        let sectors, stages: [String]?
+        let sectors, stages, countries: [String]?
         let ticketSizeMin, ticketSizeMax: Int?
         let teamMembers: [Member]
     }
@@ -86,12 +86,15 @@ struct Listing: Identifiable {
     var reviews = 0
     var hasDeck = false
     var verified = false
+    /// An investor can be based in several countries.
+    var countries: [String] = []
     /// Kevin's match with them, and their request to meet, if any.
     var pick: Pick?
     var request: IntroRequest?
 
     var fit: Int? { pick?.score }
     var place: String? { country.filled?.firstOfList.placeName }
+    var places: [String] { countries.isEmpty ? [place].compactMap { $0 } : countries.map(\.placeName) }
     var chips: [String] { (stages.prefix(2).map(\.stageName) + sectors.prefix(2).map(\.sectorName) + [chequeSize(min, max)].compactMap { $0 }).filter { $0.count <= 28 } }
     var status: (text: String, color: Color)? {
         if request != nil { return ("Wants to meet", .brandText) }
@@ -101,7 +104,7 @@ struct Listing: Identifiable {
         return p.introRequestedAt != nil ? ("Intro requested", .muted) : nil
     }
     func matches(_ q: String) -> Bool {
-        let all = [name, blurb, place, country, pick?.sector, pick?.country].compactMap { $0 } + sectors + stages.map(\.stageName)
+        let all = [name, blurb, country, pick?.sector, pick?.country].compactMap { $0 } + places + sectors + stages.map(\.stageName)
         return q.split(separator: " ").allSatisfy { word in all.contains { $0.localizedCaseInsensitiveContains(word) } }
     }
 }
@@ -151,7 +154,7 @@ extension String {
         all += investors.map { i in
             Listing(id: i.userId.path, user: i.userId, name: i.firmName.filled ?? "Independent investor", blurb: i.bio.filled, country: i.country, logo: i.logoUrl,
                     score: i.investorScore.map { "Investor Score \($0.score)" }, sectors: i.sectors ?? [], stages: i.stages ?? [], min: i.ticketSizeMin, max: i.ticketSizeMax,
-                    stars: ratings[i.userId]?.avgStars, reviews: ratings[i.userId]?.reviewCount ?? 0, verified: i.verified, pick: picks[i.userId], request: requests[i.userId])
+                    stars: ratings[i.userId]?.avgStars, reviews: ratings[i.userId]?.reviewCount ?? 0, verified: i.verified, countries: i.countries ?? [], pick: picks[i.userId], request: requests[i.userId])
         }
         let listed = Set(all.compactMap(\.user))
         all += (book.picks ?? []).filter { p in p.matchedUserId.map { !listed.contains($0) } ?? true }.map { p in
@@ -216,7 +219,7 @@ struct BrowseView: View {
         let c = Self.cheques[cheque]
         return (!mine || l.pick != nil || l.request != nil) && (!deck || l.hasDeck)
             && (stage.isEmpty || l.stages.contains { Options.stage(stage, covers: $0) }) && (sector.isEmpty || l.sectors.contains { Options.sector(sector, covers: $0) })
-            && (country.isEmpty || l.place == country)
+            && (country.isEmpty || l.places.contains(country))
             && (cheque == 0 || ((l.min != nil || l.max != nil) && (l.min ?? 0) < c.2 && (l.max ?? .max) >= c.1))
             && (query.trimmed.isEmpty || l.matches(query))
     }
@@ -247,7 +250,7 @@ struct BrowseView: View {
                 Button { mine.toggle() } label: { FilterPill(text: "Your matches", on: mine) }.accessibilityAddTraits(mine ? .isSelected : [])
                 menu("Stage", $stage, stageList)
                 menu("Sector", $sector, sectorList)
-                menu("Country", $country, unique(all.compactMap(\.place)))
+                menu("Country", $country, unique(all.flatMap(\.places)))
                 if founder {
                     Menu { Picker("Cheque size", selection: $cheque) { ForEach(Self.cheques.indices, id: \.self) { Text(Self.cheques[$0].0).tag($0) } } }
                         label: { FilterPill(text: (cheque == 0 ? "Cheque size" : Self.cheques[cheque].0) + " ▾", on: cheque > 0) }
@@ -504,8 +507,8 @@ struct InvestorPage: View {
     }
 
     @ViewBuilder private func content(_ d: InvestorDetail) -> some View {
-        let p = d.profile, li = d.linkedin
-        PageHeader(name: p.firmName.filled ?? "Independent investor", logo: p.logoUrl, meta: [li?.personName, p.country?.placeName])
+        let p = d.profile, li = d.linkedin, based = (d.profile.countries ?? []).map(\.placeName).joined(separator: ", ")
+        PageHeader(name: p.firmName.filled ?? "Independent investor", logo: p.logoUrl, meta: [li?.personName, based])
         MatchCard(user: id)
         if let t = p.investmentThesis.filled { Card { Text("Thesis").font(.serif(23)); Text(t).fixedSize(horizontal: false, vertical: true) } }
         if let b = p.bio.filled { Card { Text("About").font(.serif(23)); Text(b).fixedSize(horizontal: false, vertical: true) } }
@@ -515,7 +518,7 @@ struct InvestorPage: View {
             Fact("Stages", (p.stages ?? []).map(\.stageName).joined(separator: ", "))
             Fact("Sectors", (p.sectors ?? []).map(\.sectorName).joined(separator: ", "))
             Fact("Cheque size", chequeSize(p.ticketSizeMin, p.ticketSizeMax))
-            Fact("Based in", p.country?.placeName)
+            Fact("Based in", based)
             Fact("Firm", firm)
             Fact(li?.personName ?? "Partner", li?.headline)
             Fact("Before", li?.career.joined(separator: "\n"))

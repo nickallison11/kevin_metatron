@@ -83,9 +83,12 @@ fn tool_specs(role: &str) -> Vec<(&'static str, &'static str, Value, Vec<&'stati
                 "investment_thesis": { "type": "string" },
                 "sectors": { "type": "array", "items": { "type": "string" } },
                 "stages": { "type": "array", "items": { "type": "string" } },
+                "geographies": { "type": "array", "items": { "type": "string" }, "description": "Countries or regions they invest in, one or several, e.g. Africa, Europe, Kenya, Global (not where they are based). Added to the ones already saved" },
+                "remove_geographies": { "type": "array", "items": { "type": "string" }, "description": "Saved countries or regions they no longer invest in" },
                 "ticket_size_min": { "type": "integer", "description": "In US dollars" },
                 "ticket_size_max": { "type": "integer", "description": "In US dollars" },
-                "country": { "type": "string" },
+                "countries": { "type": "array", "items": { "type": "string" }, "description": "Countries they are based in, one or several, by name or 2-letter code. Added to the ones already saved" },
+                "remove_countries": { "type": "array", "items": { "type": "string" }, "description": "Saved countries they are no longer based in" },
                 "website": { "type": "string" }
             }),
             vec![],
@@ -381,6 +384,13 @@ async fn update_pitch(state: &AppState, user_id: Uuid, input: &Value) -> String 
     }
 }
 
+/// Saved places plus the new ones, minus the dropped ones: "we also do
+/// Europe" must never wipe Africa.
+fn places_after(now: &[String], add: &[String], remove: &[String]) -> Vec<String> {
+    let all: Vec<String> = now.iter().filter(|p| !remove.iter().any(|r| r.eq_ignore_ascii_case(p.trim()))).chain(add).cloned().collect();
+    super::investor_profile::clean_places(&all)
+}
+
 async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value) -> String {
     let list = |f: &str| -> Option<Vec<String>> {
         input[f].as_array().map(|a| {
@@ -393,8 +403,33 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     let thesis = text(input, "investment_thesis");
     let sectors = list("sectors");
     let stages = list("stages");
+    let (add, remove) = (list("geographies").unwrap_or_default(), list("remove_geographies").unwrap_or_default());
+    // "country": clients that still know the older, single field.
+    let mut based = list("countries").unwrap_or_default();
+    based.extend(text(input, "country"));
+    let moved = list("remove_countries").unwrap_or_default();
+    if let Some(c) = based.iter().chain(&moved).find(|c| crate::countries::clean_codes(&[c.to_string()]).is_empty()) {
+        return format!("Not saved: '{c}' isn't a country I know. Use its name or 2-letter code.");
+    }
+    let now: Option<(Option<Vec<String>>, Vec<String>)> = match sqlx::query_as("SELECT geographies, countries FROM investor_profiles WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("update_investor_profile places: {e}");
+            return "Not saved: database error.".to_string();
+        }
+    };
+    let (now_places, now_based) = now.unwrap_or_default();
+    let geographies = (!add.is_empty() || !remove.is_empty()).then(|| places_after(&now_places.unwrap_or_default(), &add, &remove));
+    let countries = (!based.is_empty() || !moved.is_empty()).then(|| {
+        let codes = crate::countries::clean_codes;
+        let gone = codes(&moved);
+        codes(&[now_based, based].concat()).into_iter().filter(|c| !gone.contains(c)).collect::<Vec<_>>()
+    });
     let (min, max) = (amount("ticket_size_min"), amount("ticket_size_max"));
-    let country = text(input, "country");
     let website = crate::domains::web_address(text(input, "website").as_deref());
     let given: Vec<&str> = [
         ("firm_name", firm_name.is_some()),
@@ -402,9 +437,10 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
         ("investment_thesis", thesis.is_some()),
         ("sectors", sectors.is_some()),
         ("stages", stages.is_some()),
+        ("geographies", geographies.is_some()),
         ("ticket_size_min", min.is_some()),
         ("ticket_size_max", max.is_some()),
-        ("country", country.is_some()),
+        ("countries", countries.is_some()),
         ("website", website.is_some()),
     ]
     .into_iter()
@@ -432,8 +468,8 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
 
     let result = sqlx::query(
         r#"INSERT INTO investor_profiles (user_id, firm_name, bio, investment_thesis, sectors, stages,
-                                          ticket_size_min, ticket_size_max, country, website)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                          ticket_size_min, ticket_size_max, country, website, geographies, countries)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12::text[], '{}'))
            ON CONFLICT (user_id) DO UPDATE SET
                firm_name = COALESCE(EXCLUDED.firm_name, investor_profiles.firm_name),
                bio = COALESCE(EXCLUDED.bio, investor_profiles.bio),
@@ -442,8 +478,10 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
                stages = COALESCE(EXCLUDED.stages, investor_profiles.stages),
                ticket_size_min = COALESCE(EXCLUDED.ticket_size_min, investor_profiles.ticket_size_min),
                ticket_size_max = COALESCE(EXCLUDED.ticket_size_max, investor_profiles.ticket_size_max),
-               country = COALESCE(EXCLUDED.country, investor_profiles.country),
+               country = CASE WHEN $12::text[] IS NULL THEN investor_profiles.country ELSE EXCLUDED.country END,
+               countries = COALESCE($12::text[], investor_profiles.countries),
                website = COALESCE(EXCLUDED.website, investor_profiles.website),
+               geographies = COALESCE(EXCLUDED.geographies, investor_profiles.geographies),
                updated_at = now()"#,
     )
     .bind(user_id)
@@ -454,8 +492,10 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     .bind(&stages)
     .bind(min)
     .bind(max)
-    .bind(&country)
+    .bind(countries.as_ref().and_then(|c| c.first()))
     .bind(&website)
+    .bind(&geographies)
+    .bind(&countries)
     .execute(&state.db)
     .await;
     match result {

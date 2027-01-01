@@ -443,6 +443,84 @@ pub fn check(i: &Investor, s: &Startup, p: Pointers) -> Vec<Criterion> {
     [sector(i, s, p.sector), stage(i, s), region(i, s, p.region), size(i, s)].into_iter().flatten().collect()
 }
 
+/// Works the criteria out again after a change, without the model: a word it
+/// pointed at before still counts while the startup's side of it is the same.
+pub fn recheck(i: &Investor, s: &Startup, saved: &[Criterion]) -> Vec<Criterion> {
+    let was = |key: &str| saved.iter().find(|c| c.key == key && c.state == State::Yes);
+    let sector = was("sector").filter(|c| all_items(&s.sectors).iter().any(|x| compact(x) == compact(&c.startup)));
+    let now = region(i, s, None);
+    let place = was("region").filter(|c| c.startup == c.investor || now.as_ref().is_some_and(|n| n.startup == c.startup));
+    check(i, s, Pointers { sector: sector.map(|c| c.investor.as_str()), region: place.map(|c| c.investor.as_str()) })
+}
+
+// ---- What is still missing ----
+
+/// One of the four criteria someone hasn't filled in yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gap {
+    Sector,
+    Stage,
+    Region,
+    /// The investor's cheque size, or what the founder is raising.
+    Money,
+}
+
+pub fn investor_gaps(i: &Investor) -> Vec<Gap> {
+    let mut out = vec![];
+    if all_items(&i.sectors).is_empty() {
+        out.push(Gap::Sector);
+    }
+    if !stage_items(&i.stages).iter().any(|s| !steps(s).is_empty()) {
+        out.push(Gap::Stage);
+    }
+    if places(&i.places).is_empty() {
+        out.push(Gap::Region);
+    }
+    if cheque(i.min, i.max, "$").is_none() {
+        out.push(Gap::Money);
+    }
+    out
+}
+
+pub fn startup_gaps(s: &Startup) -> Vec<Gap> {
+    let mut out = vec![];
+    if all_items(&s.sectors).is_empty() {
+        out.push(Gap::Sector);
+    }
+    if s.stage.as_deref().and_then(step).is_none() {
+        out.push(Gap::Stage);
+    }
+    if s.country.as_deref().is_none_or(|c| c.trim().is_empty()) {
+        out.push(Gap::Region);
+    }
+    if s.raise.as_deref().and_then(raise).is_none() {
+        out.push(Gap::Money);
+    }
+    out
+}
+
+/// What the startup didn't say, so a count below the total isn't read as a no:
+/// "Raise not given", or to the founder "Add your raise to compare it".
+pub fn missing_note(list: &[Criterion], investor_reads: bool) -> Option<String> {
+    let missing: Vec<&Criterion> = list.iter().filter(|c| c.state == State::Unknown && c.startup.ends_with("not given")).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    if investor_reads {
+        return Some(missing.iter().map(|c| c.startup.as_str()).collect::<Vec<_>>().join(" · "));
+    }
+    let words: Vec<&str> = missing
+        .iter()
+        .map(|c| match c.key.as_str() {
+            "cheque" => "raise",
+            "region" => "country",
+            k => k,
+        })
+        .collect();
+    let it = if words.len() == 1 { "it" } else { "them" };
+    Some(format!("Add your {} to compare {it}", words.join(" and ")))
+}
+
 // ---- How it reads ----
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -544,6 +622,39 @@ mod tests {
         let c = check(&i, &Startup::default(), Pointers::default());
         assert!(c.iter().all(|c| c.state == State::Unknown), "{c:?}");
         assert_eq!(c[3].startup, "Raise not given");
+    }
+
+    #[test]
+    fn what_is_missing() {
+        let i = Investor { sectors: v("Fintech"), stages: v("Seed"), places: v("Kenya"), min: Some(1), max: Some(100_000), sign: None };
+        assert!(investor_gaps(&i).is_empty() && startup_gaps(&kasuku()).is_empty());
+        assert_eq!(investor_gaps(&Investor::default()), [Gap::Sector, Gap::Stage, Gap::Region, Gap::Money]);
+        assert_eq!(startup_gaps(&Startup::default()), [Gap::Sector, Gap::Stage, Gap::Region, Gap::Money]);
+        // "Other" and "to be decided" say nothing; rand can't be compared but is an answer.
+        assert_eq!(investor_gaps(&Investor { sectors: v("Other"), ..i.clone() }), [Gap::Sector]);
+        assert_eq!(startup_gaps(&Startup { raise: Some("structure TBD".into()), ..kasuku() }), [Gap::Money]);
+        assert!(startup_gaps(&Startup { raise: Some("R5 million".into()), ..kasuku() }).is_empty());
+
+        let c = check(&i, &Startup { raise: None, ..kasuku() }, Pointers::default());
+        assert_eq!(missing_note(&c, true).as_deref(), Some("Raise not given"));
+        assert_eq!(missing_note(&c, false).as_deref(), Some("Add your raise to compare it"));
+        assert_eq!(missing_note(&check(&i, &kasuku(), Pointers::default()), true), None);
+    }
+
+    #[test]
+    fn a_change_is_counted_without_the_model() {
+        let mut i = Investor { sectors: v("Financial Services"), stages: v("Seed"), min: Some(50_000), max: Some(250_000), ..Default::default() };
+        let saved = check(&i, &kasuku(), Pointers { sector: Some("Financial Services"), region: None });
+        assert_eq!(view(Some(&saved), false).unwrap().short, "3 of 3");
+        // The investor adds a region: the fourth criterion appears, the model's word stays.
+        i.places = v("Africa");
+        assert_eq!(view(Some(&recheck(&i, &kasuku(), &saved)), false).unwrap().short, "4 of 4");
+        // The startup moves to another sector: the old word no longer counts.
+        let moved = Startup { sectors: v("Farming"), ..kasuku() };
+        assert_eq!(view(Some(&recheck(&i, &moved, &saved)), false).unwrap().short, "3 of 4");
+        // The investor drops that sector.
+        i.sectors = v("Gaming");
+        assert_eq!(view(Some(&recheck(&i, &kasuku(), &saved)), false).unwrap().short, "3 of 4");
     }
 
     #[test]

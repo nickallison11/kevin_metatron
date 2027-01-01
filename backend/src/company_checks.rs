@@ -484,7 +484,7 @@ const USER_SQL: &str = r#"
            CASE WHEN u.role::text = 'INVESTOR' THEN LEFT(ip.investment_thesis, 400) ELSE p.one_liner END AS about,
            CASE WHEN u.role::text = 'INVESTOR' THEN array_to_string(ip.sectors, ', ') ELSE p.sector END AS sectors,
            CASE WHEN u.role::text = 'INVESTOR' THEN array_to_string(ip.stages, ', ') ELSE p.stage END AS stages,
-           CASE WHEN u.role::text = 'INVESTOR' THEN ip.country ELSE p.country::text END AS region,
+           CASE WHEN u.role::text = 'INVESTOR' THEN array_to_string(ip.countries, ', ') ELSE p.country::text END AS region,
            u.linkedin_url, le.person AS linkedin
       FROM users u
       LEFT JOIN profiles p ON p.user_id = u.id

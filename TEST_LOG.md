@@ -47,7 +47,8 @@ Found 2027-01-01 in the manual Telegram test on dev, fixed in the commit that ad
 
 | # | Bug | Cause | Fix | Checked |
 |---|---|---|---|---|
-| 25 | A replaced deck stayed unread for good when the backend restarted during the reading, and Kevin kept using the old deck's text as if it were the new one | the startup retry only took decks without any text; the old text was kept on upload | `uploads.rs`: a new upload clears the old text; the startup retry also takes decks newer than their text | unit (no new test), retry query run on the dev database |
+| 25 | A replaced deck stayed unread for good when the backend restarted during the reading, and Kevin kept using the old deck's text as if it were the new one | the startup retry only took decks without any text; the old text was kept on upload | `uploads.rs`: a new upload clears the old text; the startup retry also takes decks newer than their text | live (upload clears the text); retry seen on dev: the interrupted deck was read after the restart |
+| 26 | Deleting a deck left its text in `profiles.deck_text`, and Kevin still got it | only the file and link were removed | `uploads.rs` clears the text too, also when a read finishes after the delete; migration 0157 clears what was left | live (delete). Delete during a read: code only |
 
 Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
 

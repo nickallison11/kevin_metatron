@@ -270,7 +270,7 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
                 tracing::warn!("deck text for {id}: extraction returned no full_text");
                 return;
             };
-            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, deck_read_at = now(), updated_at = now() WHERE user_id = $1")
+            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, deck_read_at = now(), updated_at = now() WHERE user_id = $1 AND pitch_deck_url IS NOT NULL")
                 .bind(id)
                 .bind(&text)
                 .execute(&state.db)
@@ -495,8 +495,8 @@ async fn reimport_pitch_deck(
     Ok(Json(body))
 }
 
-/// Removes the deck from the profile and deletes the private file. The pitch
-/// sections Kevin filled in stay.
+/// Removes the deck from the profile and deletes the private file and the text
+/// Kevin read from it. The pitch sections Kevin filled in stay.
 async fn delete_pitch_deck(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -521,7 +521,8 @@ async fn delete_pitch_deck(
     }
     sqlx::query(
         "UPDATE profiles SET pitch_deck_url = NULL, deck_expires_at = NULL, deck_cover_url = NULL, deck_pages = NULL, \
-         deck_uploaded_at = NULL, deck_sha256 = NULL, deck_file_name = NULL, updated_at = now() WHERE user_id = $1",
+         deck_uploaded_at = NULL, deck_sha256 = NULL, deck_file_name = NULL, \
+         deck_text = NULL, deck_read_at = NULL, updated_at = now() WHERE user_id = $1",
     )
         .bind(authed_user.id)
         .execute(&state.db)

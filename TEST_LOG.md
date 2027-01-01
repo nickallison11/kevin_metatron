@@ -10,7 +10,7 @@ How to use it:
 
 ## Bugs
 
-Found 2027-01-01 in the full end-to-end test on dev. All fixed 2027-01-01 in the commit that added this table ("fix: the 24 end-to-end test bugs"). Live on: nothing yet; add dev and prod dates here when deployed.
+Found 2027-01-01 in the full end-to-end test on dev. All fixed 2027-01-01 in the commit that added this table ("fix: the 24 end-to-end test bugs"). Live on: dev since 2027-01-01 (fd6a457e, migration 0156). Prod: not yet.
 
 How each fix was checked: **live** = real requests against a throwaway server and database, **unit** = cargo test, **look** = seen on screen, **AI** = needs a real Kevin answer.
 
@@ -48,6 +48,10 @@ Not a bug: `javascript:` links were first reported as account takeover. React bl
 Open question for Nick: the cheque criterion counts as met when the investor's range is far below the round ($25K–150K for a $1M raise).
 
 ## Test runs
+
+### 2027-01-01, dev after deploying fd6a457e, $0
+- Passed: server running, migration 156 applied, no warnings at start; public list loads; pages that need sign-in, the AI connection, Stripe webhook and a bad unsubscribe link all refuse; website home, login, pricing load in light and dark without script errors, GitHub icon visible.
+- Not covered: signed-in use on deployed dev, Kevin's own words (bugs 8, 9, 11, 12), real WhatsApp/Telegram.
 
 ### 2027-01-01, retest of the fixes (before deploying)
 - `cargo test`: 164 passed. Website type check: clean. iPhone build: succeeds. Migration 0156 tried on a throwaway copy of the database structure.

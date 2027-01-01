@@ -43,6 +43,12 @@ How each fix was checked: **live** = real requests against a throwaway server an
 | + | Failed-payment message always said "Basic" | fixed text | names the account's plan | code only |
 | + | WhatsApp and Telegram intro text contained the founder's email | fixed text | says to reply on metatron | code only for investors outside metatron |
 
+Found 2027-01-01 in the manual Telegram test on dev, fixed in the commit that added this row.
+
+| # | Bug | Cause | Fix | Checked |
+|---|---|---|---|---|
+| 25 | A replaced deck stayed unread for good when the backend restarted during the reading, and Kevin kept using the old deck's text as if it were the new one | the startup retry only took decks without any text; the old text was kept on upload | `uploads.rs`: a new upload clears the old text; the startup retry also takes decks newer than their text | unit (no new test), retry query run on the dev database |
+
 Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
 
 Open question for Nick: the cheque criterion counts as met when the investor's range is far below the round ($25K–150K for a $1M raise).
@@ -85,6 +91,7 @@ Not tested: real WhatsApp and Telegram, voice and photos, Android, iPhone sign-i
 ## Debugging notes
 
 - **A debug build on KVM2 loads production's settings.** In debug builds the app looks for `.env` in the parent folders and finds `/root/.env`, whatever you pass with `env -i`. `scripts/live-check/live.sh` puts an empty `.env` in its folder and blocks the internet. Never start a debug build there without both.
+- **Restarting dev stops background work** (deck reading, covers). Before restarting, check that nobody is in the middle of a test.
 - No Rust, node, Docker or Postgres on the Mac. Server checks: `scripts/live-check/cargo-on-kvm2.sh test`. A filter on the output can hide "command not found" or the totals: look for `exit 0` and `test result`.
 - Live check: run `cargo-on-kvm2.sh build`, copy `live.py` and `live.sh` to `/tmp` on KVM2, run `bash /tmp/live.sh`. It makes and drops its own database.
 - Website type check: `cd frontend && ~/.bun/bin/bun node_modules/typescript/bin/tsc --noEmit`. Errors in `.next/types` are left-over files.

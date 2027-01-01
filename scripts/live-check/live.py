@@ -123,6 +123,13 @@ call("POST","/unsubscribe?token="+tok); t("21 the button does",un()=="1")
 hs=[hashlib.sha256(x).hexdigest() for x in(b"tokA",b"tokB")]
 for x in hs: sql(f"insert into password_reset_tokens(user_id,token_hash,expires_at) values('{U['founder2']}','{x}',now()+interval '1 hour')")
 r=call("POST","/auth/reset-password",d={"token":"tokA","new_password":"blue horse battery","password":"blue horse battery"}); r2=call("POST","/auth/reset-password",d={"token":"tokB","new_password":"green horse battery","password":"green horse battery"}); t("21 second reset link dead",r[0] in(200,204) and r2[0] in(400,401),(r,r2))
+# decks: the text goes with the deck
+F4=user("founder4","STARTUP"); sql(f"INSERT INTO profiles(user_id,company_name,pitch_deck_url,deck_text,deck_read_at,deck_uploaded_at) VALUES('{U['founder4']}','QA Deck','http://localhost:3000/deck/{'0'*32}','OLD DECK TEXT',now(),now())")
+dk=lambda:sql(f"select coalesce(deck_text,'-'),deck_read_at is null,pitch_deck_url is not null from profiles where user_id='{U['founder4']}'")
+pdf=b'--qq\r\nContent-Disposition: form-data; name="file"; filename="new.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\r\n--qq--\r\n'
+r=call("POST","/uploads/pitch-deck",F4,raw=pdf,h={"Content-Type":"multipart/form-data; boundary=qq"}); t("25 new deck drops the old text",r[0]==201 and dk()=="-|t|t",(r,dk()))
+sql(f"update profiles set deck_text='NEW DECK TEXT',deck_read_at=now() where user_id='{U['founder4']}'")
+r=call("DELETE","/uploads/pitch-deck",F4); t("26 deleting the deck deletes its text",r[0]==204 and dk()=="-|t|f",(r,dk()))
 # export, delete
 r=call("GET","/auth/me/export",I); t("20 export complete",r[0]==200 and all(k in r[1] for k in("kevin_chats","matches","network_contacts","investor_profile","invoices","account")) and len(r[1]["matches"])==1,r)
 sql(f"insert into subscription_invoices(user_id,amount,currency,payment_method,tier,period_start,period_end) values('{U['founder']}',1,'eur','stripe','annual',now(),now()); insert into llm_usage(user_id,feature,provider,model,cost_usd) values('{U['founder']}','t','t','t',1)")

@@ -153,6 +153,8 @@ pub(crate) async fn store_deck(
             .flatten();
 
     // Decks never expire, on any plan (free founders keep theirs up; decided 2026-10-21).
+    // The old deck's text goes with the old deck: until the new one is read,
+    // Kevin must say he hasn't read it, not answer from the previous one.
     sqlx::query(
         r#"
         INSERT INTO profiles (user_id, pitch_deck_url, deck_expires_at, deck_upload_count, deck_uploaded_at, deck_sha256, deck_file_name)
@@ -161,6 +163,8 @@ pub(crate) async fn store_deck(
             pitch_deck_url = EXCLUDED.pitch_deck_url,
             deck_expires_at = NULL,
             deck_uploaded_at = now(),
+            deck_text = NULL,
+            deck_read_at = NULL,
             deck_cover_url = NULL,
             deck_pages = NULL,
             deck_sha256 = EXCLUDED.deck_sha256,
@@ -266,7 +270,7 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
                 tracing::warn!("deck text for {id}: extraction returned no full_text");
                 return;
             };
-            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, deck_read_at = now(), updated_at = now() WHERE user_id = $1")
+            if let Err(e) = sqlx::query("UPDATE profiles SET deck_text = $2, deck_read_at = now(), updated_at = now() WHERE user_id = $1 AND pitch_deck_url IS NOT NULL")
                 .bind(id)
                 .bind(&text)
                 .execute(&state.db)
@@ -280,15 +284,16 @@ pub(crate) async fn read_deck_text_only(state: &Arc<AppState>, id: Uuid, raw: &[
 }
 
 /// At startup, reads decks uploaded before Free founders' decks were read
-/// (2026-12-08), so Kevin and matching know about them. Only founders with a
-/// deck and no deck text; one at a time, so it never competes with live use.
+/// (2026-12-08), so Kevin and matching know about them, and decks whose reading
+/// a restart cut off. Only founders with a deck and no deck text, or text older
+/// than the deck; one at a time, so it never competes with live use.
 pub(crate) fn start_deck_text_backfill(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         let ids: Vec<Uuid> = match sqlx::query_scalar(
             "SELECT p.user_id FROM profiles p JOIN users u ON u.id = p.user_id \
              WHERE u.role::text = 'STARTUP' AND NULLIF(TRIM(p.pitch_deck_url), '') IS NOT NULL \
-               AND NULLIF(TRIM(p.deck_text), '') IS NULL \
+               AND (NULLIF(TRIM(p.deck_text), '') IS NULL OR p.deck_read_at < p.deck_uploaded_at) \
              ORDER BY p.updated_at DESC LIMIT 200",
         )
         .fetch_all(&state.db)
@@ -490,8 +495,8 @@ async fn reimport_pitch_deck(
     Ok(Json(body))
 }
 
-/// Removes the deck from the profile and deletes the private file. The pitch
-/// sections Kevin filled in stay.
+/// Removes the deck from the profile and deletes the private file and the text
+/// Kevin read from it. The pitch sections Kevin filled in stay.
 async fn delete_pitch_deck(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -516,7 +521,8 @@ async fn delete_pitch_deck(
     }
     sqlx::query(
         "UPDATE profiles SET pitch_deck_url = NULL, deck_expires_at = NULL, deck_cover_url = NULL, deck_pages = NULL, \
-         deck_uploaded_at = NULL, deck_sha256 = NULL, deck_file_name = NULL, updated_at = now() WHERE user_id = $1",
+         deck_uploaded_at = NULL, deck_sha256 = NULL, deck_file_name = NULL, \
+         deck_text = NULL, deck_read_at = NULL, updated_at = now() WHERE user_id = $1",
     )
         .bind(authed_user.id)
         .execute(&state.db)

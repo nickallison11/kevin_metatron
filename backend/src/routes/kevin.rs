@@ -739,8 +739,12 @@ pub(crate) async fn kevin_reply_for_linked_user(
         _ => system,
     };
     let system = if force_tool.is_none() && is_meeting_prep(&message) {
-        force_tool = Some("search_web");
-        format!("{system}\n\n{MEETING_PREP_NOTE}")
+        if names_someone(&message) {
+            force_tool = Some("search_web");
+            format!("{system}\n\n{MEETING_PREP_NOTE}")
+        } else {
+            format!("{system}\n\n{MEETING_WHO_NOTE}")
+        }
     } else {
         system
     };
@@ -1343,8 +1347,12 @@ async fn chat(
         None => system,
     };
     let system = if force_tool.is_none() && is_meeting_prep(&last_user_message) {
-        force_tool = Some("search_web");
-        format!("{system}\n\n{MEETING_PREP_NOTE}")
+        if names_someone(&last_user_message) {
+            force_tool = Some("search_web");
+            format!("{system}\n\n{MEETING_PREP_NOTE}")
+        } else {
+            format!("{system}\n\n{MEETING_WHO_NOTE}")
+        }
     } else {
         system
     };
@@ -3293,6 +3301,46 @@ fn is_meeting_prep(msg: &str) -> bool {
     meeting.iter().any(|k| m.contains(k)) && investorish.iter().any(|k| m.contains(k))
 }
 
+/// Does a message about a meeting say who it's with? "My first investor
+/// meeting this week" doesn't: forced to look someone up anyway, Kevin picked
+/// the newest connection and prepared for them (2027-01-01).
+fn names_someone(msg: &str) -> bool {
+    const NOT_A_NAME: &[&str] = &[
+        "i", "i'm", "i've", "i'd", "i'll", "kevin", "metatron", "vc", "vcs", "ai", "ceo", "cto", "ok", "zoom", "google", "meet", "teams",
+        "series", "seed", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march",
+        "april", "may", "june", "july", "august", "september", "october", "november", "december",
+    ];
+    // What can follow "with" or "pitching" when nobody is named.
+    const NOBODY: &[&str] = &[
+        "a", "an", "the", "my", "our", "some", "any", "this", "that", "these", "two", "three", "several", "many", "other", "new", "potential",
+        "first", "investor", "investors", "angel", "angels", "vc", "vcs", "someone", "them", "him", "her", "it", "you", "me", "us", "to",
+        "for", "at", "on", "in", "and", "next", "tomorrow", "today", "tonight", "soon", "is", "how", "what",
+    ];
+    let mut sentence_start = true;
+    let mut before = String::new();
+    for raw in msg.split_whitespace() {
+        let word = raw.trim_matches(|c: char| !c.is_alphanumeric()).replace('\u{2019}', "'");
+        if word.is_empty() {
+            continue;
+        }
+        let low = word.to_lowercase();
+        let low = low.strip_suffix("'s").unwrap_or(&low);
+        let letter = word.chars().next().is_some_and(char::is_alphabetic);
+        if !sentence_start && word.chars().next().is_some_and(char::is_uppercase) && !NOT_A_NAME.contains(&low) {
+            return true;
+        }
+        if letter && matches!(before.as_str(), "with" | "pitching") && !NOBODY.contains(&low) && !NOT_A_NAME.contains(&low) {
+            return true;
+        }
+        before = low.to_string();
+        sentence_start = raw.ends_with(['.', '!', '?', ':', '\n']);
+    }
+    false
+}
+
+/// Added instead of `MEETING_PREP_NOTE` when nobody is named.
+const MEETING_WHO_NOTE: &str = "The user mentions a meeting or call with an investor in their newest message but doesn't say who it is with. If they said who earlier in this conversation, use that and ignore the rest of this note. Otherwise you don't know: your notes, intros and alerts don't tell you, so never write as if it were with one of them, never describe any investor, and don't search. Answer their question in two or three sentences that hold for any investor and use their own startup. Then end by asking who the meeting is with; if the context lists people they are connected with, offer up to three of those names as a question.";
+
 /// Added to the system prompt when `is_meeting_prep` forces a search_web call.
 const MEETING_PREP_NOTE: &str = "The user is preparing to meet or pitch a named investor or firm. You must call search_web for that firm (and the person, if named) before answering. Then tailor everything you write to them: name their focus, stage, region or relevant portfolio companies that the search returned, and connect the user's startup to it in a sentence or two (for example why this firm in particular should care). Say briefly what you found. Never invent facts about the investor; if the search found little, say so. If the context has nothing about the user's own startup yet, give the investor research, then ask for their deck or the key facts before writing the pitch.";
 
@@ -4140,7 +4188,28 @@ mod plan_note_tests {
 
 #[cfg(test)]
 mod meeting_prep_tests {
-    use super::is_meeting_prep;
+    use super::{is_meeting_prep, names_someone};
+
+    #[test]
+    fn knows_when_nobody_is_named() {
+        for m in [
+            "Hi Kevin, I've got my first investor meeting this week and I'm a bit nervous, how should I open?",
+            "I have a call with an angel investor tomorrow",
+            "I\u{2019}m pitching to a VC on Thursday. How do I prepare?",
+            "meeting with investors next week, any tips?",
+        ] {
+            assert!(is_meeting_prep(m) && !names_someone(m), "{m}");
+        }
+        for m in [
+            "Hello, Kevin. I'm pitching Sean Smith at TLCOM Capital on Thursday morning. Write me the opening.",
+            "meeting with Sequoia partners next week, help me prep",
+            "i have an investor meeting with accel tomorrow",
+            "pitching sequoia capital on friday",
+            "My investor meeting is at Accel's office",
+        ] {
+            assert!(is_meeting_prep(m) && names_someone(m), "{m}");
+        }
+    }
 
     #[test]
     fn detects_named_investor_meetings() {

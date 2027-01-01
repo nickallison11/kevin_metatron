@@ -83,7 +83,8 @@ fn tool_specs(role: &str) -> Vec<(&'static str, &'static str, Value, Vec<&'stati
                 "investment_thesis": { "type": "string" },
                 "sectors": { "type": "array", "items": { "type": "string" } },
                 "stages": { "type": "array", "items": { "type": "string" } },
-                "geographies": { "type": "array", "items": { "type": "string" }, "description": "Every country or region they invest in, e.g. Africa, Europe, Kenya, Global (not where they are based)" },
+                "geographies": { "type": "array", "items": { "type": "string" }, "description": "Countries or regions they invest in, one or several, e.g. Africa, Europe, Kenya, Global (not where they are based). Added to the ones already saved" },
+                "remove_geographies": { "type": "array", "items": { "type": "string" }, "description": "Saved countries or regions they no longer invest in" },
                 "ticket_size_min": { "type": "integer", "description": "In US dollars" },
                 "ticket_size_max": { "type": "integer", "description": "In US dollars" },
                 "country": { "type": "string" },
@@ -382,6 +383,13 @@ async fn update_pitch(state: &AppState, user_id: Uuid, input: &Value) -> String 
     }
 }
 
+/// Saved places plus the new ones, minus the dropped ones: "we also do
+/// Europe" must never wipe Africa.
+fn places_after(now: &[String], add: &[String], remove: &[String]) -> Vec<String> {
+    let all: Vec<String> = now.iter().filter(|p| !remove.iter().any(|r| r.eq_ignore_ascii_case(p.trim()))).chain(add).cloned().collect();
+    super::investor_profile::clean_places(&all)
+}
+
 async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value) -> String {
     let list = |f: &str| -> Option<Vec<String>> {
         input[f].as_array().map(|a| {
@@ -394,7 +402,23 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     let thesis = text(input, "investment_thesis");
     let sectors = list("sectors");
     let stages = list("stages");
-    let geographies = list("geographies").map(|g| super::investor_profile::clean_places(&g)).filter(|g| !g.is_empty());
+    let (add, remove) = (list("geographies").unwrap_or_default(), list("remove_geographies").unwrap_or_default());
+    let geographies = if add.is_empty() && remove.is_empty() {
+        None
+    } else {
+        let now: Option<Option<Vec<String>>> = match sqlx::query_scalar("SELECT geographies FROM investor_profiles WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("update_investor_profile regions: {e}");
+                return "Not saved: database error.".to_string();
+            }
+        };
+        Some(places_after(&now.flatten().unwrap_or_default(), &add, &remove))
+    };
     let (min, max) = (amount("ticket_size_min"), amount("ticket_size_max"));
     let country = text(input, "country");
     let website = crate::domains::web_address(text(input, "website").as_deref());

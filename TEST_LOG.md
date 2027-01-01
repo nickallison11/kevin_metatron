@@ -53,6 +53,7 @@ Found 2027-01-01 in the manual Telegram test on dev, fixed in the commit that ad
 | 28 | Members were matched with half-empty profiles, so totals were 2, 3 or 4; a missing raise read as a failed criterion | only company, one-liner, stage and sector were required, and nothing from investors | both sides need sector, stage, region and cheque size or raise before matching; the dashboard and Kevin ask for the rest; emails say what is missing. Investors outside metatron can still have fewer | unit, live |
 | 29 | Investor emails showed the old Angel Score (FUSE-AI 78, new score 46) | missed when it was taken off the match cards | removed from the monthly and weekly investor emails | type check |
 | 30 | Kevin could not save where an investor invests | field missing from his tool | `geographies` added to `update_investor_profile` | live |
+| 31 | Adding a region through Kevin replaced the saved ones (his new field from bug 30); he also didn't see saved regions or cheque size | the tool wrote the list it was given | new places are added, `remove_geographies` drops one; both shown in his context | live |
 
 Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
 

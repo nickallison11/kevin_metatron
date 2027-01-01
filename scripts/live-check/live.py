@@ -142,6 +142,9 @@ m5=match(U["founder5"],U["investor2"],"founder_investor"); sql(f"UPDATE kevin_ma
 line=lambda:(call("GET",f"/api/founders/{U['founder5']}/monthly-summary",h={"x-cron-secret":"check"})[1].get("matches") or [{}])[0].get("criteria")
 t("27 email says what is missing",line()=="You meet 2 of their 3 criteria · Add your raise to compare it",line())
 x=tool("investor2","update_investor_profile",geographies=["Africa"]); t("27 Kevin saves the regions",x.startswith("Saved") and sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'")=="{Africa}",x)
+x=tool("investor2","update_investor_profile",geographies=["Europe","Kenya","africa"]); g=sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'"); t("31 more regions are added, none lost",g=="{Africa,Europe,Kenya}",(x,g))
+x=tool("investor2","update_investor_profile",remove_geographies=["europe"]); g=sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'"); t("31 one region removed",g=="{Africa,Kenya}",(x,g))
+x=tool("investor2","get_my_overview"); t("31 Kevin sees the regions",'["Africa", "Kenya"]' in x,x)
 t("27 new region counted in the email",line()=="You meet 3 of their 4 criteria · Add your raise to compare it",line())
 r=call("POST","/pitches",F5,{"title":"QA Naija","funding_ask":"$400K seed"}); t("27 raise counted on the card",r[0]==200 and call("GET","/kevin-matches",F5)[1][0]["criteria"]["short"]=="4 of 4",(r,call("GET","/kevin-matches",F5)))
 sql(f"DELETE FROM kevin_matches WHERE id='{m5}'")  # else the 7-day cache answers

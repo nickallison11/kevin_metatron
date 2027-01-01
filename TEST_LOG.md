@@ -63,6 +63,12 @@ Open question for Nick: the cheque criterion counts as met when the investor's r
 
 ## Test runs
 
+### 2027-01-01, fit-only matching on dev (b6f18a27), $0.0075 (limit was $0.20)
+- Changed: the Angel Score no longer picks or orders the startups an investor is matched with and no longer reaches the AI; the person's own saved LinkedIn line goes into the ranking; company links (website, LinkedIn, X, GitHub) on the startup page.
+- Free: `cargo test` 171 passed, web type check, iPhone and Android builds. Random pick, 200 draws of 5 from 17 startups: score 29 picked 52 times, score 85 63 times.
+- Paid, one run each: +founderpro2 got AI Fund (fit 100), +investor got Pouchers (fit 90, no Angel Score). Made-up raise, region, cheque and LinkedIn lines were added for the run; both accounts restored and compared with a backup.
+- Not covered: whether a LinkedIn line changes a ranking; the new links on screen in the iPhone and Android apps.
+
 ### 2027-01-01, price fix on dev (5e9f957e), $0.102 (limit was $0.10)
 
 - 8 price questions as +founder (Free) and +founderpro (Pro), in French, German and English: 7 right. 2 of the 10 planned were not asked (spending stop).

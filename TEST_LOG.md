@@ -23,11 +23,11 @@ How each fix was checked: **live** = real requests against a throwaway server an
 | 5 | An intro nobody asked for could be accepted | request not required | 409 without a request | live |
 | 6 | Emails visible before an intro was accepted | sent in lists and messages | only after accepting, and only if shared | live |
 | 7 | Several clicks sent several intro emails | check and save were separate steps | claimed in one step | live, both directions |
-| 8 | Kevin said "done" without saving (connector organisation, hiding a match, withdrawing) | no tools for it | tools `update_connector_profile`, `hide_match`; rule: say saved only after a tool did | tools live; Kevin's words AI, open |
-| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded | AI, open |
+| 8 | Kevin said "done" without saving (connector organisation, hiding a match, withdrawing) | no tools for it | tools `update_connector_profile`, `hide_match`; rule: say saved only after a tool did | live, AI |
+| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded | AI |
 | 10 | Search missed members and own matches | whole sentence searched as one text | words and places searched apart, own matches included | live, unit |
 | 11 | Intro email argued against the match | gaps allowed in `intro_reasoning` | match prompt forbids it | AI, open |
-| 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added | AI, open |
+| 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added; language rule moved to the end of the prompt | AI, except German: open |
 | 13 | Direct-message alerts never reached Telegram | text id read as a number | goes through `channel::alert_on` | live up to the saved alert; real Telegram not tested |
 | 14 | Same contact name twice = error; CSV over the limit unclear; batch import ignored the limit | unique index on the name | 409 for real duplicates, namesakes allowed, imports report `over_limit` | live (add, CSV). Batch: code only |
 | 15 | Yearly invoice saved as monthly | wrong fallback | period read from the invoice dates | unit |
@@ -48,6 +48,13 @@ Not a bug: `javascript:` links were first reported as account takeover. React bl
 Open question for Nick: the cheque criterion counts as met when the investor's range is far below the round ($25K–150K for a $1M raise).
 
 ## Test runs
+
+### 2027-01-01, Kevin's answers on dev (fd6a457e), $0.07
+12 messages through `/kevin/test-reply` as +founder, +founderpro, +investor, +connector.
+- Right (11): Pro yearly in euros and dollars, no rand; hide Boro Capital and undo (the match is back in the database); own Angel Score; investor score called investor score; a call tomorrow is no reason to wait; can't withdraw a sent request; no reminders; where to delete the account; connector organisation really saved.
+- Wrong (1): German question answered in English (bug 12). The rule moved to the end of the prompt (`LANGUAGE_NOTE`). Not yet retested with AI.
+- Not covered: intro wording in new matches (bug 11; can start a $0.54 search).
+- Restored: +connector organisation and country emptied again.
 
 ### 2027-01-01, dev after deploying fd6a457e, $0
 - Passed: server running, migration 156 applied, no warnings at start; public list loads; pages that need sign-in, the AI connection, Stripe webhook and a bad unsubscribe link all refuse; website home, login, pricing load in light and dark without script errors, GitHub icon visible.

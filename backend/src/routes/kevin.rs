@@ -1491,8 +1491,6 @@ Today is {today} (UTC). Work out "this week", "Thursday" or "yesterday" from thi
 
 The context above is the user's own saved metatron data (account, profile, pitch, team, matches). Answer their questions about themselves from it directly; never say you can't access something that is in it. It is loaded fresh for every message, so when it differs from something said earlier in this conversation, the context is right.
 
-Always answer in the language of the user's latest message, also when the context above is in English.
-
 Stay in character as Kevin. You have tools to:
 - Look up and introduce matched investors/founders on the metatron network (search_network)
 - Search the open web for investors, funds, and companies NOT yet on the platform (search_web)
@@ -3364,6 +3362,11 @@ fn names_someone(msg: &str) -> bool {
 /// Added instead of `MEETING_PREP_NOTE` when nobody is named.
 const MEETING_WHO_NOTE: &str = "The user mentions a meeting or call with an investor in their newest message but doesn't say who it is with. If they said who earlier in this conversation, use that and ignore the rest of this note. Otherwise you don't know: your notes, intros and alerts don't tell you, so never write as if it were with one of them, never describe any investor, and don't search. Answer their question in two or three sentences that hold for any investor and use their own startup. Then end by asking who the meeting is with; if the context lists people they are connected with, offer up to three of those names as a question.";
 
+/// Last thing in every system prompt. In the middle of it, Flash-Lite answered
+/// a German question in English after an English conversation (2027-01-01).
+/// The same text every time, so prompt caching keeps working.
+const LANGUAGE_NOTE: &str = "Language: write your whole reply in the language of the user's newest message, even if this prompt, the earlier conversation and the tool results are in another language. A German question gets a German answer; an English one gets an English answer.";
+
 /// Added to the system prompt when `is_meeting_prep` forces a search_web call.
 const MEETING_PREP_NOTE: &str = "The user is preparing to meet or pitch a named investor or firm. You must call search_web for that firm (and the person, if named) before answering. Then tailor everything you write to them: name their focus, stage, region or relevant portfolio companies that the search returned, and connect the user's startup to it in a sentence or two (for example why this firm in particular should care). Say briefly what you found. Never invent facts about the investor; if the search found little, say so. If the context has nothing about the user's own startup yet, give the investor research, then ask for their deck or the key facts before writing the pitch.";
 
@@ -3696,8 +3699,9 @@ pub(crate) async fn run_kevin_with_tools(
     force_tool: Option<&str>,
 ) -> String {
     let budget = crate::ai_budget::current(state, user_id, is_basic, is_pro).await;
+    let system = format!("{system}\n\n{LANGUAGE_NOTE}");
     let reply = run_kevin_routed(
-        state, user_id, user_email, role, is_pro, is_basic, system, messages, session_id, force_tool, budget.as_ref(),
+        state, user_id, user_email, role, is_pro, is_basic, &system, messages, session_id, force_tool, budget.as_ref(),
     )
     .await;
     // Once a month, when a paid account's AI budget runs out, say so and

@@ -288,7 +288,7 @@ fun TeamEditor(team: MutableList<PersonDraft>) {
     team.forEach { m ->
         key(m) {
             Card {
-                Field("Name", m.name); Field("Role", m.role); Field("LinkedIn", m.linkedin, "linkedin.com/in/…", Input.Web)
+                Field("Full name", m.name); Field("Role", m.role); Field("LinkedIn", m.linkedin, "linkedin.com/in/…", Input.Web)
                 Quiet("Remove", color = palette.danger) { team.remove(m) }
             }
         }

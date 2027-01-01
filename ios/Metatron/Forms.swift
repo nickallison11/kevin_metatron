@@ -198,7 +198,7 @@ struct TeamEditor: View {
     var body: some View {
         ForEach($team) { $m in
             Card {
-                Field("Name", text: $m.name)
+                Field("Full name", text: $m.name)
                 Field("Role", text: $m.role)
                 Field("LinkedIn", text: $m.linkedin, hint: "linkedin.com/in/…", kind: .web)
                 Button("Remove", role: .destructive) { team.removeAll { $0.id == m.id } }.foregroundStyle(Color.danger).frame(minHeight: 44)

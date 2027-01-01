@@ -204,6 +204,26 @@ pub fn resolve(country: &str) -> Option<(&'static str, &'static str)> {
         .map(|(code, name)| (*code, *name))
 }
 
+/// Country codes from codes or names, repeats and unknown ones dropped; at most 20.
+pub fn clean_codes(places: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in places {
+        if let Some((code, _)) = resolve(p).or_else(|| place(p)) {
+            if !out.iter().any(|o| o == code) {
+                out.push(code.to_string());
+            }
+        }
+    }
+    out.truncate(20);
+    out
+}
+
+/// "Kenya, United Kingdom" from codes; None when there are none.
+pub fn names(codes: &[String]) -> Option<String> {
+    let all: Vec<&str> = codes.iter().map(|c| resolve(c).map_or(c.as_str(), |(_, n)| n)).collect();
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
 /// Other names people use for a country, and city or state codes that would
 /// otherwise read as one ("CA" is mostly California).
 const ALSO: &[(&str, &str)] = &[

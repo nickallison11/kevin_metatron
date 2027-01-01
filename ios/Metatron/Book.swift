@@ -31,6 +31,8 @@ struct InvestorProfile: Codable {
     var sectors, stages: [String]?
     /// Where they invest: regions and countries by name.
     var geographies: [String]?
+    /// Every country they are based in, as codes; `country` is the first.
+    var countries: [String]?
     var ticketSizeMin, ticketSizeMax: Int?
     var isAccredited: Bool?
     var teamMembers: [Member]?

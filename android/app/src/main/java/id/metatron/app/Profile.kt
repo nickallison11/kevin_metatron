@@ -232,7 +232,7 @@ private fun InvestorProfileView(me: Me, book: Book) {
         Fact("Sectors", p?.sectors.orEmpty().joinToString { it.sectorName })
         Fact("Where you invest", p?.geographies.orEmpty().joinToString())
         Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
-        Fact("Based in", p?.country.filled?.placeName)
+        Fact("Based in", p?.countries.orEmpty().joinToString { it.placeName })
     }
     PartCard("About you", { edit(Part.About) }) { TextOr(p?.bio, "Add a few lines about you.") }
     PartCard("Investment team", { edit(Part.FirmTeam) }) {
@@ -395,13 +395,13 @@ private fun FocusEditor(book: Book) {
     var stages by rememberSaveable { mutableStateOf(p?.stages.orEmpty()) }
     var sectors by rememberSaveable { mutableStateOf(p?.sectors.orEmpty()) }
     var places by rememberSaveable { mutableStateOf(p?.geographies.orEmpty()) }
-    var country by rememberSaveable { mutableStateOf(p?.country.orEmpty()) }
+    var based by rememberSaveable { mutableStateOf(p?.countries.orEmpty()) }
     val from = rememberText(p?.ticketSizeMin?.toString()); val to = rememberText(p?.ticketSizeMax?.toString())
     val min = from.typed.toLongOrNull(); val max = to.typed.toLongOrNull()
     val fine = min == null || max == null || min <= max
-    EditPage(book.nav, "What you invest in", listOf(stages, sectors, places, country, min, max), ready = fine, save = {
+    EditPage(book.nav, "What you invest in", listOf(stages, sectors, places, based, min, max), ready = fine, save = {
         book.save(mapOf(
-            "stages" to value(stages), "sectors" to value(sectors), "geographies" to value(places), "country" to value(country), "ticket_size_min" to JsonPrimitive(min), "ticket_size_max" to JsonPrimitive(max),
+            "stages" to value(stages), "sectors" to value(sectors), "geographies" to value(places), "countries" to value(based), "country" to value(based.firstOrNull()), "ticket_size_min" to JsonPrimitive(min), "ticket_size_max" to JsonPrimitive(max),
         ))
     }) {
         Choices("Stages", Options.stages, stages) { stages = it }
@@ -410,7 +410,7 @@ private fun FocusEditor(book: Book) {
         MoneyField("Cheque from (USD)", from)
         MoneyField("Cheque up to (USD)", to)
         if (!fine) Bad("The first amount should be the smaller one.")
-        CountryField("Based in", country) { country = it }
+        CountriesField("Based in", based) { based = it }
     }
 }
 
@@ -424,7 +424,7 @@ private fun FirmEditor(me: Me, book: Book) {
         val f = found
         book.save(buildMap {
             put("firm_name", value(name.typed)); put("website", value(site.typed)); put("linkedin_url", value(linkedin.typed)); put("is_accredited", JsonPrimitive(accredited))
-            f?.investmentThesis.filled?.let { put("investment_thesis", value(it)) }; f?.bio.filled?.let { put("bio", value(it)) }; f?.country.filled?.let { put("country", value(it)) }
+            f?.investmentThesis.filled?.let { put("investment_thesis", value(it)) }; f?.bio.filled?.let { put("bio", value(it)) }; f?.country.filled?.let { c -> val all = (p?.countries.orEmpty() + c).distinct(); put("countries", value(all)); put("country", value(all.first())) }
             f?.stages?.let { put("stages", value(it)) }; f?.sectors?.let { put("sectors", value(it)) }
             f?.ticketSizeMin?.let { put("ticket_size_min", JsonPrimitive(it)) }; f?.ticketSizeMax?.let { put("ticket_size_max", JsonPrimitive(it)) }
         })

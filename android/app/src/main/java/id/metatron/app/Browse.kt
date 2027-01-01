@@ -73,7 +73,7 @@ data class StartupRow(
 @Serializable
 data class InvestorRow(
     val userId: String, val firmName: String? = null, val bio: String? = null, val country: String? = null, val logoUrl: String? = null,
-    val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
+    val countries: List<String>? = null, val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null, val ticketSizeMax: Long? = null,
     val investorScore: InvestorScore? = null, val verified: Boolean,
 )
 @Serializable data class RatingRow(val investorUserId: String, val reviewCount: Int, val avgStars: Double? = null)
@@ -101,7 +101,7 @@ data class InvestorDetail(
     @Serializable
     data class Profile(
         val firmName: String? = null, val bio: String? = null, val investmentThesis: String? = null, val country: String? = null, val website: String? = null,
-        val logoUrl: String? = null, val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null,
+        val logoUrl: String? = null, val countries: List<String>? = null, val sectors: List<String>? = null, val stages: List<String>? = null, val ticketSizeMin: Long? = null,
         val ticketSizeMax: Long? = null, val teamMembers: List<Member>? = null,
     )
     @Serializable
@@ -125,12 +125,14 @@ data class InvestorDetail(
 class Listing(
     val id: String, val user: String?, val name: String, val blurb: String?, country: String?, val logo: String?, val score: String?,
     val sectors: List<String>, val stages: List<String>, val min: Long? = null, val max: Long? = null, val stars: Double? = null, val reviews: Int = 0,
-    val hasDeck: Boolean = false, val verified: Boolean = false,
+    val hasDeck: Boolean = false, val verified: Boolean = false, countries: List<String>? = null,
     /** Kevin's match with them, and their request to meet, if any. */
     val pick: Pick? = null, val request: IntroRequest? = null,
 ) {
     val fit = pick?.score
     val place = country.filled?.firstOfList?.placeName
+    /** An investor can be based in several countries. */
+    val places = countries.orEmpty().map { it.placeName }.ifEmpty { listOfNotNull(place) }
     val chips = (stages.take(2).map { it.stageName } + sectors.take(2).map { it.sectorName } + listOfNotNull(chequeSize(min, max))).filter { it.length <= 28 }
     val status: Pair<String, (Palette) -> Color>? = when {
         request != null -> "Wants to meet" to { it.brandText }
@@ -139,7 +141,7 @@ class Listing(
         pick?.introRequestedAt != null -> "Intro requested" to { it.muted }
         else -> null
     }
-    private val words = (listOf(name, blurb, place, country, pick?.sector, pick?.country) + sectors + stages.map { it.stageName }).toTypedArray()
+    private val words = (listOf(name, blurb, country, pick?.sector, pick?.country) + places + sectors + stages.map { it.stageName }).toTypedArray()
     fun matches(query: String) = query.foundIn(*words)
 }
 
@@ -192,7 +194,7 @@ class Directory(private val book: Book, private val prefs: SharedPreferences) {
             Listing(
                 i.userId, i.userId, i.firmName.filled ?: "Independent investor", i.bio.filled, i.country, i.logoUrl, i.investorScore?.let { "Investor Score ${it.score}" },
                 i.sectors.orEmpty(), i.stages.orEmpty(), i.ticketSizeMin, i.ticketSizeMax, r?.avgStars, r?.reviewCount ?: 0,
-                verified = i.verified, pick = picks[i.userId], request = requests[i.userId],
+                verified = i.verified, countries = i.countries, pick = picks[i.userId], request = requests[i.userId],
             )
         }
         val known = listed.mapTo(HashSet()) { it.id }
@@ -248,7 +250,7 @@ fun BrowseScreen(me: Me, book: Book) {
         all.filter { l ->
             (!mine || l.pick != null || l.request != null) && (!deck || l.hasDeck) &&
                 (stage.isEmpty() || l.stages.any { Options.stage(stage, it) }) && (sector.isEmpty() || l.sectors.any { Options.sector(sector, it) }) &&
-                (country.isEmpty() || l.place == country) &&
+                (country.isEmpty() || country in l.places) &&
                 (cheque == 0 || ((l.min != null || l.max != null) && (l.min ?: 0) < c.third && (l.max ?: Long.MAX_VALUE) >= c.second)) &&
                 (typed.isEmpty() || l.matches(typed))
         }
@@ -304,7 +306,7 @@ fun BrowseScreen(me: Me, book: Book) {
         // The usual stages and sectors only, and only those someone here has. Search finds the rest.
         "Stage" -> PickList("Stage", stage, any(Options.stages.map { it.stageName }.filter { s -> all.any { l -> l.stages.any { Options.stage(s, it) } } }), close) { stage = it }
         "Sector" -> PickList("Sector", sector, any(Options.sectors.filter { s -> all.any { l -> l.sectors.any { Options.sector(s, it) } } }), close) { sector = it }
-        "Country" -> PickList("Country", country, any(all.mapNotNull { it.place }.filter { it.length <= 28 }.distinct().sorted()), close) { country = it }
+        "Country" -> PickList("Country", country, any(all.flatMap { it.places }.filter { it.length <= 28 }.distinct().sorted()), close) { country = it }
         "Cheque size" -> PickList("Cheque size", cheque, cheques.mapIndexed { i, x -> i to x.first }, close) { cheque = it }
     }
 }
@@ -470,7 +472,8 @@ fun InvestorPage(id: String, book: Book) {
         val d = here.data as? InvestorDetail ?: return@PageFrame Waiting(problem, Modifier.fillMaxWidth().padding(top = 180.dp), ::load)
         val i = d.profile
         val li = d.linkedin
-        PageHeader(i.firmName.filled ?: "Independent investor", i.logoUrl, listOf(li?.personName, i.country?.placeName))
+        val based = i.countries.orEmpty().joinToString { it.placeName }
+        PageHeader(i.firmName.filled ?: "Independent investor", i.logoUrl, listOf(li?.personName, based))
         MatchCard(id, book)
         i.investmentThesis.filled?.let { Card { Text("Thesis", style = serif(23)); Text(it, style = ui(15)) } }
         i.bio.filled?.let { Card { Text("About", style = serif(23)); Text(it, style = ui(15)) } }
@@ -479,7 +482,7 @@ fun InvestorPage(id: String, book: Book) {
             Fact("Stages", i.stages.orEmpty().joinToString { it.stageName })
             Fact("Sectors", i.sectors.orEmpty().joinToString { it.sectorName })
             Fact("Cheque size", chequeSize(i.ticketSizeMin, i.ticketSizeMax))
-            Fact("Based in", i.country?.placeName)
+            Fact("Based in", based)
             Fact("Firm", listOfNotNull(li?.firmIndustry.filled, li?.firmSize.filled?.let { "$it people" }, li?.firmFounded?.let { "founded $it" }, li?.firmHq.filled).joinToString(" · "))
             Fact(li?.personName.filled ?: "Partner", li?.headline)
             Fact("Before", li?.career?.joinToString("\n"))

@@ -1101,12 +1101,13 @@ pub(crate) async fn generate_for(
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
             country: Option<String>,
+            countries: Vec<String>,
             geographies: Option<Vec<String>>,
             background: Option<String>,
         }
         let registered: Vec<InvCandidate> = sqlx::query_as(
             r#"SELECT ip.user_id, ip.firm_name, ip.bio, ip.investment_thesis, ip.sectors, ip.stages,
-                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.geographies, le.summary AS background
+                      ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.countries, ip.geographies, le.summary AS background
                  FROM investor_profiles ip
                  JOIN users u ON u.id = ip.user_id
                  LEFT JOIN linkedin_enrichment le ON le.user_id = ip.user_id
@@ -1209,7 +1210,7 @@ pub(crate) async fn generate_for(
                 "ticket_min": inv.ticket_size_min,
                 "ticket_max": inv.ticket_size_max,
                 "ticket_fit": fit.label(),
-                "country": inv.country,
+                "based_in": crate::countries::names(&inv.countries),
                 "regions": inv.geographies,
                 "background": inv.background,
             }));
@@ -1266,12 +1267,12 @@ pub(crate) async fn generate_for(
             sectors: Option<Vec<String>>,
             stages: Option<Vec<String>>,
             geographies: Option<Vec<String>>,
-            country: Option<String>,
+            countries: Vec<String>,
             ticket_size_min: Option<i64>,
             ticket_size_max: Option<i64>,
         }
         let inv: InvSubject = sqlx::query_as(
-            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, country,
+            "SELECT firm_name, LEFT(bio, 400) AS bio, investment_thesis, sectors, stages, geographies, countries,
                     ticket_size_min, ticket_size_max
                FROM investor_profiles WHERE user_id = $1",
         )
@@ -1285,7 +1286,7 @@ pub(crate) async fn generate_for(
         let ctx = format!(
             "Investor: {}, Based in: {}, Bio: {}, Thesis: {}, Sectors: {:?}, Stages: {:?}, Regions: {}, Ticket size: {}",
             inv.firm_name.clone().unwrap_or_default(),
-            inv.country.clone().unwrap_or_else(|| "not stated".into()),
+            crate::countries::names(&inv.countries).unwrap_or_else(|| "not stated".into()),
             inv.bio.clone().unwrap_or_default(),
             inv.investment_thesis.clone().unwrap_or_default(),
             inv.sectors.clone().unwrap_or_default(),

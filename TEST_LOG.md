@@ -55,6 +55,7 @@ Found 2027-01-01 in the manual Telegram test on dev, fixed in the commit that ad
 | 30 | Kevin could not save where an investor invests | field missing from his tool | `geographies` added to `update_investor_profile` | live |
 | 31 | Adding a region through Kevin replaced the saved ones (his new field from bug 30); he also didn't see saved regions or cheque size | the tool wrote the list it was given | new places are added, `remove_geographies` drops one; both shown in his context | live |
 | 32 | Team forms seemed to take no surname | the one name box was labelled "Name" | labelled "Full name" on the website and in both apps | type check; apps not rebuilt |
+| 33 | Investors could give only one country under "Based in" | one `country` field | `countries` on the website, in both apps and through Kevin; `country` stays as the main one, so older app builds keep working | unit, live, type check, both apps built |
 
 Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
 

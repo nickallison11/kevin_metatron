@@ -235,7 +235,7 @@ struct InvestorProfileView: View {
             Fact("Sectors", (p?.sectors ?? []).map(\.sectorName).joined(separator: ", "))
             Fact("Where you invest", (p?.geographies ?? []).joined(separator: ", "))
             Fact("Cheque size", chequeSize(p?.ticketSizeMin, p?.ticketSizeMax))
-            Fact("Based in", p?.country.filled?.placeName)
+            Fact("Based in", (p?.countries ?? []).map(\.placeName).joined(separator: ", "))
         }
         PartCard(title: "About you") { editing = .about } content: { text(p?.bio, "Add a few lines about you.") }
         PartCard(title: "Investment team") { editing = .firmTeam } content: {
@@ -435,7 +435,8 @@ struct InvestorEditor: View {
                 case .passMessage: $0.passMessageTemplate = new.passMessageTemplate.filled
                 case .firmTeam: $0.teamMembers = people
                 case .focus:
-                    $0.stages = new.stages; $0.sectors = new.sectors; $0.country = new.country.filled
+                    $0.stages = new.stages; $0.sectors = new.sectors
+                    $0.countries = new.countries ?? []; $0.country = new.countries?.first
                     $0.geographies = new.geographies ?? []
                     $0.ticketSizeMin = new.ticketSizeMin; $0.ticketSizeMax = new.ticketSizeMax
                 default:
@@ -443,7 +444,8 @@ struct InvestorEditor: View {
                     $0.linkedinUrl = new.linkedinUrl.filled; $0.isAccredited = new.isAccredited ?? false
                     if let f = found {
                         $0.investmentThesis = f.investmentThesis.filled ?? $0.investmentThesis; $0.bio = f.bio.filled ?? $0.bio
-                        $0.sectors = f.sectors ?? $0.sectors; $0.stages = f.stages ?? $0.stages; $0.country = f.country.filled ?? $0.country
+                        $0.sectors = f.sectors ?? $0.sectors; $0.stages = f.stages ?? $0.stages
+                        if let c = f.country.filled, $0.countries?.contains(c) != true { $0.countries = ($0.countries ?? []) + [c]; $0.country = $0.countries?.first }
                         $0.ticketSizeMin = f.ticketSizeMin ?? $0.ticketSizeMin; $0.ticketSizeMax = f.ticketSizeMax ?? $0.ticketSizeMax
                     }
                 }
@@ -470,7 +472,7 @@ struct InvestorEditor: View {
             MoneyField(label: "Cheque from (USD)", amount: $p.ticketSizeMin)
             MoneyField(label: "Cheque up to (USD)", amount: $p.ticketSizeMax)
             if !chequeOK { Text("The first amount should be the smaller one.").font(.ui(14)).foregroundStyle(Color.danger) }
-            CountryField(label: "Based in", code: $p.country.text)
+            CountriesField(label: "Based in", codes: Binding { p.countries ?? [] } set: { p.countries = $0 })
         default:
             Field("Firm name", text: $p.firmName.text)
             Field("Website", text: $p.website.text, hint: "example.com", kind: .web)

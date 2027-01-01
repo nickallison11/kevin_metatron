@@ -2029,7 +2029,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
 
     if let Ok(row) = sqlx::query_as::<_, InvestorCtx>(
         r#"
-        SELECT firm_name, sectors, stages, geographies, ticket_size_min, ticket_size_max FROM investor_profiles WHERE user_id = $1
+        SELECT firm_name, sectors, stages, geographies, countries, ticket_size_min, ticket_size_max FROM investor_profiles WHERE user_id = $1
         "#,
     )
     .bind(user_id)
@@ -2041,10 +2041,11 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                 parts.push(format!("Investment firm: {v}"));
             }
             parts.push(format!(
-                "Investor preferences: sectors={:?} stages={:?} where they invest={:?} cheques={}",
+                "Investor preferences: sectors={:?} stages={:?} where they invest={:?} based in={} cheques={}",
                 i.sectors.unwrap_or_default(),
                 i.stages.unwrap_or_default(),
                 i.geographies.unwrap_or_default(),
+                crate::countries::names(&i.countries).unwrap_or_else(|| "not given".into()),
                 crate::criteria::cheque(i.ticket_size_min, i.ticket_size_max, "$").unwrap_or_else(|| "not given".into())
             ));
         }
@@ -2348,6 +2349,7 @@ struct InvestorCtx {
     sectors: Option<Vec<String>>,
     stages: Option<Vec<String>>,
     geographies: Option<Vec<String>>,
+    countries: Vec<String>,
     ticket_size_min: Option<i64>,
     ticket_size_max: Option<i64>,
 }

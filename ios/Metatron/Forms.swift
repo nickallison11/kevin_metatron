@@ -130,6 +130,29 @@ struct PlacesField: View {
     }
 }
 
+/// Countries to add, and to tap away again. Keeps codes.
+struct CountriesField: View {
+    let label: String
+    @Binding var codes: [String]
+    var body: some View {
+        Labeled(label: label) {
+            VStack(alignment: .leading, spacing: 10) {
+                if !codes.isEmpty {
+                    Flow(gap: 8) {
+                        ForEach(codes, id: \.self) { c in
+                            Button { codes.removeAll { $0 == c } } label: { FilterPill(text: c.placeName, on: true) }
+                                .buttonStyle(.plain).accessibilityAddTraits(.isSelected)
+                        }
+                    }
+                }
+                Menu {
+                    ForEach(Options.countries, id: \.code) { c in Button(c.name) { if !codes.contains(c.code) { codes.append(c.code) } } }
+                } label: { Text("Add a country") }.buttonStyle(Pill(primary: false))
+            }
+        }
+    }
+}
+
 /// Whole US dollars.
 struct MoneyField: View {
     let label: String

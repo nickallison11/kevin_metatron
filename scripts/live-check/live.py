@@ -145,6 +145,17 @@ x=tool("investor2","update_investor_profile",geographies=["Africa"]); t("27 Kevi
 x=tool("investor2","update_investor_profile",geographies=["Europe","Kenya","africa"]); g=sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'"); t("31 more regions are added, none lost",g=="{Africa,Europe,Kenya}",(x,g))
 x=tool("investor2","update_investor_profile",remove_geographies=["europe"]); g=sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'"); t("31 one region removed",g=="{Africa,Kenya}",(x,g))
 x=tool("investor2","get_my_overview"); t("31 Kevin sees the regions",'["Africa", "Kenya"]' in x,x)
+g3=lambda:sql(f"select countries::text||country from investor_profiles where user_id='{U['investor']}'")
+B0={"firm_name":"QA Cap","ticket_size_min":1,"ticket_size_max":5,"sectors":["FinTech"]}
+r=call("PUT","/investor-profile",I,{**B0,"country":"KE","countries":["KE","GB"]}); t("33 two bases saved",r[1].get("countries")==["KE","GB"] and g3()=="{KE,GB}KE",(r,g3()))
+call("PUT","/investor-profile",I,{**B0,"country":"DE"}); t("33 older app changes the main one only",g3()=="{DE,GB}DE",g3())
+x=tool("investor","update_investor_profile",countries=["Austria"],remove_countries=["Germany"]); t("33 Kevin adds and removes a base",x.startswith("Saved") and g3()=="{GB,AT}GB",(x,g3()))
+x=tool("investor","update_investor_profile",countries=["Narnia"]); t("33 unknown country refused",x.startswith("Not saved") and g3()=="{GB,AT}GB",x)
+r=call("GET",f"/investor-profile/public/{U['investor']}",F5); t("33 founders see both",r[1]["profile"]["countries"]==["GB","AT"],r)
+r=call("GET","/investor-profile/all",F5); t("33 Browse lists both",any(i["countries"]==["GB","AT"] for i in r[1]),r)
+x=tool("founder3","search_network",query="fintech investors in Austria"); t("33 found by the second base","QA Cap" in x and "United Kingdom, Austria" in x,x)
+x=tool("investor","get_my_overview"); t("33 Kevin sees both","based in=United Kingdom, Austria" in x,x)
+call("PUT","/investor-profile",I,{**B0,"country":"KE","countries":["KE"]})
 t("27 new region counted in the email",line()=="You meet 3 of their 4 criteria · Add your raise to compare it",line())
 r=call("POST","/pitches",F5,{"title":"QA Naija","funding_ask":"$400K seed"}); t("27 raise counted on the card",r[0]==200 and call("GET","/kevin-matches",F5)[1][0]["criteria"]["short"]=="4 of 4",(r,call("GET","/kevin-matches",F5)))
 sql(f"DELETE FROM kevin_matches WHERE id='{m5}'")  # else the 7-day cache answers

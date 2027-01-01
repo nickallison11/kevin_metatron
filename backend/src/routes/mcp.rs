@@ -408,16 +408,15 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
     }
 
     if kind == "investors" || kind == "all" {
-        let investors: Vec<(Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Option<Vec<String>>, Option<String>, Option<i64>, Option<i64>, Option<String>)> =
+        let investors: Vec<(Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Option<Vec<String>>, Vec<String>, Option<i64>, Option<i64>, Option<String>)> =
             sqlx::query_as(
-                r#"SELECT firm_name, bio, investment_thesis, sectors, stages, country, ticket_size_min, ticket_size_max, website
+                r#"SELECT firm_name, bio, investment_thesis, sectors, stages, countries, ticket_size_min, ticket_size_max, website
                      FROM investor_profiles
                     WHERE firm_name IS NOT NULL AND user_id <> $3
                       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = user_id AND COALESCE(u.is_suspended, false))
                       AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w
                                        WHERE regexp_replace(concat_ws(' ', firm_name, bio, investment_thesis, sectors::text, stages::text), '[-''’]', '', 'g') !~* w)
-                      AND (cardinality($4::text[]) = 0 OR LOWER(TRIM(country)) = ANY($4)
-                           OR EXISTS (SELECT 1 FROM unnest(geographies) g WHERE LOWER(TRIM(g)) = ANY($4)))
+                      AND (cardinality($4::text[]) = 0 OR EXISTS (SELECT 1 FROM unnest(countries || geographies) g WHERE LOWER(TRIM(g)) = ANY($4)))
                     ORDER BY updated_at DESC
                     LIMIT $2"#,
             )
@@ -428,7 +427,7 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
-        for (firm, bio, thesis, sectors, stages, country, min, max, website) in investors {
+        for (firm, bio, thesis, sectors, stages, countries, min, max, website) in investors {
             let mut meta = Vec::new();
             if let Some(v) = stages.filter(|v| !v.is_empty()) {
                 meta.push(v.join(", "));
@@ -436,7 +435,7 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
             if let Some(v) = sectors.filter(|v| !v.is_empty()) {
                 meta.push(v.join(", "));
             }
-            if let Some(v) = country_name(country) {
+            if let Some(v) = crate::countries::names(&countries) {
                 meta.push(v);
             }
             let mut line = format!("[Investor] {} ({})", firm.unwrap_or_default(), meta.join("; "));

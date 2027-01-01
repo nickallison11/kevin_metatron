@@ -11,8 +11,8 @@ android {
         applicationId = "id.metatron.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         manifestPlaceholders["label"] = "metatron"
         // The dev backend and site until the app is released.
         buildConfigField("String", "API", "\"https://dev-api.metatron.id\"")

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { COUNTRY_COOKIE } from "@/lib/countryCookie";
+import prices from "@/lib/prices.json";
 
 /**
  * Regional pricing: which currency a visitor sees and which payment options
@@ -24,16 +25,8 @@ const EUR_COUNTRIES = new Set([
   "NO", "IS", "LI", "CH",
 ]);
 
-const PRICES: Record<PlanLevel, Record<Billing, Record<Currency, number>>> = {
-  basic: {
-    monthly: { ZAR: 339.99, USD: 19.99, EUR: 17.99 },
-    annual: { ZAR: 3399.99, USD: 199.99, EUR: 179.99 },
-  },
-  pro: {
-    monthly: { ZAR: 679.99, USD: 39.99, EUR: 35.99 },
-    annual: { ZAR: 6799.99, USD: 399.99, EUR: 359.99 },
-  },
-};
+// The one list of plan prices: Kevin reads the same file (backend/src/plan_prices.rs).
+const PRICES: Record<PlanLevel, Record<Billing, Record<Currency, number>>> = prices;
 
 const SYMBOLS: Record<Currency, string> = { ZAR: "R", USD: "$", EUR: "€" };
 

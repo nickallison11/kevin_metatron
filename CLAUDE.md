@@ -233,7 +233,7 @@ Plan cards (`frontend/lib/plans.ts`, `frontend/app/pricing/page.tsx`, metatron-l
 - Decks never expire, on any plan (decided 2026-10-21): uploads set `deck_expires_at = NULL`. The day-7/day-13/expired emails were removed 2026-11-05.
 - Legacy: a deck with a past `deck_expires_at` is still hidden from investors by a CASE expression in SQL (returns NULL if expired), in `deals.rs`, `connections.rs`, `kevin_matches.rs`.
 
-### Prices (doubled 2026-12-16, `frontend/lib/pricing.ts`; Stripe lookup keys `{plan}_{billing}_{currency}`)
+### Prices (doubled 2026-12-16; the one list is `frontend/lib/prices.json`, read by the website and Kevin; Stripe lookup keys `{plan}_{billing}_{currency}`)
 - Basic: $19.99 / €17.99 / R339.99 a month; $199.99 / €179.99 / R3,399.99 a year
 - Pro: $39.99 / €35.99 / R679.99 a month; $399.99 / €359.99 / R6,799.99 a year
 

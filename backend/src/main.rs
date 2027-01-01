@@ -34,6 +34,7 @@ mod spend_console;
 mod match_reason;
 mod memory;
 mod net;
+mod plan_prices;
 mod push;
 mod rate_limit;
 mod routes; // Routers composed in `app::build_app` (e.g. `.nest("/kevin", routes::kevin::router())`).

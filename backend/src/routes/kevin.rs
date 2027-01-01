@@ -1152,10 +1152,6 @@ async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
         .unwrap_or_else(|| "STARTUP".to_string())
 }
 
-/// What the paid plans cost. Prices as in frontend/lib/pricing.ts (keep in step).
-const BASIC_PRICE: &str = "Basic in euros: €17.99 a month, or €179.99 a year. Basic in dollars: $19.99 a month, or $199.99 a year (the euro and dollar numbers differ)";
-const PRO_PRICE: &str = "Pro in euros: €35.99 a month, or €359.99 a year. Pro in dollars: $39.99 a month, or $399.99 a year (the euro and dollar numbers differ)";
-
 /// What Kevin says when asked about plans: both prices on every plan (with
 /// only Pro's, Kevin told a Basic user a made-up Basic price, 2026-12-22),
 /// and the link and what's new only for plans above their own.
@@ -1177,7 +1173,7 @@ fn upgrade_context(state: &AppState, role: &str, is_basic: bool, is_pro: bool) -
 }
 
 fn plan_note(link: &str, basic_items: &str, pro_adds: &str, is_basic: bool, is_pro: bool) -> String {
-    let prices = format!("Prices: {BASIC_PRICE}. {PRO_PRICE}. These are the only right prices: never state another one, even if one was given earlier in the conversation. Copy the amount for the plan, currency and period they ask about. Payment is in dollars or euros only: asked for rand or another currency, say so and give the dollar price, without converting it.");
+    let prices = format!("Prices: {}. These are the only right prices: never state another one, even if one was given earlier in the conversation. Copy the amount for the plan, currency and period they ask about. Payment is in dollars or euros only: asked for rand or another currency, say so and give the dollar price, without converting it.", crate::plan_prices::in_words());
     if is_pro {
         return format!("{prices} The user already has Pro, the top plan: say \"you're on Pro\", and never tell them to sign up, pick a plan or upgrade.");
     }
@@ -3964,7 +3960,7 @@ fn strip_markdown(text: &str) -> String {
         }
         result.push(c);
     }
-    super::match_page::tidy_links(&without_praise(&without_match_ids(&result)))
+    super::match_page::tidy_links(&without_praise(&without_match_ids(&crate::plan_prices::with_right_prices(&result))))
 }
 
 /// Match IDs are for Kevin's tools; the models sometimes copy one from their
@@ -4204,8 +4200,8 @@ mod plan_note_tests {
     fn every_plan_knows_both_prices() {
         for (basic, pro) in [(false, false), (true, false), (false, true)] {
             let n = plan_note("LINK", "b", "p", basic, pro);
-            for price in ["$19.99", "€17.99", "$199.99", "€179.99", "$39.99", "€35.99", "$399.99", "€359.99"] {
-                assert!(n.contains(price), "{price}: {n}");
+            for (plan, _, euro, dollar) in crate::plan_prices::all() {
+                assert!(n.contains(&format!("€{euro}")) && n.contains(&format!("${dollar}")), "{plan}: {n}");
             }
             assert_eq!(n.contains("LINK"), !pro);
             assert_eq!(n.contains("already has Basic"), basic);

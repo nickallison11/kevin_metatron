@@ -141,7 +141,7 @@ async fn append_text_memory_turn(db: &PgPool, user_id: Uuid, content: &str) -> R
 async fn fetch_recent_text_memories(db: &PgPool, user_id: Uuid) -> Result<Vec<String>, String> {
     let rows: Vec<String> = sqlx::query_scalar(
         r#"
-        SELECT content FROM (
+        SELECT '(noted ' || to_char(created_at AT TIME ZONE 'UTC', 'FMDay FMDD FMMonth YYYY') || ') ' || content FROM (
             SELECT content, created_at
             FROM kevin_text_memories
             WHERE user_id = $1
@@ -239,7 +239,7 @@ pub async fn recall_memories(
                     let query_embedding = Vector::from(query_embedding_values);
                     semantic = sqlx::query_scalar(
                         r#"
-                        SELECT content
+                        SELECT '(noted ' || to_char(created_at AT TIME ZONE 'UTC', 'FMDay FMDD FMMonth YYYY') || ') ' || content
                         FROM kevin_memories
                         WHERE user_id = $1
                         ORDER BY embedding <=> $2 ASC

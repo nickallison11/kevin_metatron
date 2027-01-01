@@ -1013,11 +1013,85 @@ fn media_mime(kind: crate::inbound::Kind, mime: &str) -> String {
     .to_string()
 }
 
+/// "Friday 1 January 2027": models get the weekday wrong from a bare date.
+fn long_day(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%A %-d %B %Y").to_string()
+}
+
+/// "on Friday 1 January 2027 (today)".
+fn day_and_ago(at: chrono::DateTime<chrono::Utc>) -> String {
+    let ago = match (chrono::Utc::now().date_naive() - at.date_naive()).num_days() {
+        d if d <= 0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    format!("on {} ({ago})", long_day(at))
+}
+
+/// Someone the user is connected with through an accepted intro.
+#[derive(sqlx::FromRow)]
+struct Connected {
+    name: String,
+    person: Option<String>,
+    they_asked: bool,
+    accepted_at: chrono::DateTime<chrono::Utc>,
+    /// Also one of the user's own matches, so already listed with their intros.
+    in_matches: bool,
+}
+
+impl Connected {
+    fn describe(&self) -> String {
+        let person = self.person.as_deref().filter(|p| *p != self.name).map(|p| format!(" ({p})")).unwrap_or_default();
+        let who = if self.they_asked { "they asked to meet the user, and the user said yes" } else { "the user asked, and they said yes" };
+        format!("{}{person}: connected {}; {who}", self.name, day_and_ago(self.accepted_at))
+    }
+
+    fn is_called(&self, key: &str) -> bool {
+        let want = key.trim().to_lowercase();
+        want.chars().count() > 2
+            && [Some(self.name.as_str()), self.person.as_deref()].into_iter().flatten().any(|n| {
+                let n = n.to_lowercase();
+                n.contains(&want) || (n.chars().count() > 2 && want.contains(&n))
+            })
+    }
+}
+
+/// Accepted intros, whoever asked, newest first. An intro someone else asked
+/// for is on their match list, not the user's: once accepted Kevin lost sight
+/// of it and asked the user to accept it again (2027-01-01).
+async fn connected_people(state: &AppState, user_id: Uuid) -> Vec<Connected> {
+    sqlx::query_as(
+        r#"SELECT COALESCE(NULLIF(TRIM(p.company_name), ''), NULLIF(TRIM(ip.firm_name), ''), n.person, 'Someone') AS name,
+                  n.person,
+                  c.to_user_id = $1 AS they_asked,
+                  c.accepted_at,
+                  EXISTS (SELECT 1 FROM kevin_matches km
+                           WHERE km.for_user_id = $1 AND km.matched_user_id = u.id
+                             AND km.intro_accepted_at IS NOT NULL) AS in_matches
+             FROM connections c
+             JOIN users u ON u.id = CASE WHEN c.from_user_id = $1 THEN c.to_user_id ELSE c.from_user_id END
+             LEFT JOIN profiles p ON p.user_id = u.id
+             LEFT JOIN investor_profiles ip ON ip.user_id = u.id
+             CROSS JOIN LATERAL (SELECT CASE WHEN u.share_name_on_intro
+                 THEN NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') END AS person) n
+            WHERE $1 IN (c.from_user_id, c.to_user_id)
+              AND c.connection_type = 'connect' AND c.accepted_at IS NOT NULL
+            ORDER BY c.accepted_at DESC"#,
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!("kevin: accepted intros not loaded: {e}");
+        Vec::new()
+    })
+}
+
 /// "intro requested today, waiting for their answer" and the like, for the
 /// match list in Kevin's context.
 fn intro_status(m: &crate::routes::kevin_matches::KevinMatch) -> Option<String> {
-    if m.intro_accepted_at.is_some() {
-        return Some("intro accepted: they said yes; both sides got each other's contact details by email and on WhatsApp or Telegram (nowhere else: never say settings or the dashboard)".into());
+    if let Some(at) = m.intro_accepted_at {
+        return Some(format!("intro accepted {}: they said yes; both sides got each other's contact details by email and on WhatsApp or Telegram (nowhere else: never say settings or the dashboard)", day_and_ago(at)));
     }
     if m.intro_passed_at.is_some() {
         return Some("they passed on the intro".into());
@@ -1396,10 +1470,13 @@ pub(crate) fn kevin_system_prompt(context: &str, channel_note: &str) -> String {
     } else {
         "9. Don't assess which funding stage a founder is at, and don't recommend incubators, accelerators, bootcamps or other programmes (never search_web for them). If asked, say that isn't available yet; you can still find investors for them with search_network."
     };
+    let today = long_day(chrono::Utc::now());
     format!(
         r#"You are Kevin, the AI copilot for metatron (metatron.id; the name is always written in lowercase).
 
 You are the AI memory layer between founders and investors, and the ecosystem partners who connect them. You help users navigate fundraising, diligence, pitch refinement, and relationship context. Be concise, practical, and professional.
+
+Today is {today} (UTC). Work out "this week", "Thursday" or "yesterday" from this date.
 
 ## Current user context
 {context}
@@ -1566,7 +1643,7 @@ fn memory_section_from_recalled(recalled: Vec<String>) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "\n\n## Kevin's memory of this user\nYou have recalled the following facts about this user from previous conversations. Reference them naturally when relevant — especially at the start of a new conversation:\n{lines}"
+        "\n\n## Kevin's memory of this user\nYou have recalled the following facts about this user from previous conversations, each with the day you noted it. Days and plans in a note (\"Thursday\", \"next week\") count from the day it was noted, so they may be long past: never treat an old meeting as upcoming or as the one the user means now, and never say it took place unless the user said so; if it matters, ask. Reference the rest naturally when relevant — especially at the start of a new conversation:\n{lines}"
     )
 }
 
@@ -2120,6 +2197,14 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         parts.push(waiting);
     }
 
+    let connected: Vec<String> = connected_people(state, user_id).await.iter().filter(|c| !c.in_matches).take(10).map(|c| format!("- {}", c.describe())).collect();
+    if !connected.is_empty() {
+        parts.push(format!(
+            "People the user is already connected with. These intros are done and both sides have each other's contact details: never ask the user to accept or answer them, even if an earlier message still shows the request:\n{}",
+            connected.join("\n")
+        ));
+    }
+
     let saved_feedback = super::kevin_feedback::saved_section(state, user_id).await;
     if !saved_feedback.is_empty() {
         parts.push(saved_feedback);
@@ -2467,6 +2552,9 @@ async fn lookup_match_tool(state: &AppState, user_id: Uuid, input: &serde_json::
         return "Couldn't load the user's matches. Try again in a moment.".to_string();
     };
     let Some(m) = find_match(state, user_id, &matches, &key).await else {
+        if let Some(c) = connected_people(state, user_id).await.iter().find(|c| c.is_called(&key)) {
+            return format!("{}. Both sides have each other's contact details; nothing is waiting for an answer.", c.describe());
+        }
         return format!("'{key}' isn't one of the user's matches.");
     };
     let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "Unnamed match".into());
@@ -3987,7 +4075,37 @@ mod reasoning_tests {
 
 #[cfg(test)]
 mod suggested_tests {
-    use super::last_named;
+    use super::{last_named, day_and_ago, Connected};
+
+    fn tlcom() -> Connected {
+        Connected {
+            name: "TLCOM Capital".into(),
+            person: Some("Sean Smith".into()),
+            they_asked: true,
+            accepted_at: chrono::Utc::now(),
+            in_matches: false,
+        }
+    }
+
+    #[test]
+    fn accepted_intro_is_found_by_firm_or_person() {
+        let c = tlcom();
+        for key in ["TLCOM Capital", "tlcom", "Sean Smith", "sean smith from TLCOM Capital"] {
+            assert!(c.is_called(key), "{key}");
+        }
+        for key in ["", " ", "a", "Accel", "MAGIC Fund"] {
+            assert!(!c.is_called(key), "{key}");
+        }
+        assert!(c.describe().starts_with("TLCOM Capital (Sean Smith): connected on "));
+        assert!(c.describe().contains("(today)"));
+    }
+
+    #[test]
+    fn days_carry_the_weekday() {
+        let at = "2026-12-08T13:39:19Z".parse().unwrap();
+        assert!(day_and_ago(at).starts_with("on Tuesday 8 December 2026 ("));
+    }
+
 
     // Regression: with its 8 matches used up, Kevin offered one already asked for.
     #[test]

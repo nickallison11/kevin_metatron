@@ -13,6 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::kevin_matches::{self, OUTSIDE_STARTUP_MIN_FIT};
+use crate::criteria::Gap;
 use crate::identity::require_user;
 use crate::state::AppState;
 
@@ -80,6 +81,22 @@ struct Part {
     kind: &'static str,
     key: &'static str,
     title: &'static str,
+    detail: Option<&'static str>,
+}
+
+/// What Kevin needs before he matches anyone (match_criteria.rs), first.
+fn gap_part(founder: bool, gap: Gap) -> Part {
+    let (kind, key, title) = match (founder, gap) {
+        (true, Gap::Sector) => ("profile", "company", "Add your sector"),
+        (true, Gap::Stage) => ("profile", "company", "Add your stage"),
+        (true, Gap::Region) => ("profile", "company", "Add your country"),
+        (true, Gap::Money) => ("pitch", "raise", "Add how much you're raising"),
+        (false, Gap::Sector) => ("profile", "focus", "Choose your sectors"),
+        (false, Gap::Stage) => ("profile", "focus", "Choose your stages"),
+        (false, Gap::Region) => ("profile", "focus", "Add where you invest"),
+        (false, Gap::Money) => ("profile", "focus", "Add your cheque size"),
+    };
+    Part { kind, key, title, detail: Some("Kevin needs this to find your matches.") }
 }
 
 /// Pitch sections as on the Startup Profile page (`lib/pitchSections.ts`).
@@ -130,7 +147,7 @@ fn choose(f: Facts) -> NextStep {
         }
     }
     if let Some(p) = f.missing.first() {
-        return step(p.kind, p.title.into(), None, to("edit", Some(p.key.into()), "Add it"));
+        return step(p.kind, p.title.into(), p.detail, to("edit", Some(p.key.into()), "Add it"));
     }
     if let Some(name) = f.met {
         return step("outcome", format!("How did it go with {name}?"), Some("Kevin uses it to pick better matches."), to("kevin", Some(format!("My intro with {name}: ")), "Tell Kevin"));
@@ -211,10 +228,12 @@ async fn get_next_step(
         waiting: deals.iter().filter(|d| d.direction == "sent" && d.status == "requested" && d.requested_at > recent).count(),
         has_matches: !picks.is_empty(),
     };
+    let gaps = crate::match_criteria::gaps(&state, user.id, &user.role).await.map_err(internal)?;
+    facts.missing.extend(gaps.into_iter().map(|g| gap_part(founder, g)));
     if founder {
         founder_facts(&state, user.id, user.is_basic || user.is_pro, &mut facts).await?;
     } else {
-        facts.missing = investor_missing(&state, user.id).await?;
+        facts.missing.extend(investor_missing(&state, user.id).await?);
     }
     Ok(Json(Some(choose(facts))))
 }
@@ -243,7 +262,7 @@ async fn founder_facts(state: &AppState, id: Uuid, paid: bool, f: &mut Facts) ->
         _ => Deck::Unread,
     };
     if !details {
-        f.missing.push(Part { kind: "profile", key: "company", title: "Finish your company details" });
+        f.missing.push(Part { kind: "profile", key: "company", title: "Finish your company details", detail: None });
     }
     let pitch: Option<Value> = sqlx::query_scalar("SELECT to_jsonb(p) FROM pitches p WHERE created_by = $1 ORDER BY created_at DESC LIMIT 1")
         .bind(id)
@@ -254,7 +273,7 @@ async fn founder_facts(state: &AppState, id: Uuid, paid: bool, f: &mut Facts) ->
         if section_done(pitch.as_ref(), key, fields) {
             f.pitch_done += 1;
         } else {
-            f.missing.push(Part { kind: "pitch", key, title });
+            f.missing.push(Part { kind: "pitch", key, title, detail: None });
         }
     }
     // The breakdown is part of Basic and Pro.
@@ -277,13 +296,13 @@ async fn investor_missing(state: &AppState, id: Uuid) -> Result<Vec<Part>, (Stat
     let list = |k: &str| p[k].as_array().is_some_and(|a| !a.is_empty());
     let mut out = Vec::new();
     if !filled(p.get("investment_thesis")) && !filled(p.get("bio")) {
-        out.push(Part { kind: "profile", key: "thesis", title: "Add your investment thesis" });
+        out.push(Part { kind: "profile", key: "thesis", title: "Add your investment thesis", detail: None });
     }
     if !list("stages") || !list("sectors") {
-        out.push(Part { kind: "profile", key: "focus", title: "Choose your stages and sectors" });
+        out.push(Part { kind: "profile", key: "focus", title: "Choose your stages and sectors", detail: None });
     }
     if p["ticket_size_min"].is_null() && p["ticket_size_max"].is_null() {
-        out.push(Part { kind: "profile", key: "focus", title: "Add your cheque size" });
+        out.push(Part { kind: "profile", key: "focus", title: "Add your cheque size", detail: None });
     }
     Ok(out)
 }
@@ -321,7 +340,7 @@ mod tests {
         Facts { founder: true, request: None, deck: Deck::Read, missing: vec![], pitch_done: 7, met: None, pick: None, weak: None, waiting: 0, has_matches: false }
     }
     fn part() -> Part {
-        Part { kind: "pitch", key: "traction", title: "Add your traction" }
+        Part { kind: "pitch", key: "traction", title: "Add your traction", detail: None }
     }
 
     /// Each step wins over all the ones after it.

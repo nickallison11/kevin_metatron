@@ -18,6 +18,7 @@ mod deck_store;
 mod domains;
 mod countries;
 mod criteria;
+mod match_criteria;
 mod crypto;
 mod email;
 mod email_check;

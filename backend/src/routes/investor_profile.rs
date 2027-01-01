@@ -83,7 +83,7 @@ pub fn clean_team(team: &[TeamMember]) -> Vec<TeamMember> {
 }
 
 /// Trims each place and drops repeats; at most 30.
-fn clean_places(places: &[String]) -> Vec<String> {
+pub(crate) fn clean_places(places: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in places.iter().map(|p| p.trim().chars().take(60).collect::<String>()) {
         if !p.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&p)) {

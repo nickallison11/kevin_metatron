@@ -83,6 +83,7 @@ fn tool_specs(role: &str) -> Vec<(&'static str, &'static str, Value, Vec<&'stati
                 "investment_thesis": { "type": "string" },
                 "sectors": { "type": "array", "items": { "type": "string" } },
                 "stages": { "type": "array", "items": { "type": "string" } },
+                "geographies": { "type": "array", "items": { "type": "string" }, "description": "Every country or region they invest in, e.g. Africa, Europe, Kenya, Global (not where they are based)" },
                 "ticket_size_min": { "type": "integer", "description": "In US dollars" },
                 "ticket_size_max": { "type": "integer", "description": "In US dollars" },
                 "country": { "type": "string" },
@@ -393,6 +394,7 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     let thesis = text(input, "investment_thesis");
     let sectors = list("sectors");
     let stages = list("stages");
+    let geographies = list("geographies").map(|g| super::investor_profile::clean_places(&g)).filter(|g| !g.is_empty());
     let (min, max) = (amount("ticket_size_min"), amount("ticket_size_max"));
     let country = text(input, "country");
     let website = crate::domains::web_address(text(input, "website").as_deref());
@@ -402,6 +404,7 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
         ("investment_thesis", thesis.is_some()),
         ("sectors", sectors.is_some()),
         ("stages", stages.is_some()),
+        ("geographies", geographies.is_some()),
         ("ticket_size_min", min.is_some()),
         ("ticket_size_max", max.is_some()),
         ("country", country.is_some()),
@@ -432,8 +435,8 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
 
     let result = sqlx::query(
         r#"INSERT INTO investor_profiles (user_id, firm_name, bio, investment_thesis, sectors, stages,
-                                          ticket_size_min, ticket_size_max, country, website)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                          ticket_size_min, ticket_size_max, country, website, geographies)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            ON CONFLICT (user_id) DO UPDATE SET
                firm_name = COALESCE(EXCLUDED.firm_name, investor_profiles.firm_name),
                bio = COALESCE(EXCLUDED.bio, investor_profiles.bio),
@@ -444,6 +447,7 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
                ticket_size_max = COALESCE(EXCLUDED.ticket_size_max, investor_profiles.ticket_size_max),
                country = COALESCE(EXCLUDED.country, investor_profiles.country),
                website = COALESCE(EXCLUDED.website, investor_profiles.website),
+               geographies = COALESCE(EXCLUDED.geographies, investor_profiles.geographies),
                updated_at = now()"#,
     )
     .bind(user_id)
@@ -456,6 +460,7 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
     .bind(max)
     .bind(&country)
     .bind(&website)
+    .bind(&geographies)
     .execute(&state.db)
     .await;
     match result {

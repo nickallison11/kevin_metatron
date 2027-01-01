@@ -49,6 +49,10 @@ Found 2027-01-01 in the manual Telegram test on dev, fixed in the commit that ad
 |---|---|---|---|---|
 | 25 | A replaced deck stayed unread for good when the backend restarted during the reading, and Kevin kept using the old deck's text as if it were the new one | the startup retry only took decks without any text; the old text was kept on upload | `uploads.rs`: a new upload clears the old text; the startup retry also takes decks newer than their text | live (upload clears the text); retry seen on dev: the interrupted deck was read after the restart |
 | 26 | Deleting a deck left its text in `profiles.deck_text`, and Kevin still got it | only the file and link were removed | `uploads.rs` clears the text too, also when a read finishes after the delete; migration 0157 clears what was left | live (delete). Delete during a read: code only |
+| 27 | Match counts went out of date: an investor added a region and 8 founders kept reading "2 of their 3 criteria" | criteria were saved with the match and never worked out again | `match_criteria.rs` works them out again, without AI, when either side changed its details | unit, live |
+| 28 | Members were matched with half-empty profiles, so totals were 2, 3 or 4; a missing raise read as a failed criterion | only company, one-liner, stage and sector were required, and nothing from investors | both sides need sector, stage, region and cheque size or raise before matching; the dashboard and Kevin ask for the rest; emails say what is missing. Investors outside metatron can still have fewer | unit, live |
+| 29 | Investor emails showed the old Angel Score (FUSE-AI 78, new score 46) | missed when it was taken off the match cards | removed from the monthly and weekly investor emails | type check |
+| 30 | Kevin could not save where an investor invests | field missing from his tool | `geographies` added to `update_investor_profile` | live |
 
 Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
 

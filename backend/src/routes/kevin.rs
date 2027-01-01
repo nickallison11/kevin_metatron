@@ -2062,6 +2062,26 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
         }
     }
 
+    // No new matches until all four criteria are in (2027-01-01).
+    let gaps = crate::match_criteria::gaps(state, user_id, role).await.unwrap_or_default();
+    if !gaps.is_empty() {
+        use crate::criteria::Gap;
+        let founder = role == "STARTUP";
+        let words: Vec<&str> = gaps
+            .iter()
+            .map(|g| match g {
+                Gap::Sector => if founder { "their sector" } else { "the sectors they invest in" },
+                Gap::Stage => if founder { "their stage" } else { "the stages they invest in" },
+                Gap::Region => if founder { "the country they're based in" } else { "the countries or regions they invest in" },
+                Gap::Money => if founder { "how much they're raising" } else { "their cheque size (smallest and largest)" },
+            })
+            .collect();
+        parts.push(format!(
+            "New matches are on hold: you can't find new ones until the user has given {}. When they ask about matches, say so and ask for the first one; save each answer with your profile tools. Matches they already have stay.",
+            words.join(", ")
+        ));
+    }
+
     // WhatsApp/Telegram users never open the dashboard, which is what
     // regenerates matches: refresh stale ones here (2026-12-12).
     refresh_stale_matches(state, user_id).await;

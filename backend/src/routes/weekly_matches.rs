@@ -388,7 +388,12 @@ async fn rescore_matches(
 type Met = Option<sqlx::types::Json<Vec<crate::criteria::Criterion>>>;
 
 fn criteria_line(met: &Met, investor_reads: bool) -> Option<String> {
-    crate::criteria::view(met.as_ref().map(|c| c.0.as_slice()), investor_reads).map(|v| v.text)
+    let list = met.as_ref().map(|c| c.0.as_slice());
+    let text = crate::criteria::view(list, investor_reads)?.text;
+    Some(match crate::criteria::missing_note(list.unwrap_or_default(), investor_reads) {
+        Some(note) => format!("{text} · {note}"),
+        None => text,
+    })
 }
 
 // ── Weekly matches ──────────────────────────────────────────────────────────
@@ -438,6 +443,7 @@ async fn weekly_matches_for_user(
         Some((b, p)) => (b, p),
         None => return Err((StatusCode::NOT_FOUND, "user not found or not a founder".into())),
     };
+    crate::match_criteria::refresh(&state, user_id).await;
 
     let tier = if is_pro { "pro" } else if is_basic { "basic" } else { "free" };
     let limit: i64 = if is_pro {
@@ -589,6 +595,7 @@ async fn weekly_matches_for_investor(
         Some(r) => r,
         None => return Err((StatusCode::NOT_FOUND, "user not found or not an investor".into())),
     };
+    crate::match_criteria::refresh(&state, user_id).await;
 
     let tier = if is_pro { "pro" } else if is_basic { "basic" } else { "free" };
     let limit: i64 = if is_pro {
@@ -784,6 +791,7 @@ async fn monthly_report(
     })?
     .ok_or((StatusCode::NOT_FOUND, "user not found".into()))?;
     let tier = if is_pro { "pro" } else if is_basic { "basic" } else { "free" };
+    crate::match_criteria::refresh(state, user_id).await;
 
     let now = chrono::Utc::now();
     let first_of_last_month = chrono::NaiveDate::from_ymd_opt(

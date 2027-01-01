@@ -185,6 +185,7 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
 
     #[allow(clippy::type_complexity)]
     let matched: Option<(i32, Option<sqlx::types::Json<Vec<crate::criteria::Criterion>>>)> = if is_founder {
+        crate::match_criteria::refresh(state, viewer).await;
         sqlx::query_as("SELECT score, criteria FROM kevin_matches WHERE for_user_id = $1 AND matched_user_id = $2 AND match_type <> 'own_contact' ORDER BY generated_at DESC LIMIT 1")
             .bind(viewer)
             .bind(investor_id)

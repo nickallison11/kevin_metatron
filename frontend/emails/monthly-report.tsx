@@ -28,6 +28,7 @@ export interface MonthlyMatchCard {
   name: string | null;
   /** "You meet 3 of their 4 criteria"; empty when they gave none. */
   criteria?: string | null;
+  /** Not shown until the new Angel Score replaces the old one. */
   angel_score: number | null;
   reason: string | null;
   deep_link: string;
@@ -111,7 +112,7 @@ export default function MonthlyReport({
           {matches.map((m) => (
             <Section key={m.id} style={card}>
               <Text style={nameText}>{m.name || (founder ? "Investor" : "Founder")}</Text>
-              <Text style={scoreText}>{[m.criteria, !founder && m.angel_score ? `Angel Score ${m.angel_score}` : null].filter(Boolean).join(" · ")}</Text>
+              {m.criteria && <Text style={scoreText}>{m.criteria}</Text>}
               {m.reason && <Text style={reasonText}>{m.reason}</Text>}
               <Link href={`${platformUrl}${m.deep_link}`} style={matchButton}>
                 {founder ? "View match" : "View pitch"}

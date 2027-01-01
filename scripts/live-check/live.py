@@ -130,6 +130,22 @@ pdf=b'--qq\r\nContent-Disposition: form-data; name="file"; filename="new.pdf"\r\
 r=call("POST","/uploads/pitch-deck",F4,raw=pdf,h={"Content-Type":"multipart/form-data; boundary=qq"}); t("25 new deck drops the old text",r[0]==201 and dk()=="-|t|t",(r,dk()))
 sql(f"update profiles set deck_text='NEW DECK TEXT',deck_read_at=now() where user_id='{U['founder4']}'")
 r=call("DELETE","/uploads/pitch-deck",F4); t("26 deleting the deck deletes its text",r[0]==204 and dk()=="-|t|f",(r,dk()))
+# all four criteria before matching; counts follow profile changes
+F5=user("founder5","STARTUP"); I2=user("investor2","INVESTOR")
+sql(f"INSERT INTO profiles(user_id,company_name,one_liner,sector,stage,country) VALUES('{U['founder5']}','QA Naija','x','FinTech','seed','NG'); INSERT INTO investor_profiles(user_id,firm_name,sectors,stages,ticket_size_min,ticket_size_max) VALUES('{U['investor2']}','QA Region','{{FinTech}}','{{seed}}',100000,500000)")
+nx=lambda tk:(call("GET","/next-step",tk)[1] or {}); gen=lambda tk:call("POST","/kevin-matches",tk)
+r=nx(I2); t("27 investor asked where they invest",r.get("title")=="Add where you invest" and "Kevin needs this" in str(r.get("detail")),r)
+t("27 no matching while incomplete",gen(I2)[0]==200 and gen(F5)[0]==200,(gen(I2),gen(F5)))
+x=tool("investor2","get_my_overview"); t("27 Kevin knows what to ask","New matches are on hold" in x and "regions they invest in" in x,x)
+crit=json.dumps([{"key":"sector","state":"yes","investor":"FinTech","startup":"FinTech"},{"key":"stage","state":"yes","investor":"Seed","startup":"Seed"},{"key":"cheque","state":"unknown","investor":"Cheques $100K–$500K","startup":"Raise not given"}])
+m5=match(U["founder5"],U["investor2"],"founder_investor"); sql(f"UPDATE kevin_matches SET criteria='{crit}',generated_at=now()-interval '1 hour',weekly_email_sent_at=date_trunc('month',now())-interval '3 days',first_matched_at=date_trunc('month',now())-interval '3 days' WHERE id='{m5}'; UPDATE profiles SET updated_at=now()-interval '2 hours' WHERE user_id='{U['founder5']}'; UPDATE investor_profiles SET updated_at=now()-interval '2 hours' WHERE user_id='{U['investor2']}'")
+line=lambda:(call("GET",f"/api/founders/{U['founder5']}/monthly-summary",h={"x-cron-secret":"check"})[1].get("matches") or [{}])[0].get("criteria")
+t("27 email says what is missing",line()=="You meet 2 of their 3 criteria · Add your raise to compare it",line())
+x=tool("investor2","update_investor_profile",geographies=["Africa"]); t("27 Kevin saves the regions",x.startswith("Saved") and sql(f"select geographies from investor_profiles where user_id='{U['investor2']}'")=="{Africa}",x)
+t("27 new region counted in the email",line()=="You meet 3 of their 4 criteria · Add your raise to compare it",line())
+r=call("POST","/pitches",F5,{"title":"QA Naija","funding_ask":"$400K seed"}); t("27 raise counted on the card",r[0]==200 and call("GET","/kevin-matches",F5)[1][0]["criteria"]["short"]=="4 of 4",(r,call("GET","/kevin-matches",F5)))
+sql(f"DELETE FROM kevin_matches WHERE id='{m5}'")  # else the 7-day cache answers
+t("27 complete: matching starts","GEMINI_API_KEY" in str(gen(I2)) and "GEMINI_API_KEY" in str(gen(F5)),(gen(I2),gen(F5)))
 # export, delete
 r=call("GET","/auth/me/export",I); t("20 export complete",r[0]==200 and all(k in r[1] for k in("kevin_chats","matches","network_contacts","investor_profile","invoices","account")) and len(r[1]["matches"])==1,r)
 sql(f"insert into subscription_invoices(user_id,amount,currency,payment_method,tier,period_start,period_end) values('{U['founder']}',1,'eur','stripe','annual',now(),now()); insert into llm_usage(user_id,feature,provider,model,cost_usd) values('{U['founder']}','t','t','t',1)")

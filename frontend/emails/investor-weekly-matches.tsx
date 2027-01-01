@@ -20,6 +20,7 @@ export interface InvestorMatchCard {
   stage: string | null;
   /** "You meet 3 of their 4 criteria"; empty when they gave none. */
   criteria?: string | null;
+  /** Not shown until the new Angel Score replaces the old one. */
   angel_score: number | null;
   reason: string | null;
   deep_link: string;
@@ -52,7 +53,7 @@ export default function InvestorWeeklyMatches({
       {(m.sector || m.stage) && (
         <Text style={metaText}>{[m.sector, m.stage].filter(Boolean).join(" · ")}</Text>
       )}
-      <Text style={scoreText}>{[m.criteria, m.angel_score ? `Angel Score ${m.angel_score}` : null].filter(Boolean).join(" · ")}</Text>
+      {m.criteria && <Text style={scoreText}>{m.criteria}</Text>}
       {m.reason && <Text style={blurbText}>{m.reason}</Text>}
       <Link href={`${platformUrl}${m.deep_link}`} style={matchButton}>
         View pitch

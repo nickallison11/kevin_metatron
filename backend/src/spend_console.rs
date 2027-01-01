@@ -486,6 +486,13 @@ fn fmt_amount(p: &Provider, v: f64) -> String {
     }
 }
 
+/// Which provider month a limit warning belongs to, named after the month the
+/// limit resets in. Google's month starts at 08:00 UTC, so the calendar month
+/// would send the old month's warning again just after midnight UTC.
+fn limit_month(resets_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+    resets_at.unwrap_or_else(|| next_month_start(now)).format("%Y-%m").to_string()
+}
+
 async fn check_alerts(state: &AppState) {
     let send = alerts_enabled(state);
     let now = Utc::now();
@@ -512,9 +519,9 @@ async fn check_alerts(state: &AppState) {
                     .await;
             }
         }
-        // Monthly cap 80% used: once a month.
+        // Monthly cap 80% used: once per provider month.
         if let (Some(limit), Some(spent)) = (p.monthly_limit, p.month_spend) {
-            let month = now.format("%Y-%m").to_string();
+            let month = limit_month(p.resets_at, now);
             if limit > 0.0 && spent >= limit * LIMIT_ALERT_SHARE && p.limit_alert_month.as_deref() != Some(month.as_str()) && send {
                 let subject = format!("{}: {:.0}% of the ${limit:.0} monthly limit used", label(&p.provider), spent / limit * 100.0);
                 let html = format!(
@@ -836,6 +843,17 @@ mod tests {
         let t = Utc.with_ymd_and_hms(2027, 1, 1, 5, 0, 0).unwrap();
         assert_eq!(pacific_month_start(t), Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap());
         assert!(is_receipts_copy("Receipts@mail.metatron.id"));
+    }
+
+    #[test]
+    fn limit_warning_once_per_provider_month() {
+        let at = |y, m, d, h| Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap();
+        let december = Some(at(2027, 1, 1, 8));
+        // 31 Dec and 1 Jan 00:00 UTC are still Google's December.
+        assert_eq!(limit_month(december, at(2026, 12, 31, 8)), limit_month(december, at(2027, 1, 1, 0)));
+        // After the reset a new warning may go out.
+        assert_ne!(limit_month(december, at(2027, 1, 1, 7)), limit_month(Some(at(2027, 2, 1, 8)), at(2027, 1, 1, 9)));
+        assert_eq!(limit_month(None, at(2026, 12, 31, 8)), "2027-01");
     }
 
     #[test]

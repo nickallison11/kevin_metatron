@@ -136,6 +136,7 @@ async fn list_startups(
         LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
         LEFT JOIN startup_community_scores c ON c.startup_user_id = p.user_id
         WHERE u.role = 'STARTUP'
+          AND NOT COALESCE(u.is_suspended, false)
           AND p.is_publicly_listed = TRUE
           AND ($1::text IS NULL OR p.sector = $1)
           AND ($2::text IS NULL OR p.stage = $2)
@@ -244,7 +245,7 @@ async fn get_startup(
                u.logo_url
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id
-        WHERE p.user_id = $1 AND u.role = 'STARTUP' AND p.is_publicly_listed = TRUE
+        WHERE p.user_id = $1 AND u.role = 'STARTUP' AND p.is_publicly_listed = TRUE AND NOT COALESCE(u.is_suspended, false)
         "#,
     )
     .bind(startup_user_id)
@@ -482,7 +483,7 @@ async fn submit_rating(
 
     let owner_email: Option<String> = sqlx::query_scalar(
         "SELECT u.email FROM profiles p JOIN users u ON u.id = p.user_id \
-         WHERE p.user_id = $1 AND u.role = 'STARTUP' AND p.is_publicly_listed = TRUE",
+         WHERE p.user_id = $1 AND u.role = 'STARTUP' AND p.is_publicly_listed = TRUE AND NOT COALESCE(u.is_suspended, false)",
     )
     .bind(startup_user_id)
     .fetch_optional(&state.db)

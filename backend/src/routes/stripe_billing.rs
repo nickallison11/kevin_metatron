@@ -445,6 +445,31 @@ fn plan_from_price(price: &Value) -> Option<(&'static str, &'static str)> {
     plan_from_lookup_key(&key)
 }
 
+/// Whether a second active subscription replaces the saved one: a higher plan,
+/// or the same plan paid for longer.
+fn takes_over(saved: (&str, i64), new: (&str, i64)) -> bool {
+    let rank = |p: &str| match p {
+        "pro" => 2,
+        "basic" => 1,
+        _ => 0,
+    };
+    (rank(new.0), new.1) > (rank(saved.0), saved.1)
+}
+
+/// The best subscription still running besides the one that just ended.
+fn best_other<'a>(subs: &'a [Value], ended: &str) -> Option<&'a Value> {
+    let worth = |s: &Value| {
+        let item = &s["items"]["data"][0];
+        let end = s["current_period_end"].as_i64().or_else(|| item["current_period_end"].as_i64()).unwrap_or(0);
+        plan_from_price(&item["price"]).map(|(p, _)| (p == "pro", end))
+    };
+    subs.iter()
+        .filter(|s| s["id"].as_str() != Some(ended))
+        .filter(|s| matches!(s["status"].as_str(), Some("active" | "trialing" | "past_due")))
+        .filter(|s| worth(s).is_some())
+        .max_by_key(|s| worth(s))
+}
+
 async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> {
     let sub_id = sub["id"].as_str().ok_or("subscription without id")?;
     let customer = sub["customer"].as_str().unwrap_or("");
@@ -473,6 +498,42 @@ async fn sync_subscription(state: &AppState, sub: &Value) -> Result<(), String> 
     // Newer API versions cancel with `cancel_at` instead of the flag.
     let cancel_at_period_end = sub["cancel_at_period_end"].as_bool().unwrap_or(false) || sub["cancel_at"].as_i64().is_some();
     let ends_at = sub["cancel_at"].as_i64().unwrap_or(period_end);
+
+    // Someone can have two subscriptions. The saved one stays in charge until
+    // it ends or a better one arrives; when it ends, the other one takes over.
+    let saved: Option<(Option<String>, Option<String>, Option<String>, Option<f64>)> = sqlx::query_as(
+        "SELECT stripe_subscription_id, subscription_plan, subscription_status, EXTRACT(EPOCH FROM subscription_period_end)::float8
+           FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some((Some(saved_id), Some(saved_plan), Some(saved_status), saved_end)) = &saved {
+        if saved_id != sub_id
+            && saved_status == "active"
+            && !(status == "active" && takes_over((saved_plan, saved_end.unwrap_or(0.0) as i64), (plan, period_end)))
+        {
+            tracing::info!("stripe: user {user_id} keeps {saved_id}; {sub_id} ({plan}, {status}) doesn't change the plan");
+            return Ok(());
+        }
+    }
+    if status == "inactive" && !customer.is_empty() {
+        let others = stripe_call(state, reqwest::Method::GET, "subscriptions", &[("customer", customer.to_string()), ("limit", "20".into())])
+            .await
+            .map_err(|_| format!("could not look up other subscriptions of {customer}"))?;
+        if let Some(other) = others["data"].as_array().and_then(|l| best_other(l, sub_id)) {
+            tracing::info!("stripe: {sub_id} ended, user {user_id} carries on with {}", other["id"]);
+            // The ended one must not hold on to the account.
+            sqlx::query("UPDATE users SET stripe_subscription_id = $2 WHERE id = $1")
+                .bind(user_id)
+                .bind(other["id"].as_str())
+                .execute(&state.db)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Box::pin(sync_subscription(state, other)).await;
+        }
+    }
 
     // The row lock makes Stripe's near-simultaneous created/updated events
     // queue up, so only one of them sees the plan change and emails.
@@ -586,19 +647,17 @@ async fn payment_failed(state: &AppState, invoice: &Value) -> Result<(), String>
     let Some(user_id) = user_for(state, user_meta, customer).await? else {
         return Ok(());
     };
-    let role: String = sqlx::query_scalar("SELECT role::text FROM users WHERE id = $1")
+    let (role, saved_plan): (String, Option<String>) = sqlx::query_as("SELECT role::text, subscription_plan FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_one(&state.db)
         .await
         .map_err(|e| e.to_string())?;
-    let key = invoice["lines"]["data"][0]["price"]["lookup_key"]
-        .as_str()
-        .or_else(|| invoice["lines"]["data"][0]["pricing"]["price_details"]["price"].as_str())
-        .unwrap_or("");
+    // Newer API versions don't put the lookup key on the line: the plan being
+    // renewed is the one the account is on.
     let name = plan_name(
-        plan_from_lookup_key(key)
-            .or_else(|| plan_from_price(&invoice["lines"]["data"][0]["price"]))
+        plan_from_price(&invoice["lines"]["data"][0]["price"])
             .map(|(p, _)| p)
+            .or(saved_plan.as_deref().filter(|p| matches!(*p, "basic" | "pro")))
             .unwrap_or("basic"),
     );
     let link = invoice["hosted_invoice_url"]
@@ -766,6 +825,11 @@ async fn invoice_net(state: &AppState, invoice: &Value) -> Option<(f64, f64, f64
     Some((net_usd.max(0.0), fee, tax))
 }
 
+/// "annual" for anything longer than half a year.
+fn billing_of_period(start: f64, end: f64) -> &'static str {
+    if end - start > 183.0 * 86_400.0 { "annual" } else { "monthly" }
+}
+
 async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String> {
     let invoice_id = invoice["id"].as_str().ok_or("invoice without id")?;
     let customer = invoice["customer"].as_str().unwrap_or("");
@@ -780,16 +844,10 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
 
     let amount = invoice["amount_paid"].as_i64().unwrap_or(0) as f64 / 100.0;
     let currency = invoice["currency"].as_str().unwrap_or("usd").to_ascii_uppercase();
-    let lookup_key = line["price"]["lookup_key"]
-        .as_str()
-        .or_else(|| line["pricing"]["price_details"]["price"].as_str())
-        .unwrap_or("");
-    let billing = plan_from_lookup_key(lookup_key)
-        .or_else(|| plan_from_price(&line["price"]))
-        .map(|(_, b)| b)
-        .unwrap_or("monthly");
     let start = line["period"]["start"].as_i64().unwrap_or(0) as f64;
     let end = line["period"]["end"].as_i64().unwrap_or(0) as f64;
+    // Newer API versions don't put the lookup key on the line: go by the dates.
+    let billing = plan_from_price(&line["price"]).map(|(_, b)| b).unwrap_or(billing_of_period(start, end));
 
     let net = invoice_net(state, invoice).await;
     if net.is_none() {
@@ -814,6 +872,36 @@ async fn record_invoice(state: &AppState, invoice: &Value) -> Result<(), String>
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod two_subscriptions_tests {
+    use super::{best_other, billing_of_period, takes_over};
+    use serde_json::json;
+
+    #[test]
+    fn the_better_plan_stays() {
+        assert!(takes_over(("basic", 100), ("pro", 50)));
+        assert!(!takes_over(("pro", 50), ("basic", 100)));
+        assert!(takes_over(("pro", 50), ("pro", 100)));
+        assert!(!takes_over(("pro", 100), ("pro", 50)));
+    }
+
+    #[test]
+    fn when_one_ends_the_other_running_one_is_found() {
+        let sub = |id: &str, status: &str, key: &str, end: i64| json!({ "id": id, "status": status, "items": { "data": [{ "current_period_end": end, "price": { "lookup_key": key } }] } });
+        let all = [sub("old", "canceled", "pro_monthly_eur", 9), sub("b", "active", "basic_annual_eur", 90), sub("p", "past_due", "pro_monthly_eur", 20), sub("x", "active", "", 99)];
+        assert_eq!(best_other(&all, "old").unwrap()["id"], "p");
+        assert_eq!(best_other(&all[..2], "old").unwrap()["id"], "b");
+        assert!(best_other(&all[..1], "old").is_none());
+        assert!(best_other(&all[1..2], "b").is_none());
+    }
+
+    #[test]
+    fn a_year_is_annual() {
+        assert_eq!(billing_of_period(0.0, 365.0 * 86_400.0), "annual");
+        assert_eq!(billing_of_period(0.0, 31.0 * 86_400.0), "monthly");
+    }
 }
 
 #[cfg(test)]

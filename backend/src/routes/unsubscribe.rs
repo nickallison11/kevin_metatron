@@ -78,7 +78,7 @@ pub async fn opt_out(db: &sqlx::PgPool, email: &str) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
-/// GET only shows a button: mail scanners open links, and that must not
+/// Both GET pages only show a button: mail scanners open links, and that must not
 /// block anyone.
 async fn contact_get(
     State(state): State<Arc<AppState>>,
@@ -164,7 +164,9 @@ async fn unsubscribe_get(
     State(state): State<Arc<AppState>>,
     Query(q): Query<UnsubscribeQuery>,
 ) -> Result<Html<String>, StatusCode> {
-    do_unsubscribe(&state, &q.token).await
+    // Checked above all else, so the token is safe to put in the page.
+    verify_token(&state.unsubscribe_secret, &q.token).ok_or(StatusCode::BAD_REQUEST)?;
+    Ok(Html(UNSUBSCRIBE_CONFIRM_HTML.replace("{token}", &q.token)))
 }
 
 async fn unsubscribe_post(
@@ -184,6 +186,17 @@ button{background:#5a4ad4;color:#fff;border:0;border-radius:12px;padding:10px 18
 <body><div class="card"><h1>Stop introductions from Kevin?</h1>
 <p>Kevin won't contact you again or suggest you to founders.</p>
 <form method="post" action="?token={token}"><button type="submit">Don't contact me again</button></form>
+</div></body></html>"#;
+
+const UNSUBSCRIBE_CONFIRM_HTML: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unsubscribe — metatron</title>
+<style>body{font-family:'Geist',Arial,Helvetica,sans-serif;background:#f6f4ef;color:#15151a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#ffffff;border:1px solid #e3dfd6;border-radius:12px;padding:40px;max-width:440px;text-align:center}
+h1{font-size:1.4rem;margin-bottom:12px}p{color:#66656e;line-height:1.6}
+button{background:#5a4ad4;color:#fff;border:0;border-radius:12px;padding:10px 18px;font:600 14px 'Geist',Arial,Helvetica,sans-serif;cursor:pointer}</style></head>
+<body><div class="card"><h1>Stop weekly match emails?</h1>
+<form method="post" action="?token={token}"><button type="submit">Unsubscribe</button></form>
 </div></body></html>"#;
 
 const CONTACT_DONE_HTML: &str = r#"<!DOCTYPE html>

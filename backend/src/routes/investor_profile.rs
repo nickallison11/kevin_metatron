@@ -222,6 +222,18 @@ async fn put_own(
         }
     });
 
+    use crate::input::{LONG, NAME, SHORT};
+    crate::input::texts(&[
+        ("Firm name", body.firm_name.as_deref(), NAME),
+        ("Bio", body.bio.as_deref(), LONG),
+        ("Investment thesis", body.investment_thesis.as_deref(), LONG),
+        ("Pass message", body.pass_message_template.as_deref(), LONG),
+        ("Website", body.website.as_deref(), SHORT),
+    ])?;
+    crate::input::list("Sectors", body.sectors.as_deref())?;
+    crate::input::list("Stages", body.stages.as_deref())?;
+    crate::input::cheque(body.ticket_size_min, body.ticket_size_max)?;
+
     sqlx::query(
         r#"
         INSERT INTO investor_profiles (
@@ -307,7 +319,7 @@ async fn list_all(
             COALESCE(u.icon_url, u.logo_url) AS logo_url
         FROM users u
         INNER JOIN investor_profiles ip ON ip.user_id = u.id
-        WHERE u.role = 'INVESTOR'
+        WHERE u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)
         ORDER BY ip.updated_at DESC NULLS LAST, ip.created_at DESC
         "#;
 

@@ -91,6 +91,30 @@ fn tool_specs(role: &str) -> Vec<(&'static str, &'static str, Value, Vec<&'stati
             vec![],
         ));
     }
+    if role == "INTERMEDIARY" {
+        specs.push((
+            "update_connector_profile",
+            "Save changes to the connector's own profile on metatron when they tell you new or corrected details. Only pass the fields they gave; the rest stay as they are.",
+            json!({
+                "organisation": { "type": "string", "description": "The organisation they work for or run" },
+                "bio": { "type": "string" },
+                "speciality": { "type": "string" },
+                "country": { "type": "string", "description": "Country name or 2-letter code" },
+                "website": { "type": "string" }
+            }),
+            vec![],
+        ));
+    } else {
+        specs.push((
+            "hide_match",
+            "Take one of the user's matches off their list when they say they never want to see it, or put a hidden one back (show_again true). Nobody is told.",
+            json!({
+                "match": { "type": "string", "description": "The Match ID, or the match's name" },
+                "show_again": { "type": "boolean", "description": "true to undo an earlier hide" }
+            }),
+            vec!["match"],
+        ));
+    }
     specs.push((
         "answer_intro_request",
         "Accept or pass on an intro request someone sent this user, once the user has said which. Use the match_id from the intro requests waiting for them. Accepting shares contact details between the two; passing sends the requester a polite note.",
@@ -131,12 +155,17 @@ pub(crate) fn tools_for_gemini(role: &str) -> Vec<Value> {
 
 /// Runs one of this module's tools; None when the name isn't one of them.
 pub(crate) async fn execute(state: &AppState, user_id: Uuid, role: &str, tool_name: &str, input: &Value) -> Option<String> {
+    if let Some(no) = too_long(input) {
+        return Some(no);
+    }
     Some(match tool_name {
         "update_startup_profile" if role == "STARTUP" => update_startup_profile(state, user_id, input).await,
         "update_pitch" if role == "STARTUP" => update_pitch(state, user_id, input).await,
         "update_investor_profile" if role == "INVESTOR" => update_investor_profile(state, user_id, input).await,
+        "update_connector_profile" if role == "INTERMEDIARY" => update_connector_profile(state, user_id, input).await,
+        "hide_match" => hide_match(state, user_id, input).await,
         "answer_intro_request" => answer_intro_request(state, user_id, input).await,
-        "update_startup_profile" | "update_pitch" | "update_investor_profile" => {
+        "update_startup_profile" | "update_pitch" | "update_investor_profile" | "update_connector_profile" => {
             "That's not available for this account's role.".to_string()
         }
         _ => return None,
@@ -145,6 +174,12 @@ pub(crate) async fn execute(state: &AppState, user_id: Uuid, role: &str, tool_na
 
 fn text(input: &Value, field: &str) -> Option<String> {
     input[field].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// A reason not to save, for values no form would take either.
+fn too_long(input: &Value) -> Option<String> {
+    let long = input.as_object()?.iter().find(|(_, v)| v.to_string().chars().count() > crate::input::LONG)?;
+    Some(format!("Not saved: {} is too long ({} characters at most).", long.0, crate::input::LONG))
 }
 
 fn saved(fields: &[&str]) -> String {
@@ -380,6 +415,21 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
         return saved(&given);
     }
 
+    // A new end of the range is checked against the saved other end.
+    let (old_min, old_max): (Option<i64>, Option<i64>) =
+        sqlx::query_as("SELECT ticket_size_min, ticket_size_max FROM investor_profiles WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    if min.is_some() || max.is_some() {
+        if let Err((_, e)) = crate::input::cheque(min.or(old_min), max.or(old_max)) {
+            return format!("Not saved: {e}");
+        }
+    }
+
     let result = sqlx::query(
         r#"INSERT INTO investor_profiles (user_id, firm_name, bio, investment_thesis, sectors, stages,
                                           ticket_size_min, ticket_size_max, country, website)
@@ -413,6 +463,92 @@ async fn update_investor_profile(state: &AppState, user_id: Uuid, input: &Value)
         Err(e) => {
             tracing::error!("update_investor_profile failed: {e}");
             "Not saved: database error.".to_string()
+        }
+    }
+}
+
+async fn update_connector_profile(state: &AppState, user_id: Uuid, input: &Value) -> String {
+    let country = match text(input, "country") {
+        None => None,
+        Some(c) => match crate::countries::resolve(&c) {
+            Some((code, _)) => Some(code.to_string()),
+            None => return format!("Not saved: '{c}' isn't a country I know. Use its name or 2-letter code."),
+        },
+    };
+    let website = crate::domains::web_address(text(input, "website").as_deref());
+    let values = [("organisation", text(input, "organisation")), ("bio", text(input, "bio")), ("speciality", text(input, "speciality")), ("country", country), ("website", website)];
+    let given: Vec<&str> = values.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| *k).collect();
+    if given.is_empty() {
+        return saved(&given);
+    }
+    let mut q = sqlx::query(
+        r#"INSERT INTO connector_profiles (user_id, organisation, bio, speciality, country, website) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (user_id) DO UPDATE SET
+               organisation = COALESCE(EXCLUDED.organisation, connector_profiles.organisation),
+               bio = COALESCE(EXCLUDED.bio, connector_profiles.bio),
+               speciality = COALESCE(EXCLUDED.speciality, connector_profiles.speciality),
+               country = COALESCE(EXCLUDED.country, connector_profiles.country),
+               website = COALESCE(EXCLUDED.website, connector_profiles.website),
+               updated_at = now()"#,
+    )
+    .bind(user_id);
+    for (_, v) in &values {
+        q = q.bind(v);
+    }
+    match q.execute(&state.db).await {
+        Ok(_) => saved(&given),
+        Err(e) => {
+            tracing::error!("update_connector_profile failed: {e}");
+            "Not saved: database error.".to_string()
+        }
+    }
+}
+
+/// "Never show me X" and its undo: the same mark as "Not for me" on the match page.
+async fn hide_match(state: &AppState, user_id: Uuid, input: &Value) -> String {
+    let Some(key) = text(input, "match") else {
+        return "Not done: say which match (its Match ID or name).".to_string();
+    };
+    if input["show_again"].as_bool() == Some(true) {
+        let back: Result<Option<String>, _> = sqlx::query_scalar(
+            r#"UPDATE kevin_matches SET owner_passed_at = NULL
+                WHERE id = (SELECT km.id FROM kevin_matches km
+                              LEFT JOIN profiles p ON p.user_id = km.matched_user_id
+                              LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
+                             WHERE km.for_user_id = $1 AND km.owner_passed_at IS NOT NULL
+                               AND (km.id::text = LOWER($2) OR LOWER(TRIM($2)) IN (LOWER(TRIM(km.display_name)), LOWER(TRIM(p.company_name)), LOWER(TRIM(ip.firm_name))))
+                             ORDER BY km.owner_passed_at DESC LIMIT 1)
+            RETURNING id::text"#,
+        )
+        .bind(user_id)
+        .bind(&key)
+        .fetch_optional(&state.db)
+        .await;
+        return match back {
+            Ok(Some(_)) => format!("Done: {key} is back in the user's matches."),
+            Ok(None) => format!("Not done: no hidden match called \"{key}\"."),
+            Err(e) => {
+                tracing::error!("hide_match undo failed: {e}");
+                "Not done: database error.".to_string()
+            }
+        };
+    }
+    let Ok(matches) = super::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await else {
+        return "Not done: couldn't load the user's matches. Try again in a moment.".to_string();
+    };
+    let Some(m) = super::kevin::find_match(state, user_id, &matches, &key).await else {
+        return format!("Not done: \"{key}\" isn't one of the user's matches, so there is nothing to hide.");
+    };
+    let name = m.company_name.clone().or(m.firm_name.clone()).unwrap_or_else(|| "this match".into());
+    if m.intro_requested_at.is_some() {
+        return format!("Not done: an intro to {name} was already asked for, so they stay in the list. The request can't be taken back.");
+    }
+    match sqlx::query("UPDATE kevin_matches SET owner_passed_at = NOW() WHERE id = $1 AND for_user_id = $2").bind(m.id).bind(user_id).execute(&state.db).await {
+        Ok(r) if r.rows_affected() == 1 => format!("Done: {name} is off the user's list and won't be suggested again. They can ask for it back any time."),
+        Ok(_) => "Not done: that match is gone.".to_string(),
+        Err(e) => {
+            tracing::error!("hide_match failed: {e}");
+            "Not done: database error.".to_string()
         }
     }
 }

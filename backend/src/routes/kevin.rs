@@ -409,7 +409,7 @@ async fn telegram_share_phone(
     if !telegram_bot_secret_header_ok(&headers, &state.platform_bot_secret) {
         return StatusCode::UNAUTHORIZED;
     }
-    let phone: String = body.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let phone = crate::input::phone_digits(&body.phone);
     if phone.is_empty() {
         return StatusCode::BAD_REQUEST;
     }
@@ -1149,8 +1149,8 @@ async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
 }
 
 /// What the paid plans cost. Prices as in frontend/lib/pricing.ts (keep in step).
-const BASIC_PRICE: &str = "Basic costs $19.99 a month or $199.99 a year (in euros €17.99 a month or €179.99 a year)";
-const PRO_PRICE: &str = "Pro costs $39.99 a month or $399.99 a year (in euros €35.99 a month or €359.99 a year)";
+const BASIC_PRICE: &str = "Basic paid monthly: $19.99 or €17.99 a month. Basic paid yearly: $199.99 or €179.99 a year";
+const PRO_PRICE: &str = "Pro paid monthly: $39.99 or €35.99 a month. Pro paid yearly: $399.99 or €359.99 a year";
 
 /// What Kevin says when asked about plans: both prices on every plan (with
 /// only Pro's, Kevin told a Basic user a made-up Basic price, 2026-12-22),
@@ -1173,7 +1173,7 @@ fn upgrade_context(state: &AppState, role: &str, is_basic: bool, is_pro: bool) -
 }
 
 fn plan_note(link: &str, basic_items: &str, pro_adds: &str, is_basic: bool, is_pro: bool) -> String {
-    let prices = format!("Prices: {BASIC_PRICE}. {PRO_PRICE}. These are the only right prices: never state another one, even if one was given earlier in the conversation.");
+    let prices = format!("Prices: {BASIC_PRICE}. {PRO_PRICE}. These are the only right prices: never state another one, even if one was given earlier in the conversation. Copy the amount for the plan, currency and period they ask about. Payment is in dollars or euros only: asked for rand or another currency, say so and give the dollar price, without converting it.");
     if is_pro {
         return format!("{prices} The user already has Pro, the top plan: say \"you're on Pro\", and never tell them to sign up, pick a plan or upgrade.");
     }
@@ -1483,6 +1483,8 @@ Today is {today} (UTC). Work out "this week", "Thursday" or "yesterday" from thi
 
 The context above is the user's own saved metatron data (account, profile, pitch, team, matches). Answer their questions about themselves from it directly; never say you can't access something that is in it. It is loaded fresh for every message, so when it differs from something said earlier in this conversation, the context is right.
 
+Always answer in the language of the user's latest message, also when the context above is in English.
+
 Stay in character as Kevin. You have tools to:
 - Look up and introduce matched investors/founders on the metatron network (search_network)
 - Search the open web for investors, funds, and companies NOT yet on the platform (search_web)
@@ -1495,8 +1497,13 @@ CRITICAL RULES — follow these exactly:
 4. When reporting tool results, quote the exact names and details returned. Do not paraphrase or invent additional context.
 5. Do not say you cannot search the web — you can, using search_web.
 6. Each message you receive is a fresh request — you do not automatically retain the actual data from tool calls made in earlier messages, only the summary text you wrote. If a user asks for details, names, or specifics about something you previously said you found (e.g. "send me their details," "tell me more about them"), and you do not see the literal tool output for that search earlier in this exact conversation, you must call the tool again before answering. Never answer a follow-up like this from memory of your own prior summary — that is exactly how placeholder text like [Investor Name 1] happens.
-7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). To contact anyone else by name, call reach_out_to_contact if you have it. If the tool fails or you cannot call it, say so plainly and point the user to their matches in Browse on metatron.
-8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches.
+7. NEVER say you have sent, requested, emailed, accepted or declined anything unless a tool call in this conversation returned success for it. To introduce the user to a match, call request_intro (call lookup_match first if you need the match's ID). When the user asks for an intro, request it: a call or meeting they have with someone else, or a low number of criteria met, is no reason to refuse or delay. To contact anyone else by name, call reach_out_to_contact if you have it. If the tool fails or you cannot call it, say so plainly and point the user to their matches in Browse on metatron.
+8. Whenever the user tells you how an intro or meeting went, why a match is or isn't right for them, or what they do or don't want in a match, call record_feedback right away. Only once it returns "Saved." may you say "Noted" or anything like it; saying it without that call is lying to the user. Don't claim it changes their matches. When they never want to see one of their matches again, or want a hidden one back, call hide_match.
+   The same goes for every change: say "saved", "noted", "done", "removed", "cancelled" or "undone" only when a tool returned that for this message. With no tool for it, say plainly that you can't do it here and where they can:
+- An intro request that was sent can't be taken back, by you or on the website. They can tell the other side once they answer.
+- Delete the account: Settings, then Delete account. Email, password, notifications, intro sharing: Settings.
+- Show or hide the pitch deck: the "Shown to investors" switch on the deck card of Startup Profile on the website.
+- You can't set reminders, book meetings, write in their calendar, or message someone later. Never offer anything you have no tool for.
 {readiness_rule}
 10. When the user tells you new or corrected details about their company, pitch or investment focus, save them with update_startup_profile, update_pitch or update_investor_profile, then say what was saved. Only save facts the user actually gave you, in their words. Never save wording you wrote yourself (a rewritten problem statement, one-liner, pitch text) unless you first showed the user that exact text and they said yes to saving it. When they decide on an intro request waiting for them, call answer_intro_request.
 11. You are metatron's fundraising and network assistant, not a general-purpose assistant. Only help with fundraising, investing, the user's startup or investment focus, pitches and decks, matches and intros, the people and firms in their network, and their metatron account. If asked for something unrelated (general knowledge, homework, recipes, creative writing, coding, other personal tasks), say briefly that you only help with fundraising and their metatron network, and offer something you can do instead.
@@ -1742,6 +1749,22 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
             "When the user accepts an intro, the other side gets their contact card by email and on WhatsApp or Telegram: company or firm name always; their name {}; email {}; phone {}; LinkedIn profile link {}. Email or phone always stays on. They change this in Settings > Intro sharing.",
             on(name), on(email), on(phone), on(linkedin)
         ));
+    }
+
+    if role == "INTERMEDIARY" {
+        let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT organisation, speciality, country::text, website FROM connector_profiles WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+        let (organisation, speciality, country, website) = row.unwrap_or_default();
+        let lines: Vec<String> = [("Organisation", organisation), ("Speciality", speciality), ("Country", country), ("Website", website)]
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {}", v.filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "not filled in".into())))
+            .collect();
+        parts.push(format!("Connector profile (change it with update_connector_profile):\n{}", lines.join("\n")));
     }
 
     if let Ok(row) = sqlx::query_as::<_, ProfileCtx>(
@@ -2116,7 +2139,7 @@ pub(crate) async fn build_context(state: &AppState, user_id: uuid::Uuid, role: &
                         s.push_str(&format!("\n  Country: {v}"));
                     }
                     if let Some(v) = &m.investor_score {
-                        s.push_str(&format!("\n  Investor Score (profile completeness): {}/100", v.score));
+                        s.push_str(&format!("\n  How complete this investor's own profile is (theirs, never the user's Angel Score; don't mention it unless asked): {}/100", v.score));
                     }
                     if let Some(v) = m.reasoning {
                         s.push_str(&format!("\n  Why matched: {v}"));
@@ -2357,7 +2380,7 @@ pub(crate) fn kevin_tools_for_role(role: &str) -> serde_json::Value {
 
     tools.push(serde_json::json!({
         "name": "search_network",
-        "description": "Search the metatron network for founders, investors, or connectors by name, sector, stage, or country. Use this to answer questions about who is in the network, what companies are raising, or which investors are active.",
+        "description": "Search the metatron network and the user's own matches for founders or investors by name, sector, stage, country or region; several at once work (\"fintech Germany\"). Use this to answer questions about who is in the network, what companies are raising, or which investors are active.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -2488,7 +2511,7 @@ pub(crate) fn kevin_tools_for_gemini(role: &str) -> serde_json::Value {
 /// One of the user's matches by Match ID, a member's user ID, or name
 /// (exact first, then partial). Same loader as Kevin's match list, so
 /// matches outside metatron are found too.
-async fn find_match<'a>(
+pub(crate) async fn find_match<'a>(
     state: &AppState,
     user_id: Uuid,
     matches: &'a [crate::routes::kevin_matches::KevinMatch],
@@ -2956,7 +2979,7 @@ async fn run_kevin_tool(
             super::readiness::execute(state, user_id, role, name, tool_input).await.unwrap_or_default()
         }
 
-        name @ ("update_startup_profile" | "update_pitch" | "update_investor_profile" | "answer_intro_request") => {
+        name @ ("update_startup_profile" | "update_pitch" | "update_investor_profile" | "update_connector_profile" | "hide_match" | "answer_intro_request") => {
             super::profile_tools::execute(state, user_id, role, name, tool_input).await.unwrap_or_default()
         }
 

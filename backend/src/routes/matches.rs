@@ -158,7 +158,7 @@ async fn get_startup_matches(
             SELECT u.id
             FROM users u
             JOIN investor_profiles ip ON ip.user_id = u.id
-            WHERE u.role = 'INVESTOR'
+            WHERE u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)
               AND u.id NOT IN (
                 SELECT investor_user_id FROM investor_matches
                 WHERE startup_user_id = $1

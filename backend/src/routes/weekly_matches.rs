@@ -78,7 +78,7 @@ async fn eligible_for_weekly_matches(
         FROM users u
         JOIN email_preferences ep ON ep.user_id = u.id
         LEFT JOIN profiles p ON p.user_id = u.id
-        WHERE u.role = 'STARTUP'
+        WHERE u.role = 'STARTUP' AND NOT COALESCE(u.is_suspended, false)
           AND ep.weekly_matches = TRUE
           AND ep.unsubscribed_all = FALSE
           AND EXISTS (SELECT 1 FROM pitches pt WHERE pt.created_by = u.id)
@@ -132,7 +132,7 @@ async fn eligible_for_weekly_matches_investors(
         FROM users u
         JOIN email_preferences ep ON ep.user_id = u.id
         JOIN investor_profiles ip ON ip.user_id = u.id
-        WHERE u.role = 'INVESTOR'
+        WHERE u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)
           AND ep.weekly_matches = TRUE
           AND ep.unsubscribed_all = FALSE
           AND NOT EXISTS (
@@ -174,7 +174,7 @@ async fn eligible_for_monthly_summary(
         FROM users u
         JOIN email_preferences ep ON ep.user_id = u.id
         LEFT JOIN profiles p ON p.user_id = u.id
-        WHERE u.role = 'STARTUP'
+        WHERE u.role = 'STARTUP' AND NOT COALESCE(u.is_suspended, false)
           AND ep.weekly_matches = TRUE
           AND ep.unsubscribed_all = FALSE
           AND NOT EXISTS (
@@ -222,7 +222,7 @@ async fn eligible_for_monthly_summary_investors(
         FROM users u
         JOIN email_preferences ep ON ep.user_id = u.id
         LEFT JOIN investor_profiles ip ON ip.user_id = u.id
-        WHERE u.role = 'INVESTOR'
+        WHERE u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)
           AND ep.weekly_matches = TRUE
           AND ep.unsubscribed_all = FALSE
           AND NOT EXISTS (
@@ -575,7 +575,7 @@ async fn weekly_matches_for_investor(
     verify_cron(&state, &headers)?;
 
     let user_row = sqlx::query_as::<_, (bool, bool)>(
-        "SELECT u.is_basic, COALESCE(u.is_pro, false) FROM users u WHERE u.id = $1 AND u.role = 'INVESTOR'",
+        "SELECT u.is_basic, COALESCE(u.is_pro, false) FROM users u WHERE u.id = $1 AND u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)",
     )
     .bind(user_id)
     .fetch_optional(&state.db)

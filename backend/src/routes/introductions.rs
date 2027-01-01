@@ -43,7 +43,7 @@ async fn create_introduction(
         r#"
         SELECT EXISTS(
           SELECT 1 FROM users u
-          WHERE u.id = $1 AND u.role = 'INVESTOR'
+          WHERE u.id = $1 AND u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)
         )
         "#,
     )

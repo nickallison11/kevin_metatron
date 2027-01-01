@@ -68,6 +68,7 @@ pub fn build_app(_settings: &Settings, state: Arc<AppState>) -> Router {
         .nest("/ratings", routes::ratings::router())
         .nest("/reviewer-accounts", routes::reviewer_accounts::router())
         .nest("/deck-views", routes::deck_views::router())
+        .layer(axum::middleware::from_fn(crate::input::strip_nul))
         .layer(cors)
         .layer(axum::middleware::from_fn_with_state(state.clone(), security_headers))
         .layer(DefaultBodyLimit::max(55 * 1024 * 1024))

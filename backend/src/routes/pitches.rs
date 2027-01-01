@@ -14,7 +14,6 @@ use serde_json::Value as JsonValue;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::auth::Claims;
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -162,9 +161,28 @@ async fn create_pitch(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Json(body): Json<CreatePitchRequest>,
 ) -> Result<Json<PitchResponse>, (axum::http::StatusCode, String)> {
-    let claims = decode_claims(&state, bearer.token())?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| (axum::http::StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+    let user_id = crate::identity::require_user(&state, bearer.token()).await?.id;
+    if body.title.trim().is_empty() {
+        return Err((axum::http::StatusCode::BAD_REQUEST, "Give your pitch a title.".to_string()));
+    }
+    crate::input::texts(&[
+        ("Title", Some(&body.title), crate::input::NAME),
+        ("Overview", body.description.as_deref(), crate::input::LONG),
+        ("Problem", body.problem.as_deref(), crate::input::LONG),
+        ("Solution", body.solution.as_deref(), crate::input::LONG),
+        ("Market size", body.market_size.as_deref(), crate::input::LONG),
+        ("Business model", body.business_model.as_deref(), crate::input::LONG),
+        ("Traction", body.traction.as_deref(), crate::input::LONG),
+        ("Funding ask", body.funding_ask.as_deref(), crate::input::LONG),
+        ("Use of funds", body.use_of_funds.as_deref(), crate::input::LONG),
+        ("Why now", body.why_now.as_deref(), crate::input::LONG),
+        ("Progress", body.progress.as_deref(), crate::input::LONG),
+        ("Competitors", body.competitors.as_deref(), crate::input::LONG),
+        ("Team background", body.team_background.as_deref(), crate::input::LONG),
+        ("Country", body.incorporation_country.as_deref(), crate::input::NAME),
+        ("Team", body.team_members.as_ref().map(|t| t.to_string()).as_deref(), 50_000),
+    ])?;
+    crate::input::team_size(body.team_size)?;
 
     let org_id = ensure_user_org(&state.db, user_id)
         .await
@@ -230,9 +248,7 @@ async fn list_pitches(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Vec<PitchResponse>>, (axum::http::StatusCode, String)> {
-    let claims = decode_claims(&state, bearer.token())?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| (axum::http::StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+    let user_id = crate::identity::require_user(&state, bearer.token()).await?.id;
 
     let org_id = ensure_user_org(&state.db, user_id)
         .await
@@ -285,9 +301,28 @@ async fn update_pitch(
     Path(pitch_id): Path<Uuid>,
     Json(body): Json<UpdatePitchRequest>,
 ) -> Result<Json<PitchResponse>, (axum::http::StatusCode, String)> {
-    let claims = decode_claims(&state, bearer.token())?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| (axum::http::StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+    let user_id = crate::identity::require_user(&state, bearer.token()).await?.id;
+    if body.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return Err((axum::http::StatusCode::BAD_REQUEST, "Give your pitch a title.".to_string()));
+    }
+    crate::input::texts(&[
+        ("Title", body.title.as_deref(), crate::input::NAME),
+        ("Overview", body.description.as_deref(), crate::input::LONG),
+        ("Problem", body.problem.as_deref(), crate::input::LONG),
+        ("Solution", body.solution.as_deref(), crate::input::LONG),
+        ("Market size", body.market_size.as_deref(), crate::input::LONG),
+        ("Business model", body.business_model.as_deref(), crate::input::LONG),
+        ("Traction", body.traction.as_deref(), crate::input::LONG),
+        ("Funding ask", body.funding_ask.as_deref(), crate::input::LONG),
+        ("Use of funds", body.use_of_funds.as_deref(), crate::input::LONG),
+        ("Why now", body.why_now.as_deref(), crate::input::LONG),
+        ("Progress", body.progress.as_deref(), crate::input::LONG),
+        ("Competitors", body.competitors.as_deref(), crate::input::LONG),
+        ("Team background", body.team_background.as_deref(), crate::input::LONG),
+        ("Country", body.incorporation_country.as_deref(), crate::input::NAME),
+        ("Team", body.team_members.as_ref().map(|t| t.to_string()).as_deref(), 50_000),
+    ])?;
+    crate::input::team_size(body.team_size)?;
 
     let org_id = ensure_user_org(&state.db, user_id)
         .await
@@ -415,24 +450,6 @@ pub async fn pitch_response_for_org_pitch(
     .fetch_one(pool)
     .await?;
     row_to_pitch_response(&row, true)
-}
-
-fn decode_claims(
-    state: &AppState,
-    token: &str,
-) -> Result<Claims, (axum::http::StatusCode, String)> {
-    jsonwebtoken::decode::<Claims>(
-        token,
-        &state.jwt_decoding,
-        &jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256),
-    )
-    .map(|data| data.claims)
-    .map_err(|_| {
-        (
-            axum::http::StatusCode::UNAUTHORIZED,
-            "invalid token".to_string(),
-        )
-    })
 }
 
 pub async fn ensure_user_org(db: &PgPool, user_id: Uuid) -> Result<Uuid, sqlx::Error> {

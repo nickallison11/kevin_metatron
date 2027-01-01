@@ -53,15 +53,6 @@ struct SendDirectBody {
     body: String,
 }
 
-async fn fire_telegram(bot_token: &str, chat_id: i64, text: &str, client: &reqwest::Client) {
-    let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
-    let _ = client
-        .post(&url)
-        .json(&serde_json::json!({ "chat_id": chat_id, "text": text }))
-        .send()
-        .await;
-}
-
 async fn ensure_kevin_conversation(
     db: &sqlx::PgPool,
     user_id: Uuid,
@@ -157,16 +148,12 @@ async fn list_conversations(
 
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT c.id, c.type, c.last_message_at, cp.unread_count, \
-         COALESCE(o.name, ip.firm_name, cnp.organisation, u.email) as other_name, u.id as other_user_id, \
+         CASE WHEN u.id IS NOT NULL THEN public_name(u.id) END as other_name, u.id as other_user_id, \
          lm.body as last_message \
          FROM conversations c \
          JOIN conversation_participants cp ON cp.conversation_id = c.id AND cp.user_id = $1 \
          LEFT JOIN conversation_participants cp2 ON cp2.conversation_id = c.id AND cp2.user_id != $1 \
          LEFT JOIN users u ON u.id = cp2.user_id \
-         LEFT JOIN startup_profiles sp ON sp.user_id = cp2.user_id \
-         LEFT JOIN organizations o ON o.id = sp.organization_id \
-         LEFT JOIN investor_profiles ip ON ip.user_id = cp2.user_id \
-         LEFT JOIN connector_profiles cnp ON cnp.user_id = cp2.user_id \
          LEFT JOIN LATERAL ( \
              SELECT body FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC LIMIT 1 \
          ) lm ON true \
@@ -359,6 +346,7 @@ async fn send_direct_message(
     if text.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "body is empty".into()));
     }
+    crate::input::texts(&[("Your message", Some(&text), crate::input::LONG)])?;
     if user_id == recipient_id {
         return Err((StatusCode::BAD_REQUEST, "cannot message yourself".into()));
     }
@@ -424,31 +412,15 @@ async fn send_direct_message(
     .await
     .ok();
 
-    let sender_name: Option<String> =
-        sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-    let sender_display = sender_name.unwrap_or_else(|| "Someone on metatron".to_string());
-
-    let telegram_id: Option<i64> = sqlx::query_scalar("SELECT telegram_id FROM users WHERE id = $1")
-        .bind(recipient_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-
-    if let (Some(bot_token), Some(tg_id)) = (&state.telegram_bot_token, telegram_id) {
-        let notif = format!(
-            "💬 New message from {} on metatron:\n\n{}\n\nReply at {}",
-            sender_display,
-            text,
-            crate::email::frontend_url().trim_start_matches("https://")
-        );
-        fire_telegram(bot_token, tg_id, &notif, &state.http_client).await;
-    }
+    let sender = crate::identity::public_name(&state.db, user_id).await;
+    let link = state.frontend_url.clone();
+    let alert = format!("💬 New message from {sender} on metatron:\n\n{text}\n\nReply at {link}");
+    // Kevin's own conversation keeps only that a message came: someone else's
+    // words must not read as his.
+    let saved = format!("💬 New message from {sender} on metatron. Reply at {link}");
+    let route = crate::channel::route(&state, recipient_id).await;
+    let t = crate::channel::Template { name: "intro_update", params: vec![sender, link] };
+    crate::channel::alert_on(&state, recipient_id, route, &alert, &saved, Some(t)).await;
 
     Ok(Json(SendResult {
         conversation_id: conv_id.to_string(),

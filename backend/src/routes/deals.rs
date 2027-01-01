@@ -71,7 +71,7 @@ async fn list_startups(
           COALESCE(p.deck_public, TRUE) AS deck_public
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id
-        WHERE u.role = 'STARTUP'
+        WHERE u.role = 'STARTUP' AND NOT COALESCE(u.is_suspended, false)
         ORDER BY p.updated_at DESC NULLS LAST, p.created_at DESC
         "#,
     )
@@ -131,7 +131,7 @@ async fn request_intro(
         SELECT EXISTS(
           SELECT 1 FROM users u
           INNER JOIN profiles p ON p.user_id = u.id
-          WHERE u.id = $1 AND u.role = 'STARTUP'
+          WHERE u.id = $1 AND u.role = 'STARTUP' AND NOT COALESCE(u.is_suspended, false)
         )
         "#,
     )

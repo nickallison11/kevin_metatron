@@ -344,14 +344,14 @@ pub async fn discover(state: &AppState, investor_id: Uuid) {
     }
     let types = rounds(&stages.unwrap_or_default());
     let tiers = place_tiers(state, geographies.unwrap_or_default(), country.as_deref()).await;
-    // Fundable bills per row returned: pages only as big as what's missing.
-    let size = room;
 
     for sector in &sectors {
         if room == 0 {
             break;
         }
         let Some(sector) = code(state, "sector", sector).await else { continue };
+        // Fundable bills per row returned: pages only as big as what's still missing.
+        let size = room;
         let mut saved_any = false;
         'places: for p in &tiers {
             for page in 0..MAX_PAGES {

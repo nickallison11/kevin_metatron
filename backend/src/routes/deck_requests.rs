@@ -110,8 +110,8 @@ pub(crate) async fn request_deck(
     let who = display_name(state, requester).await;
     let note = message.map(|m| format!("\n\nTheir note: {m}")).unwrap_or_default();
     let text = format!(
-        "{who} would like to see the {} deck.{note}\n\nShare it or decline on your profile: {}/startup/profile",
-        company.unwrap_or_else(|| "your".into()),
+        "{who} would like to see {} deck.{note}\n\nShare it or decline on your profile: {}/startup/profile",
+        company.filter(|c| !c.trim().is_empty()).map(|c| format!("the {c}")).unwrap_or_else(|| "your".into()),
         crate::email::frontend_url()
     );
     notify_user(state, startup, "Deck request on metatron", &text).await;
@@ -140,7 +140,7 @@ async fn list_requests(
     let rows: Vec<RequestRow> = sqlx::query_as(
         r#"
         SELECT r.id, r.startup_user_id, r.requester_user_id, r.status, r.message, r.created_at,
-               COALESCE(NULLIF(TRIM(COALESCE(ru.first_name,'') || ' ' || COALESCE(ru.last_name,'')), ''), ru.email) AS name,
+               COALESCE(NULLIF(TRIM(COALESCE(ru.first_name,'') || ' ' || COALESCE(ru.last_name,'')), ''), 'An investor') AS name,
                ip.firm_name AS firm,
                p.company_name
         FROM deck_requests r

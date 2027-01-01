@@ -300,16 +300,69 @@ async fn search_network(state: &AppState, user: &McpUser, args: &Value) -> Strin
     search_network_for(state, user.id, user.is_basic, user.is_pro, args["query"].as_str().unwrap_or(""), kind).await
 }
 
+/// A search as people word it: "fintech startups in Germany". Every word that
+/// matters has to be found, and a country or region is matched as a place.
+struct Search {
+    /// Case-insensitive regexes, one a word.
+    patterns: Vec<String>,
+    words: Vec<String>,
+    /// Lowercase country codes and names, and the region as written.
+    places: Vec<String>,
+}
+
+impl Search {
+    fn new(query: &str) -> Self {
+        const FILLER: &[&str] = &[
+            "a", "an", "and", "are", "any", "based", "companies", "company", "find", "firm", "firms", "for", "founder", "founders", "from", "in",
+            "interested", "invest", "investing", "investor", "investors", "invests", "is", "me", "of", "on", "or", "raising", "show", "stage",
+            "startup", "startups", "that", "the", "to", "vc", "vcs", "who", "with",
+        ];
+        let plain = query.to_lowercase().replace(['-', '\'', '’'], "");
+        let all: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let (mut words, mut places) = (Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < all.len() {
+            let place = (1..=3usize.min(all.len() - i)).rev().find_map(|n| {
+                let text = all[i..i + n].join(" ");
+                crate::countries::codes_of(&text).map(|codes| (n, text, codes))
+            });
+            if let Some((n, text, codes)) = place {
+                places.push(text);
+                places.extend(codes.iter().flat_map(|(code, name)| [code.to_lowercase(), name.to_lowercase()]));
+                i += n;
+                continue;
+            }
+            if !FILLER.contains(&all[i]) {
+                words.push(all[i].to_string());
+            }
+            i += 1;
+        }
+        // A name made of such words ("The Fund for Founders") still has to match.
+        if words.is_empty() && places.is_empty() && all.len() > 1 {
+            words = all.iter().map(|w| w.to_string()).collect();
+        }
+        let patterns = words.iter().map(|w| if w.chars().count() <= 3 { format!("\\m{w}\\M") } else { w.clone() }).collect();
+        Self { patterns, words, places }
+    }
+
+    fn fits(&self, text: &str, country: &str) -> bool {
+        let text = text.to_lowercase().replace(['-', '\'', '’'], "");
+        let whole: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+        self.words.iter().all(|w| if w.chars().count() <= 3 { whole.contains(&w.as_str()) } else { text.contains(w.as_str()) })
+            && (self.places.is_empty() || country.split([',', ';']).any(|c| self.places.contains(&c.trim().to_lowercase())))
+    }
+}
+
 /// Network search with the plan's limits (Free 5 results, basics; Basic 20
 /// with details; Pro 50 with profile links). Kevin's chat uses it too: it
 /// had its own copy with no plan limits until 2026-12-17.
 pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic: bool, is_pro: bool, query: &str, kind: &str) -> String {
-    let query = query.trim().to_lowercase();
+    let query = query.trim();
     if query.chars().count() < 2 {
         return "Give a name, sector, stage or country to search for.".to_string();
     }
+    let want = Search::new(query);
     let (limit, level): (i64, u8) = if is_pro { (50, 2) } else if is_basic { (20, 1) } else { (5, 0) };
-    let like = format!("%{query}%");
     let country_name = |c: Option<String>| {
         c.map(|c| crate::countries::resolve(c.trim()).map(|(_, n)| n.to_string()).unwrap_or(c))
     };
@@ -321,15 +374,18 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
                 r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country::text, a.score
                      FROM profiles p
                      LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
-                    WHERE p.company_name IS NOT NULL AND p.user_id <> $3
-                      AND (p.company_name ILIKE $1 OR p.sector ILIKE $1 OR p.stage ILIKE $1
-                           OR p.country::text ILIKE $1 OR p.one_liner ILIKE $1)
+                     JOIN users u ON u.id = p.user_id
+                    WHERE p.company_name IS NOT NULL AND p.user_id <> $3 AND NOT COALESCE(u.is_suspended, false)
+                      AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w
+                                       WHERE regexp_replace(concat_ws(' ', p.company_name, p.sector, p.stage, p.one_liner), '[-''’]', '', 'g') !~* w)
+                      AND (cardinality($4::text[]) = 0 OR LOWER(TRIM(p.country::text)) = ANY($4))
                     ORDER BY p.updated_at DESC
                     LIMIT $2"#,
             )
-            .bind(&like)
+            .bind(&want.patterns)
             .bind(limit)
             .bind(user_id)
+            .bind(&want.places)
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
@@ -357,14 +413,18 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
                 r#"SELECT firm_name, bio, investment_thesis, sectors, stages, country, ticket_size_min, ticket_size_max, website
                      FROM investor_profiles
                     WHERE firm_name IS NOT NULL AND user_id <> $3
-                      AND (firm_name ILIKE $1 OR bio ILIKE $1 OR country ILIKE $1
-                           OR sectors::text ILIKE $1 OR stages::text ILIKE $1 OR investment_thesis ILIKE $1)
+                      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = user_id AND COALESCE(u.is_suspended, false))
+                      AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w
+                                       WHERE regexp_replace(concat_ws(' ', firm_name, bio, investment_thesis, sectors::text, stages::text), '[-''’]', '', 'g') !~* w)
+                      AND (cardinality($4::text[]) = 0 OR LOWER(TRIM(country)) = ANY($4)
+                           OR EXISTS (SELECT 1 FROM unnest(geographies) g WHERE LOWER(TRIM(g)) = ANY($4)))
                     ORDER BY updated_at DESC
                     LIMIT $2"#,
             )
-            .bind(&like)
+            .bind(&want.patterns)
             .bind(limit)
             .bind(user_id)
+            .bind(&want.places)
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
@@ -403,8 +463,23 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
         }
     }
 
+    // The user's own matches outside metatron have no profile above.
+    let own = crate::routes::kevin_matches::fetch_kevin_matches_for_user(state, user_id, None).await.unwrap_or_default();
+    for m in own.iter().filter(|m| m.matched_user_id.is_none()) {
+        let (founder, Some(name)) = (m.company_name.is_some(), m.company_name.as_ref().or(m.firm_name.as_ref())) else { continue };
+        if kind == if founder { "investors" } else { "founders" } {
+            continue;
+        }
+        let about = [Some(name), m.sector.as_ref(), m.stage.as_ref(), m.one_liner.as_ref()].into_iter().flatten().cloned().collect::<Vec<_>>().join(" ");
+        if !want.fits(&about, m.country.as_deref().unwrap_or("")) {
+            continue;
+        }
+        let meta: Vec<String> = [m.stage.clone(), m.sector.clone(), country_name(m.country.clone())].into_iter().flatten().filter(|v| !v.trim().is_empty()).collect();
+        lines.push(format!("[{} outside metatron, one of the user's matches] {name} ({})", if founder { "Founder" } else { "Investor" }, meta.join("; ")));
+    }
+
     if lines.is_empty() {
-        return format!("Nobody on metatron matches '{query}'.");
+        return format!("Nobody on metatron and none of the user's matches fit '{query}'.");
     }
     lines.truncate(limit as usize);
     let mut out = lines.join("\n");
@@ -419,4 +494,24 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
         out.push_str("\n\nBasic plan: up to 20 results. Pro shows full profiles and up to 50.");
     }
     out
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::Search;
+
+    #[test]
+    fn reads_a_search_as_people_word_it() {
+        let s = Search::new("FinTech startups in Germany");
+        assert_eq!(s.words, ["fintech"]);
+        assert!(s.places.contains(&"de".to_string()) && s.places.contains(&"germany".to_string()));
+        assert!(s.fits("QA Ledger FinTech, AI", "DE") && s.fits("QA Ledger fintech", "Germany"));
+        assert!(!s.fits("QA Ledger FinTech", "FR") && !s.fits("QA Ledger Health", "DE"));
+        let s = Search::new("pre-seed AI founders in East Africa");
+        assert_eq!(s.words, ["preseed", "ai"]);
+        assert!(s.fits("Acme AI Pre-Seed", "KE") && !s.fits("Acme retail pre-seed", "KE"));
+        assert!(Search::new("SemperVirens").fits("SemperVirensVC", ""));
+        assert_eq!(Search::new("The Fund for Founders").words, ["fund"]);
+        assert_eq!(Search::new("for founders").words, ["for", "founders"]);
+    }
 }

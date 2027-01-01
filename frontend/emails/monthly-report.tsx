@@ -47,8 +47,9 @@ export interface MonthlyReportProps {
 
 /** The one-line summary used for the inbox preview. */
 export function monthlyReportPreview(audience: MonthlyReportProps["audience"], s: MonthStats): string {
-  const views = audience === "founder" ? "deck views" : "decks viewed";
-  return `${s.new_matches} new matches · ${s.intros} intros · ${s.deck_views} ${views}`;
+  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const views = audience === "founder" ? n(s.deck_views, "deck view", "deck views") : n(s.deck_views, "deck viewed", "decks viewed");
+  return `${n(s.new_matches, "new match", "new matches")} · ${n(s.intros, "intro", "intros")} · ${views}`;
 }
 
 export default function MonthlyReport({

@@ -512,6 +512,7 @@ async fn delete_user(
         )
     };
     let mut tx = state.db.begin().await.map_err(db_error)?;
+    crate::routes::auth::clear_before_delete(&mut tx, id).await.map_err(db_error)?;
     let r = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)

@@ -384,7 +384,7 @@ async fn claim(
     if user.role != want {
         return Err((
             StatusCode::CONFLICT,
-            format!("This profile belongs to a {} account.", if want == "STARTUP" { "founder" } else { "investor" }),
+            format!("This profile belongs to {} account.", if want == "STARTUP" { "a founder" } else { "an investor" }),
         ));
     }
 

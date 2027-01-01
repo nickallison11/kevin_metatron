@@ -230,12 +230,16 @@ pub async fn send_kevin_warm_email_for_intro_accept(
     if let Some((f_email, f_tg, f_wa, company_name, deck_url, f_first, f_last, f_shared_phone, f_share_phone, f_linkedin, f_share_name, f_share_email)) = founder {
         let f_linkedin = linkedin_link(f_linkedin.as_deref());
         let (f_first, f_last) = if f_share_name { (f_first, f_last) } else { (None, None) };
-        let company = company_name.unwrap_or_else(|| "your company".to_string());
-        let founder_full_name = match (f_first.as_deref(), f_last.as_deref()) {
-            (Some(first), Some(last)) if !first.is_empty() && !last.is_empty() => format!("{first} {last}"),
-            (Some(first), _) if !first.is_empty() => first.to_string(),
-            _ => company.clone(),
+        let company_name = company_name.filter(|c| !c.trim().is_empty());
+        let person = match (f_first.as_deref(), f_last.as_deref()) {
+            (Some(first), Some(last)) if !first.is_empty() && !last.is_empty() => Some(format!("{first} {last}")),
+            (Some(first), _) if !first.is_empty() => Some(first.to_string()),
+            _ => None,
         };
+        // "your company" reads right only in the founder's own message.
+        let company = company_name.clone().unwrap_or_else(|| "your company".to_string());
+        let theirs = company_name.or(person.clone()).unwrap_or_else(|| "a founder on metatron".to_string());
+        let founder_full_name = person.unwrap_or_else(|| theirs.clone());
 
         let f_subject = format!("You're connected with {}", investor_name);
         let f_html = email::intro_accepted_founder_html(&investor_name, &company, inv_shown_email.as_deref(), inv_person.as_deref(), inv_linkedin.as_deref(), inv_card_phone.as_deref());
@@ -286,12 +290,12 @@ pub async fn send_kevin_warm_email_for_intro_accept(
             .as_deref()
             .map(|u| format!("\nDeck: {}", u))
             .unwrap_or_default();
-        let inv_subject = format!("You're connected with {}", company);
+        let inv_subject = format!("You're connected with {}", theirs);
         let card_phone: Option<String> = f_wa.clone().or(f_shared_phone).filter(|_| f_share_phone);
         let f_shown_email: Option<String> = Some(f_email.clone()).filter(|_| f_share_email || card_phone.is_none());
         let inv_html = email::intro_accepted_investor_html(
             &investor_name,
-            &company,
+            &theirs,
             f_shown_email.as_deref(),
             Some(founder_full_name.as_str()),
             f_linkedin.as_deref(),
@@ -301,7 +305,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         let email_line = f_shown_email.as_deref().map(|e| format!("\n\nFounder email: {e}")).unwrap_or_default();
         let inv_msg = format!(
             "✅ You're now connected with {}!{}{}\n\nGood luck!",
-            company, email_line, deck_msg
+            theirs, email_line, deck_msg
         );
         // The founder's contact details go to the investor by email (.vcf attachment)
         // always, plus on the investor's one messaging channel. When founder and
@@ -314,13 +318,13 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         let founder_on_whatsapp = f_wa.is_some();
         let founder_on_telegram = !founder_on_whatsapp && f_tg.is_some();
         let card_last = f_last.as_deref().filter(|l| !l.is_empty() && f_first.as_deref().is_some_and(|f| !f.is_empty()));
-        let vcard = founder_vcard(&founder_full_name, f_first.as_deref(), card_last, &company, card_phone.as_deref(), f_shown_email.as_deref(), f_linkedin.as_deref());
+        let vcard = founder_vcard(&founder_full_name, f_first.as_deref(), card_last, &theirs, card_phone.as_deref(), f_shown_email.as_deref(), f_linkedin.as_deref());
 
         let mut contact_text = String::from("\n\nFounder contact:");
-        if founder_full_name != company {
+        if founder_full_name != theirs {
             contact_text.push_str(&format!("\n👤 {founder_full_name}"));
         }
-        contact_text.push_str(&format!("\n🏢 {company}"));
+        contact_text.push_str(&format!("\n🏢 {theirs}"));
         if let Some(e) = f_shown_email.as_deref() {
             contact_text.push_str(&format!("\n✉️ {e}"));
         }
@@ -356,7 +360,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
         };
         let text = if native_card { &inv_msg } else { &inv_msg_with_contact };
         let link = format!("{}/investor/startups?mine=1", state.frontend_url);
-        let t = crate::channel::Template { name: "intro_update", params: vec![company.clone(), link] };
+        let t = crate::channel::Template { name: "intro_update", params: vec![theirs.clone(), link] };
         let sent = crate::channel::alert_on(state, investor_user_id, route.clone(), text, &inv_msg_with_contact, Some(t)).await;
 
         if let (Some(crate::channel::Route::Telegram(tg)), Some(bot), false) =
@@ -401,7 +405,7 @@ pub async fn send_kevin_warm_email_for_intro_accept(
                     "formatted_name": founder_full_name.clone(),
                     "first_name": f_first.as_deref().filter(|f| !f.is_empty()).unwrap_or(&founder_full_name)
                 },
-                "org": { "company": company }
+                "org": { "company": theirs }
             });
             if let Some(e) = f_shown_email.as_deref() {
                 contact["emails"] = serde_json::json!([{ "email": e, "type": "WORK" }]);
@@ -524,7 +528,8 @@ pub struct ConnectionOut {
 pub struct ConnectListItem {
     pub id: Uuid,
     pub other_user_id: Uuid,
-    pub other_email: String,
+    /// Once connected, and only if they share it.
+    pub other_email: Option<String>,
     pub other_role: String,
     pub firm_name: Option<String>,
     pub company_name: Option<String>,
@@ -565,7 +570,7 @@ struct ConnectSideRow {
     accepted_at: Option<DateTime<Utc>>,
     declined_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
-    other_email: String,
+    other_email: Option<String>,
     other_role: String,
     firm_name: Option<String>,
     company_name: Option<String>,
@@ -668,7 +673,7 @@ async fn load_connect_side(
             SELECT
                 c.id, c.from_user_id, c.to_user_id, c.status,
                 c.requested_at, c.accepted_at, c.declined_at, c.created_at,
-                u.email AS other_email, u.role::text AS other_role,
+                CASE WHEN c.accepted_at IS NOT NULL AND COALESCE(u.share_email_on_intro, true) THEN u.email END AS other_email, u.role::text AS other_role,
                 ip.firm_name, p.company_name
             FROM connections c
             INNER JOIN users u ON u.id = c.from_user_id
@@ -687,7 +692,7 @@ async fn load_connect_side(
             SELECT
                 c.id, c.from_user_id, c.to_user_id, c.status,
                 c.requested_at, c.accepted_at, c.declined_at, c.created_at,
-                u.email AS other_email, u.role::text AS other_role,
+                CASE WHEN c.accepted_at IS NOT NULL AND COALESCE(u.share_email_on_intro, true) THEN u.email END AS other_email, u.role::text AS other_role,
                 ip.firm_name, p.company_name
             FROM connections c
             INNER JOIN users u ON u.id = c.to_user_id

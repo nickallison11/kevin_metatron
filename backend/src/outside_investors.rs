@@ -129,13 +129,14 @@ pub async fn discover(state: &AppState, founder_id: Uuid) {
     let types = founder_rounds(stage.as_deref());
     let country = country.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let tiers = place_tiers(state, vec![], country.as_deref()).await;
-    let size = room;
 
     for sector in &sectors {
         if room == 0 {
             break;
         }
         let Some(sector) = code(state, "sector", sector).await else { continue };
+        // Fundable bills per row returned: pages only as big as what's still missing.
+        let size = room;
         let mut saved_any = false;
         'places: for p in &tiers {
             for page in 0..MAX_PAGES {

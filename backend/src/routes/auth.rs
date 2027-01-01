@@ -481,7 +481,7 @@ async fn check_signup_details(
     role: &str,
     except_user: Option<Uuid>,
 ) -> Result<(String, String, String), (StatusCode, String)> {
-    let phone: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let phone = crate::input::phone_digits(phone);
     if !(8..=15).contains(&phone.len()) {
         return Err((StatusCode::BAD_REQUEST, "Enter a valid mobile number.".to_string()));
     }
@@ -971,8 +971,10 @@ async fn reset_password(
             )
         })?;
 
-    sqlx::query("UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1")
+    // Older links in the mailbox stop working too.
+    sqlx::query("UPDATE password_reset_tokens SET used_at = NOW() WHERE (id = $1 OR user_id = $2) AND used_at IS NULL")
         .bind(token_id)
+        .bind(user_id)
         .execute(&mut *tx)
         .await
         .map_err(|_| {
@@ -2586,6 +2588,51 @@ struct ExportPayload {
     memories: Vec<MemoryExport>,
     oauth_accounts: Vec<OauthAccountExport>,
     introductions: Vec<IntroductionExport>,
+    #[serde(flatten)]
+    rest: serde_json::Value,
+}
+
+/// What the database doesn't clear by itself when an account goes: their own
+/// messages, and conversations left empty. Their invoices stay (tax law),
+/// with the address they were sent to.
+pub(crate) async fn clear_before_delete(db: &mut sqlx::PgConnection, user_id: Uuid) -> Result<(), sqlx::Error> {
+    for sql in [
+        "UPDATE subscription_invoices SET deleted_account_email = (SELECT email FROM users WHERE id = $1) WHERE user_id = $1",
+        "DELETE FROM messages WHERE sender_id = $1",
+        "DELETE FROM conversations c USING conversation_participants cp
+          WHERE cp.conversation_id = c.id AND cp.user_id = $1
+            AND (c.type = 'kevin' OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id))",
+    ] {
+        sqlx::query(sql).bind(user_id).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
+/// The rest of what is stored about them, straight from the tables.
+async fn export_rest(db: &sqlx::PgPool, user_id: Uuid) -> Result<serde_json::Value, sqlx::Error> {
+    const PARTS: &[(&str, &str)] = &[
+        ("investor_profile", "SELECT * FROM investor_profiles WHERE user_id = $1"),
+        ("connector_profile", "SELECT organisation, bio, speciality, country, website, linkedin_url, created_at, updated_at FROM connector_profiles WHERE user_id = $1"),
+        ("kevin_chats", "SELECT role, content, channel, session_id, created_at FROM kevin_chat_turns WHERE user_id = $1 ORDER BY created_at"),
+        ("kevin_feedback", "SELECT kind, outcome, reason, detail, created_at FROM kevin_feedback WHERE user_id = $1 ORDER BY created_at"),
+        ("matches", "SELECT km.id, km.match_type, COALESCE(p.company_name, ip.firm_name, km.display_name) AS name, km.score, km.reasoning, km.generated_at,
+                            km.intro_requested_at, km.intro_accepted_at, km.intro_passed_at, km.owner_passed_at AS hidden_at
+                       FROM kevin_matches km LEFT JOIN profiles p ON p.user_id = km.matched_user_id LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
+                      WHERE km.for_user_id = $1 ORDER BY km.generated_at"),
+        ("network_contacts", "SELECT role, name, email, firm_or_company, linkedin_url, website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes, is_archived, created_at
+                                FROM connector_network_contacts WHERE connector_user_id = $1 ORDER BY created_at"),
+        ("messages_sent", "SELECT conversation_id, body, created_at FROM messages WHERE sender_id = $1 ORDER BY created_at"),
+        ("invoices", "SELECT amount, currency, payment_method, tier, period_start, period_end, reference, created_at FROM subscription_invoices WHERE user_id = $1 ORDER BY created_at"),
+    ];
+    let mut out = serde_json::Map::new();
+    for (name, sql) in PARTS {
+        let rows: serde_json::Value = sqlx::query_scalar(&format!("SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM ({sql}) t"))
+            .bind(user_id)
+            .fetch_one(db)
+            .await?;
+        out.insert((*name).to_string(), rows);
+    }
+    Ok(serde_json::Value::Object(out))
 }
 
 async fn delete_account(
@@ -2652,6 +2699,7 @@ async fn delete_account(
     // Private deck files live on disk, not in the database: collect them
     // before the profile row cascades away, delete them after.
     let deck_files = crate::deck_store::user_tokens(&state, authed.id).await;
+    clear_before_delete(&mut tx, authed.id).await.map_err(failed)?;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(authed.id)
         .execute(&mut *tx)
@@ -2858,7 +2906,13 @@ async fn export_data(
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()))?;
 
+    let rest = export_rest(&state.db, authed.id).await.map_err(|e| {
+        tracing::error!("export: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+    })?;
+
     Ok(Json(ExportPayload {
+        rest,
         account,
         profile,
         pitches,

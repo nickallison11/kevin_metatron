@@ -175,6 +175,7 @@ export default function DeckCard({
               <button
                 type="button"
                 role="switch"
+                aria-label="Show deck to investors"
                 aria-checked={shown !== false}
                 onClick={() => onToggleShown(shown === false)}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${shown !== false ? "bg-metatron-accent" : "bg-[var(--overlay-12)]"}`}

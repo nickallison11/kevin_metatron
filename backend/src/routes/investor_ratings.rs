@@ -136,7 +136,7 @@ async fn load_detail(state: &AppState, investor_id: Uuid, viewer: Uuid, viewer_r
                   ip.ticket_size_min, ip.ticket_size_max, ip.country, ip.website, u.logo_url,
                   ip.team_members AS team_json
            FROM users u JOIN investor_profiles ip ON ip.user_id = u.id
-           WHERE u.id = $1 AND u.role = 'INVESTOR'"#,
+           WHERE u.id = $1 AND u.role = 'INVESTOR' AND NOT COALESCE(u.is_suspended, false)"#,
     )
     .bind(investor_id)
     .fetch_optional(&state.db)

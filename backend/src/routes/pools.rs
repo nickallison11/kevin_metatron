@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::auth::Claims;
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -39,9 +38,7 @@ async fn create_pool(
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
     Json(body): Json<CreatePoolRequest>,
 ) -> Result<Json<PoolResponse>, (axum::http::StatusCode, String)> {
-    let claims = decode_claims(&state, bearer.token())?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|_| (axum::http::StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
+    let user_id = crate::identity::require_user(&state, bearer.token()).await?.id;
 
     let pool_id = Uuid::new_v4();
 
@@ -70,7 +67,7 @@ async fn list_pools(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
 ) -> Result<Json<Vec<PoolResponse>>, (axum::http::StatusCode, String)> {
-    let _claims = decode_claims(&state, bearer.token())?;
+    crate::identity::require_user(&state, bearer.token()).await?;
 
     let rows = sqlx::query(
         r#"
@@ -97,24 +94,6 @@ async fn list_pools(
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(Json(items))
-}
-
-fn decode_claims(
-    state: &AppState,
-    token: &str,
-) -> Result<Claims, (axum::http::StatusCode, String)> {
-    jsonwebtoken::decode::<Claims>(
-        token,
-        &state.jwt_decoding,
-        &jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256),
-    )
-    .map(|data| data.claims)
-    .map_err(|_| {
-        (
-            axum::http::StatusCode::UNAUTHORIZED,
-            "invalid token".to_string(),
-        )
-    })
 }
 
 fn internal<E>(_err: E) -> (axum::http::StatusCode, String) {

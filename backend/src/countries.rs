@@ -284,6 +284,19 @@ pub fn covers(text: &str, code: &str) -> Option<bool> {
     (!codes.is_empty()).then(|| has(codes))
 }
 
+/// The countries a written place stands for: one for "Kenya", many for "East
+/// Africa", None when it isn't a place. "Global" isn't one here.
+pub fn codes_of(text: &str) -> Option<Vec<(&'static str, &'static str)>> {
+    if let Some(one) = place(text) {
+        return Some(vec![one]);
+    }
+    if text.chars().count() < 3 || ANYWHERE.contains(&plain(text).as_str()) {
+        return None;
+    }
+    covers(text, "")?;
+    Some(COUNTRIES.iter().filter(|(code, _)| covers(text, code) == Some(true)).copied().collect())
+}
+
 /// The continent a country is on, as Fundable names its regions ("africa",
 /// "europe", "asia", "north-america", "south-america", "oceania").
 pub fn continent(code: &str) -> Option<&'static str> {

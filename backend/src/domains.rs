@@ -85,6 +85,16 @@ pub fn web_address(raw: Option<&str>) -> Option<String> {
     if v.is_empty() {
         return None;
     }
+    // Only web links: "javascript:" and the like are never kept.
+    let scheme = v.split_once(':').filter(|(s, rest)| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+            && (rest.starts_with("//") || !s.contains('.'))
+            && !rest.starts_with(char::is_whitespace)
+    });
+    if scheme.is_some_and(|(s, _)| !s.eq_ignore_ascii_case("http") && !s.eq_ignore_ascii_case("https")) {
+        return None;
+    }
     let bare = v.contains('.') && !v.contains("://") && !v.contains('@') && !v.contains(char::is_whitespace);
     Some(if bare { format!("https://{}", v.trim_start_matches('/')) } else { v.to_string() })
 }
@@ -116,6 +126,12 @@ mod tests {
         assert_eq!(w("https://acme.com").as_deref(), Some("https://acme.com"));
         assert_eq!(w("http://acme.com").as_deref(), Some("http://acme.com"));
         assert_eq!(w("HTTPS://acme.com").as_deref(), Some("HTTPS://acme.com"));
+        assert_eq!(w("acme.com:8080/x").as_deref(), Some("https://acme.com:8080/x"));
+        assert_eq!(w("javascript:alert(1)"), None);
+        assert_eq!(w(" JavaScript:alert(document.cookie)"), None);
+        assert_eq!(w("data:text/html,x"), None);
+        assert_eq!(w("ftp://acme.com"), None);
+        assert_eq!(w("soon: acme").as_deref(), Some("soon: acme"));
         assert_eq!(w("not yet").as_deref(), Some("not yet"));
         assert_eq!(w("  "), None);
         assert_eq!(web_address(None), None);

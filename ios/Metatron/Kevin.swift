@@ -31,8 +31,10 @@ struct KevinView: View {
                         if let p = chat.pending { pending(p) }
                         if chat.waiting { Text("Kevin is typing…").font(.ui(14)).foregroundStyle(Color.muted) }
                         Color.clear.frame(height: 1).id("end")
-                    }.padding(.horizontal, 16).padding(.top, 8)
+                    }.padding(.top, 8)
                 }
+                // Padding on the lazy stack got lost when the theme changed (bubbles at the screen's edge).
+                .contentMargins(.horizontal, 16, for: .scrollContent)
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
                 .overlay { empty }

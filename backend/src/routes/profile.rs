@@ -207,6 +207,16 @@ async fn put_profile(
 ) -> Result<Json<ProfileDto>, (axum::http::StatusCode, String)> {
     let AuthedUser { id, .. } =
         require_role(&state, bearer.token(), &["STARTUP"]).await?;
+    use crate::input::{NAME, SHORT};
+    crate::input::texts(&[
+        ("Startup name", body.company_name.as_deref(), NAME),
+        ("Legal name", body.legal_name.as_deref(), NAME),
+        ("One-liner", body.one_liner.as_deref(), 1_000),
+        ("Stage", body.stage.as_deref(), NAME),
+        ("Sector", body.sector.as_deref(), SHORT),
+        ("Website", body.website.as_deref(), SHORT),
+        ("Deck link", body.pitch_deck_url.as_deref(), 2_000),
+    ])?;
 
     let country = body.country.as_ref().and_then(|c| {
         let s: String = c
@@ -232,7 +242,7 @@ async fn put_profile(
     // founder must not point their profile at someone else's private file.
     let deck_url = match body.pitch_deck_url.as_deref() {
         Some(u) if crate::deck_store::token_from_url(u).is_some() && old_deck.as_deref() != Some(u) => old_deck.clone(),
-        _ => body.pitch_deck_url.clone(),
+        u => crate::domains::web_address(u),
     };
 
     sqlx::query(
@@ -327,7 +337,7 @@ async fn list_founders(
             p.pitch_deck_url
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id
-        WHERE u.role = 'STARTUP'
+        WHERE u.role = 'STARTUP' AND NOT COALESCE(u.is_suspended, false)
         ORDER BY p.updated_at DESC NULLS LAST, p.created_at DESC
         "#;
 

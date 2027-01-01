@@ -152,7 +152,8 @@ export default function StartupDashboardPage() {
             me={me}
             onMe={setMe}
             main={
-              paid
+              // With a deck the step is done because of the deck, not the pitch sections.
+              paid || deckUrl
                 ? {
                     title: "Upload your pitch deck",
                     text: "Kevin reads it, fills in your profile and gives you your Angel Score, your investor-readiness rating.",

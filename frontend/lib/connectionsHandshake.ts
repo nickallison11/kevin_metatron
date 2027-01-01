@@ -3,7 +3,7 @@
 export type ConnectListItem = {
   id: string;
   other_user_id: string;
-  other_email: string;
+  other_email: string | null;
   other_role: string;
   firm_name: string | null;
   company_name: string | null;

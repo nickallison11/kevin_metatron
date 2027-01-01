@@ -1,0 +1,78 @@
+# Test and bug log
+
+One place for what was tested, which bugs were found, why they happened, and how they were fixed.
+**Read this before testing or debugging. Add to it in the same commit as the fix.**
+
+How to use it:
+- **Bugs**: one row each. Status is `open`, `fixed (commit)`, or `not a bug`. "Live on" says where the fix runs.
+- **Test runs**: date, version, what was covered, what was not, cost.
+- **Debugging notes**: causes and traps that cost time once and should not again.
+
+## Bugs
+
+Found 2027-01-01 in the full end-to-end test on dev. All fixed 2027-01-01 in the commit that added this table ("fix: the 24 end-to-end test bugs"). Live on: nothing yet; add dev and prod dates here when deployed.
+
+How each fix was checked: **live** = real requests against a throwaway server and database, **unit** = cargo test, **look** = seen on screen, **AI** = needs a real Kevin answer.
+
+| # | Bug | Cause | Fix | Checked |
+|---|---|---|---|---|
+| 1 | Two-factor could be skipped: the half-finished token after the password worked as a full sign-in | `require_user` accepted it | `identity.rs` refuses `two_fa_pending` tokens | live, unit |
+| 2 | Two subscriptions, the older one ends: account fell to Free while the newer was paid | subscription id ignored | `stripe_billing.rs`: saved subscription stays in charge, the best other one takes over | live, unit. Taking over from Stripe's own list after the active one ends: not run |
+| 3 | Pitches and pools still worked when suspended or signed out everywhere | own token check | both use `require_user` | live |
+| 4 | Suspended accounts stayed in lists, public pages and search | no check in the SQL | `is_suspended` check everywhere | live (public list and page, search) |
+| 5 | An intro nobody asked for could be accepted | request not required | 409 without a request | live |
+| 6 | Emails visible before an intro was accepted | sent in lists and messages | only after accepting, and only if shared | live |
+| 7 | Several clicks sent several intro emails | check and save were separate steps | claimed in one step | live, both directions |
+| 8 | Kevin said "done" without saving (connector organisation, hiding a match, withdrawing) | no tools for it | tools `update_connector_profile`, `hide_match`; rule: say saved only after a tool did | tools live; Kevin's words AI, open |
+| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded | AI, open |
+| 10 | Search missed members and own matches | whole sentence searched as one text | words and places searched apart, own matches included | live, unit |
+| 11 | Intro email argued against the match | gaps allowed in `intro_reasoning` | match prompt forbids it | AI, open |
+| 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added | AI, open |
+| 13 | Direct-message alerts never reached Telegram | text id read as a number | goes through `channel::alert_on` | live up to the saved alert; real Telegram not tested |
+| 14 | Same contact name twice = error; CSV over the limit unclear; batch import ignored the limit | unique index on the name | 409 for real duplicates, namesakes allowed, imports report `over_limit` | live (add, CSV). Batch: code only |
+| 15 | Yearly invoice saved as monthly | wrong fallback | period read from the invoice dates | unit |
+| 16 | Deleting an account deleted invoices and spend, kept sent messages | cascades | migration 0156 and `clear_before_delete` | live |
+| 17 | Emails shown as names, "your company" in emails, "1 new matches" | fallbacks | `public_name()`, `theirs`, plurals in the monthly report | live (names, messages); plural run directly |
+| 18 | No input limits (2 MB text, negative or reversed cheques, NUL, bad links) | no checks | `input.rs`, `web_address` | live, unit |
+| 19 | 0012025… and +12025… became two accounts | leading 00 kept | `phone_digits` | unit |
+| 20 | Data export incomplete | parts missing | chats, matches, contacts, investor profile, invoices added | live |
+| 21 | Older reset link still worked; opening the unsubscribe link unsubscribed | no clean-up; acted on GET | all links used up at once; a page with a button | live |
+| 22 | GitHub icon invisible in light mode; WhatsApp step squeezed at 1100px; pitch "Done" at 1 of 7; unnamed deck switch | see fix | icon follows the text colour, step stacks, text follows the deck, switch named | look (login light and dark, dashboard 1100) |
+| 23 | iPhone: chat bubbles at the screen edge after a theme switch | padding on the lazy list | content margins on the scroll view | look (dark to light in the simulator) |
+| 24 | First week for a Pro founder cost $1.25 | full-size searches | search asks only for what is still missing | code only; a real search costs money |
+| + | Failed-payment message always said "Basic" | fixed text | names the account's plan | code only |
+| + | WhatsApp and Telegram intro text contained the founder's email | fixed text | says to reply on metatron | code only for investors outside metatron |
+
+Not a bug: `javascript:` links were first reported as account takeover. React blocks them on the website. They are dropped on saving now anyway.
+
+Open question for Nick: the cheque criterion counts as met when the investor's range is far below the round ($25K–150K for a $1M raise).
+
+## Test runs
+
+### 2027-01-01, retest of the fixes (before deploying)
+- `cargo test`: 164 passed. Website type check: clean. iPhone build: succeeds. Migration 0156 tried on a throwaway copy of the database structure.
+- `scripts/live-check`: 55 of 55 pass, server cut off from the internet. Cost: $0.
+- Not covered: Kevin's own words (needs AI), real WhatsApp/Telegram, Android, a real Stripe event, deployed dev.
+- **Mistake:** the first 4 runs picked up production's settings (see the first debugging note). They sent about 30 emails through the real Resend account, mostly to made-up `@x.test` addresses, which bounce, and a few intro requests to the test inbox. No WhatsApp, no AI or lookup cost, no real data touched.
+
+### 2027-01-01, full end-to-end test on dev (d9383574), $2.47
+Passed:
+- 120 page loads, all roles, desktop dark and phone light
+- Sign-up checks, sign-in limits, reset tokens; 260 routes refuse anonymous use; admin refused; uploads checked
+- Deck request, decline, approve; other people's contacts can't be changed; match links need sign-in
+- Stripe checkout, upgrade, cancel, keep, forged webhooks; invoice about 2 seconds after payment, strangers get 404; AI budget by invoice dates
+- Kevin: accepting an intro, investor profile, feedback, emoji, 60,000-character message, 20 a day on Free, prompt injection refused
+- Outside intros: 7-day and 90-day limits. Connected AI: bad tokens and unsafe redirects refused
+
+Not tested: real WhatsApp and Telegram, voice and photos, Android, iPhone sign-in and sign-up, Google/LinkedIn/GitHub sign-in, AI connection end to end.
+
+## Debugging notes
+
+- **A debug build on KVM2 loads production's settings.** In debug builds the app looks for `.env` in the parent folders and finds `/root/.env`, whatever you pass with `env -i`. `scripts/live-check/live.sh` puts an empty `.env` in its folder and blocks the internet. Never start a debug build there without both.
+- No Rust, node, Docker or Postgres on the Mac. Server checks: `scripts/live-check/cargo-on-kvm2.sh test`. A filter on the output can hide "command not found" or the totals: look for `exit 0` and `test result`.
+- Live check: run `cargo-on-kvm2.sh build`, copy `live.py` and `live.sh` to `/tmp` on KVM2, run `bash /tmp/live.sh`. It makes and drops its own database.
+- Website type check: `cd frontend && ~/.bun/bin/bun node_modules/typescript/bin/tsc --noEmit`. Errors in `.next/types` are left-over files.
+- SQL functions: a variable with the same name as a column gives "column reference is ambiguous", only when the function runs, not when it is created.
+- The automatic search for outside investors costs money ($0.54 per search). Count it in every estimate.
+- Use the existing test accounts, never `+founderbasic` or `+investorbasic` (linked to real phones).
+- With `INTRO_TEST_EMAIL` set, an investor's intro alert goes to the test account, so it is missing from the real one.

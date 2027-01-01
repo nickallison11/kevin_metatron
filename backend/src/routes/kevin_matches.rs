@@ -93,7 +93,6 @@ pub struct ReceivedIntro {
     pub sector: Option<String>,
     pub country: Option<String>,
     pub angel_score: Option<i32>,
-    pub founder_email: String,
     pub deck_url: Option<String>,
     pub deck_viewed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub intro_accepted_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -369,7 +368,7 @@ pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<V
     let rows = sqlx::query_as::<_, ReceivedIntro>(
         r#"SELECT km.id, km.for_user_id, km.score, km.reasoning, km.intro_requested_at,
                     p.company_name, ip_req.firm_name, p.one_liner, p.stage, p.sector, p.country,
-                    a.score AS angel_score, u.email AS founder_email,
+                    a.score AS angel_score,
                     CASE WHEN km.intro_accepted_at IS NULL AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = km.id AND NOT r.share_deck) THEN NULL
                          WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
                     km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url,
@@ -385,7 +384,7 @@ pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<V
 
              SELECT km.id, km.for_user_id, km.score, km.reasoning, km.intro_requested_at,
                     p.company_name, NULL::text AS firm_name, p.one_liner, p.stage, p.sector, p.country,
-                    a.score AS angel_score, u.email AS founder_email,
+                    a.score AS angel_score,
                     CASE WHEN km.intro_accepted_at IS NULL AND EXISTS (SELECT 1 FROM contact_reach_outs r WHERE r.match_id = km.id AND NOT r.share_deck) THEN NULL
                          WHEN u.is_basic OR u.is_pro OR p.deck_expires_at IS NULL OR p.deck_expires_at > NOW() THEN p.pitch_deck_url ELSE NULL END AS deck_url,
                     km.deck_viewed_at, km.intro_accepted_at, km.intro_passed_at, COALESCE(u.icon_url, u.logo_url) AS logo_url,
@@ -557,10 +556,11 @@ pub(crate) async fn answer_intro_request(
     let row: Option<(
         Uuid,
         Option<Uuid>,
+        bool,
         Option<chrono::DateTime<chrono::Utc>>,
         Option<chrono::DateTime<chrono::Utc>>,
     )> = sqlx::query_as(
-        r#"SELECT km.for_user_id, km.matched_user_id, km.intro_accepted_at, km.intro_passed_at
+        r#"SELECT km.for_user_id, km.matched_user_id, km.intro_requested_at IS NOT NULL, km.intro_accepted_at, km.intro_passed_at
              FROM kevin_matches km
              WHERE km.id = $1
                AND (km.matched_user_id = $2 OR EXISTS (
@@ -575,8 +575,11 @@ pub(crate) async fn answer_intro_request(
     .await
     .map_err(internal)?;
 
-    let (requester_id, matched_user_id, intro_accepted_at, intro_passed_at) =
+    let (requester_id, matched_user_id, requested, intro_accepted_at, intro_passed_at) =
         row.ok_or((StatusCode::NOT_FOUND, "match not found".to_string()))?;
+    if !requested {
+        return Err((StatusCode::CONFLICT, "Nobody has asked for this intro yet.".to_string()));
+    }
     if intro_accepted_at.is_some() {
         return Err((StatusCode::CONFLICT, "already accepted".to_string()));
     }
@@ -584,12 +587,23 @@ pub(crate) async fn answer_intro_request(
         return Err((StatusCode::CONFLICT, "already passed".to_string()));
     }
 
+    // Only the first answer counts: two taps at once must not email twice.
+    let column = if accept { "intro_accepted_at" } else { "intro_passed_at" };
+    let first_answer = sqlx::query(&format!(
+        "UPDATE kevin_matches SET {column} = NOW()
+          WHERE id = $1 AND intro_requested_at IS NOT NULL AND intro_accepted_at IS NULL AND intro_passed_at IS NULL"
+    ))
+    .bind(match_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal)?
+    .rows_affected()
+        == 1;
+    if !first_answer {
+        return Err((StatusCode::CONFLICT, "already answered".to_string()));
+    }
+
     if accept {
-        sqlx::query("UPDATE kevin_matches SET intro_accepted_at = NOW() WHERE id = $1")
-            .bind(match_id)
-            .execute(&state.db)
-            .await
-            .map_err(internal)?;
 
         if let Some(matched_uid) = matched_user_id {
             let first = connections::try_first_accept_connect(&state.db, requester_id, matched_uid)
@@ -639,12 +653,6 @@ pub(crate) async fn answer_intro_request(
         .or(decliner_person)
         .unwrap_or_else(|| user_email.clone());
     let template_opt = if founder_passing { Some(FOUNDER_PASS_TEMPLATE.to_string()) } else { template_opt };
-
-    sqlx::query("UPDATE kevin_matches SET intro_passed_at = NOW() WHERE id = $1")
-        .bind(match_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal)?;
 
     if let Some(matched_uid) = matched_user_id {
         let _ = connections::mark_connect_declined_for_pair(&state.db, requester_id, matched_uid).await;
@@ -1490,9 +1498,10 @@ For each candidate, return:
 - region_word: when region is 25, the place in the investor's own regions or country that covers the founder's country or market, copied exactly; otherwise ""
 - reasoning: max 40 words, {reasoning_rule}
 - intro_reasoning: max 40 words, {intro_rule}
+intro_reasoning goes out as an introduction: say only what fits, never a gap, a doubt or a low score, also when a part scored low. Say less rather than something negative.
 Both texts:
 - Be specific (stage, sector, problem, region, ticket size) and use only facts in the data above. Never be generic.
-- Mention a gap only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
+- Only reasoning may mention a gap, and only when one of the four parts scored low (sector under 15, stage under 10, region under 10, ticket 0), in one plain sentence naming the actual figures (e.g. "Their smallest cheque, $2M, is larger than your $1M round."). Call the ticket size a gap only when ticket_fit is too_big or too_small; when it fits, a smaller cheque is simply part of the round. If no part scored low, mention no gap. Never invent one, never use the word "mismatch", and never follow a gap with "but" and a compliment.
 - Never mention missing data, for either side (e.g. "ticket size is unstated", "region is unknown", "your thesis is not stated"): leave it out.
 - Traction is revenue, users, customers or growth. Money already raised is funding, never traction ("$280K raised to date", not "$280K traction"), even when it's listed under Traction. A funding ask or round size is the raise.
 - Facts only: no praise or judgement of the startup, the investor or the fit (strong, great, perfect, ideal, innovative, proven, massive, incredible).
@@ -1993,14 +2002,7 @@ async fn intro_outside_founder(
     super::outside_email::not_resting(&state.db, &email).await?;
 
     let goes_out = super::outside_email::held_until(&state.db, &email).await;
-    let mut tx = state.db.begin().await.map_err(internal)?;
-    super::outside_email::queue(&mut *tx, match_id, contact_id, &email).await.map_err(internal)?;
-    sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
-        .bind(match_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    tx.commit().await.map_err(internal)?;
+    super::outside_email::queue(&state.db, match_id, contact_id, &email).await.map_err(internal)?;
     Ok(serde_json::json!({"ok": true, "soon": goes_out.is_none(), "goes_out": goes_out}))
 }
 
@@ -2027,7 +2029,59 @@ pub(crate) async fn not_connected_yet(state: &AppState, a: Uuid, b: Uuid) -> Res
     Ok(())
 }
 
+/// Asks for an intro, once: the request is claimed before anything is sent, so
+/// a second tap, or the same wish from another app, can't email people twice.
+/// Runs to the end even when the caller hangs up.
 pub(crate) async fn request_intro_for(
+    state: &Arc<AppState>,
+    user_id: Uuid,
+    role: &str,
+    match_id: Uuid,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let (state, role) = (state.clone(), role.to_string());
+    tokio::spawn(async move {
+        let claimed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+            "UPDATE kevin_matches SET intro_requested_at = NOW()
+              WHERE id = $1 AND for_user_id = $2 AND intro_requested_at IS NULL RETURNING intro_requested_at",
+        )
+        .bind(match_id)
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal)?;
+        let Some(claimed) = claimed else {
+            let mine: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM kevin_matches WHERE id = $1 AND for_user_id = $2)")
+                .bind(match_id)
+                .bind(user_id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(internal)?;
+            return Err(if mine {
+                (StatusCode::CONFLICT, "introduction already requested".to_string())
+            } else {
+                (StatusCode::NOT_FOUND, "match not found".to_string())
+            });
+        };
+        let sent = send_intro_request(&state, user_id, &role, match_id).await;
+        if sent.is_err() {
+            if let Err(e) = sqlx::query("UPDATE kevin_matches SET intro_requested_at = NULL WHERE id = $1 AND intro_requested_at = $2")
+                .bind(match_id)
+                .bind(claimed)
+                .execute(&state.db)
+                .await
+            {
+                tracing::error!("intro request {match_id}: could not take back the claim: {e}");
+            }
+        }
+        sent
+    })
+    .await
+    .map_err(internal)?
+}
+
+/// The checks and messages of an intro request already claimed above. An error
+/// means nothing was sent.
+async fn send_intro_request(
     state: &Arc<AppState>,
     user_id: Uuid,
     role: &str,
@@ -2042,9 +2096,9 @@ pub(crate) async fn request_intro_for(
     }
 
     if role == "INVESTOR" {
-        let row: Option<(Option<Uuid>, Option<Uuid>, Option<chrono::DateTime<chrono::Utc>>)> =
+        let row: Option<(Option<Uuid>, Option<Uuid>)> =
             sqlx::query_as(
-                "SELECT matched_user_id, contact_id, intro_requested_at FROM kevin_matches WHERE id = $1 AND for_user_id = $2",
+                "SELECT matched_user_id, contact_id FROM kevin_matches WHERE id = $1 AND for_user_id = $2",
             )
             .bind(match_id)
             .bind(user.id)
@@ -2052,12 +2106,8 @@ pub(crate) async fn request_intro_for(
             .await
             .map_err(internal)?;
 
-        let (matched_user_id, contact_id, intro_requested_at) =
+        let (matched_user_id, contact_id) =
             row.ok_or((StatusCode::NOT_FOUND, "match not found".to_string()))?;
-
-        if intro_requested_at.is_some() {
-            return Err((StatusCode::CONFLICT, "introduction already requested".to_string()));
-        }
 
         if let Some(other) = matched_user_id {
             not_connected_yet(&state, user.id, other).await?;
@@ -2113,12 +2163,6 @@ pub(crate) async fn request_intro_for(
             crate::channel::alert(&state, founder_id, &msg, Some(t)).await;
         }
 
-        sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
-            .bind(match_id)
-            .execute(&state.db)
-            .await
-            .map_err(internal)?;
-
         let _ = connections::upsert_connect_request(&state.db, user.id, founder_id).await;
 
         return Ok(serde_json::json!({"ok": true}));
@@ -2130,11 +2174,10 @@ pub(crate) async fn request_intro_for(
         Uuid,
         Option<Uuid>,
         Option<Uuid>,
-        Option<chrono::DateTime<chrono::Utc>>,
         Option<String>,
         Option<String>,
     )> = sqlx::query_as(
-        r#"SELECT id, contact_id, matched_user_id, intro_requested_at, reasoning, intro_reasoning
+        r#"SELECT id, contact_id, matched_user_id, reasoning, intro_reasoning
            FROM kevin_matches
            WHERE id = $1 AND for_user_id = $2"#,
     )
@@ -2144,12 +2187,8 @@ pub(crate) async fn request_intro_for(
     .await
     .map_err(internal)?;
 
-    let (_id, contact_id, matched_user_id, intro_requested_at, founder_reasoning_opt, intro_reasoning_opt) =
+    let (_id, contact_id, matched_user_id, founder_reasoning_opt, intro_reasoning_opt) =
         row.ok_or((StatusCode::NOT_FOUND, "match not found".to_string()))?;
-
-    if intro_requested_at.is_some() {
-        return Err((StatusCode::CONFLICT, "introduction already requested".to_string()));
-    }
 
     if let Some(other) = matched_user_id {
         not_connected_yet(&state, user.id, other).await?;
@@ -2279,17 +2318,17 @@ pub(crate) async fn request_intro_for(
                     .as_deref()
                     .map(|u| format!("\nDeck: {u}"))
                     .unwrap_or_default();
+                let link = format!("{}/investor", state.frontend_url);
                 let text = format!(
-                    "New intro request via metatron\n\n{} ({}) would like to connect.\nStage: {} · Sector: {}\n\nWhy Kevin matched you:\n{}{}\n\nReply via metatron or email {}.",
+                    "New intro request via metatron\n\n{} ({}) would like to connect.\nStage: {} · Sector: {}\n\nWhy Kevin matched you:\n{}{}\n\nReply on metatron: {}",
                     company_name,
                     founder_one_liner,
                     founder_stage,
                     founder_sector,
                     reasoning,
                     deck_line,
-                    founder_email,
+                    link,
                 );
-                let link = format!("{}/investor", state.frontend_url);
                 let t = crate::channel::Template { name: "intro_request_update", params: vec![company_name.to_string(), link] };
                 sent = crate::channel::alert(&state, investor_id, &text, Some(t)).await;
             }
@@ -2444,13 +2483,6 @@ pub(crate) async fn request_intro_for(
             founder_notified_in_branch = true;
         }
     }
-
-    // Mark intro as requested
-    sqlx::query("UPDATE kevin_matches SET intro_requested_at = NOW() WHERE id = $1")
-        .bind(match_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal)?;
 
     if let Some(to_uid) = matched_user_id {
         let _ = connections::upsert_connect_request(&state.db, user.id, to_uid).await;

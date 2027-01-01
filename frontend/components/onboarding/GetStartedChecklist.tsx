@@ -131,7 +131,7 @@ export default function GetStartedChecklist({
         <span className="text-sm text-[var(--text-muted)]">Three steps and Kevin starts working for you.</span>
       </div>
 
-      <div className={`${row} ${connected ? "border-metatron-accent/40 bg-[var(--bg-card)]" : "border-[var(--overlay-12)] bg-[var(--bg-card)]"}`}>
+      <div className={`${row} ${connected ? "" : "lg:flex-col lg:items-start xl:flex-row xl:items-center"} ${connected ? "border-metatron-accent/40 bg-[var(--bg-card)]" : "border-[var(--overlay-12)] bg-[var(--bg-card)]"}`}>
         <div className="flex min-w-0 flex-1 gap-3.5">
           {badge(1, connected)}
           <div className="flex min-w-0 flex-col gap-1">
@@ -146,7 +146,7 @@ export default function GetStartedChecklist({
           </div>
         </div>
         {!connected && (
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-4">
             {qr && (
               <img src={qr} alt={`QR code to open Kevin on ${app}`} width={88} height={88} className="hidden rounded-lg bg-white p-1 md:block" />
             )}

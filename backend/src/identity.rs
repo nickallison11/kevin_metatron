@@ -19,17 +19,28 @@ pub struct AuthedUser {
     pub custom_ai_model: Option<String>,
 }
 
+/// An access token's claims. The short token handed out between the password
+/// and the two-factor code is signed with the same key, so it has to be
+/// refused here: it proves the password only.
+#[derive(serde::Deserialize)]
+struct AccessClaims {
+    #[serde(flatten)]
+    claims: Claims,
+    #[serde(default)]
+    two_fa_pending: bool,
+}
+
+fn access_claims(key: &jsonwebtoken::DecodingKey, token: &str) -> Option<Claims> {
+    let c = decode::<AccessClaims>(token, key, &Validation::new(Algorithm::HS256)).ok()?.claims;
+    (!c.two_fa_pending).then_some(c.claims)
+}
+
 pub async fn require_user(
     state: &AppState,
     token: &str,
 ) -> Result<AuthedUser, (StatusCode, String)> {
-    let claims = decode::<Claims>(
-        token,
-        &state.jwt_decoding,
-        &Validation::new(Algorithm::HS256),
-    )
-    .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid token".to_string()))?
-    .claims;
+    let claims = access_claims(&state.jwt_decoding, token)
+        .ok_or((StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
 
     let uid = Uuid::parse_str(&claims.sub)
         .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid token".to_string()))?;
@@ -223,4 +234,36 @@ pub async fn require_reviewer(
         email,
         created_at,
     })
+}
+
+/// What others may call this account: company, firm or organisation, else the
+/// person's name if they share it. Never the email address.
+pub async fn public_name(db: &sqlx::PgPool, user_id: uuid::Uuid) -> String {
+    sqlx::query_scalar("SELECT public_name($1)")
+        .bind(user_id)
+        .fetch_one(db)
+        .await
+        .unwrap_or_else(|_| "A metatron member".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::access_claims;
+    use jsonwebtoken::{encode, DecodingKey, EncodingKey, Header};
+
+    fn token(extra: serde_json::Value) -> String {
+        let mut c = serde_json::json!({ "sub": "u", "role": "STARTUP", "exp": 4_102_444_800u64 });
+        c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        encode(&Header::default(), &c, &EncodingKey::from_secret(b"k")).unwrap()
+    }
+
+    #[test]
+    fn the_password_step_alone_is_not_a_sign_in() {
+        let key = DecodingKey::from_secret(b"k");
+        assert!(access_claims(&key, &token(serde_json::json!({ "two_fa_pending": true }))).is_none());
+        let c = access_claims(&key, &token(serde_json::json!({ "sid": "s" }))).unwrap();
+        assert_eq!((c.sub.as_str(), c.sid.as_deref()), ("u", Some("s")));
+        assert!(access_claims(&key, &token(serde_json::json!({}))).is_some());
+        assert!(access_claims(&DecodingKey::from_secret(b"other"), &token(serde_json::json!({}))).is_none());
+    }
 }

@@ -846,6 +846,32 @@ async fn list_network(
     Ok(Json(rows))
 }
 
+/// What a contact form may hold.
+fn check_contact(c: &NetworkContactDto) -> Result<(), (axum::http::StatusCode, String)> {
+    use crate::input::{LONG, NAME, SHORT};
+    crate::input::texts(&[
+        ("Name", Some(&c.name), NAME),
+        ("Company", c.firm_or_company.as_deref(), NAME),
+        ("LinkedIn", c.linkedin_url.as_deref(), SHORT),
+        ("Website", c.website.as_deref(), SHORT),
+        ("Sector", c.sector_focus.as_deref(), SHORT),
+        ("Stage", c.stage_focus.as_deref(), SHORT),
+        ("Ticket size", c.ticket_size.as_deref(), SHORT),
+        ("Location", c.geography.as_deref(), SHORT),
+        ("One-liner", c.one_liner.as_deref(), 1_000),
+        ("Notes", c.notes.as_deref(), LONG),
+    ])?;
+    crate::input::email(c.email.as_deref())
+}
+
+/// The same person twice, told apart from a real failure.
+fn contact_error(e: sqlx::Error) -> (axum::http::StatusCode, String) {
+    if e.as_database_error().is_some_and(|d| d.constraint() == Some("connector_network_contacts_unique_name")) {
+        return (axum::http::StatusCode::CONFLICT, "This person is already in your network.".into());
+    }
+    internal(e)
+}
+
 async fn add_network_contact(
     State(state): State<Arc<AppState>>,
     TypedHeader(Authorization(bearer)): TypedHeader<Authorization<Bearer>>,
@@ -860,6 +886,7 @@ async fn add_network_contact(
     if body.name.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "name is required".into()));
     }
+    check_contact(&body)?;
     valid_type(&body.role, own_type(&state, user_id).await?)?;
     let joined_user_id: Option<Uuid> = if let Some(ref email) = body.email {
         sqlx::query_scalar("SELECT id FROM users WHERE LOWER(email) = LOWER($1)")
@@ -901,7 +928,7 @@ async fn add_network_contact(
     .bind(&repaired_one_liner)
     .fetch_one(&state.db)
     .await
-    .map_err(internal)?;
+    .map_err(contact_error)?;
     Ok(Json(row))
 }
 
@@ -916,6 +943,7 @@ async fn update_network_contact(
     if body.name.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "name is required".into()));
     }
+    check_contact(&body)?;
     valid_type(&body.role, own_type(&state, user_id).await?)?;
     let joined_user_id: Option<Uuid> = if let Some(ref email) = body.email {
         sqlx::query_scalar("SELECT id FROM users WHERE LOWER(email) = LOWER($1)")
@@ -963,7 +991,7 @@ async fn update_network_contact(
     .bind(user_id)
     .fetch_optional(&state.db)
     .await
-    .map_err(internal)?
+    .map_err(contact_error)?
     .ok_or((axum::http::StatusCode::NOT_FOUND, "contact not found".into()))?;
     Ok(Json(row))
 }
@@ -1027,10 +1055,17 @@ async fn import_network_csv(
     let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let (tier, mut active_count) = connector_tier_and_active_count(&state, user_id).await?;
     let own = own_type(&state, user_id).await?;
-    let (mut imported, mut skipped) = (0u32, 0u32);
+    let limit = crate::contact_enrich::contact_limit(&tier);
+    if active_count >= limit {
+        return Err(contact_limit_reached(&tier));
+    }
+    let (mut imported, mut skipped, mut over_limit) = (0u32, 0u32, 0u32);
     for line in body.csv.lines().skip(1) {
-        if active_count >= crate::contact_enrich::contact_limit(&tier) {
-            return Err(contact_limit_reached(&tier));
+        // Full: say how many didn't fit, instead of an error that hides
+        // the ones already saved.
+        if active_count >= limit {
+            over_limit += u32::from(!line.trim().is_empty());
+            continue;
         }
         let cols: Vec<&str> = line.splitn(12, ',').collect();
         if cols.len() < 2 {
@@ -1048,9 +1083,13 @@ async fn import_network_csv(
             continue;
         }
         let email = cols.get(2).map(|s| s.trim()).filter(|s| !s.is_empty());
+        if line.chars().count() > crate::input::LONG || name.chars().count() > crate::input::NAME || crate::input::email(email).is_err() {
+            skipped += 1;
+            continue;
+        }
         let firm = cols.get(3).map(|s| s.trim()).filter(|s| !s.is_empty());
-        let linkedin = cols.get(4).map(|s| s.trim()).filter(|s| !s.is_empty());
-        let website = cols.get(5).map(|s| s.trim()).filter(|s| !s.is_empty());
+        let linkedin = crate::domains::web_address(cols.get(4).copied());
+        let website = crate::domains::web_address(cols.get(5).copied());
         let sector = cols.get(6).map(|s| s.trim()).filter(|s| !s.is_empty());
         let stage = cols.get(7).map(|s| s.trim()).filter(|s| !s.is_empty());
         let ticket = cols.get(8).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -1079,7 +1118,7 @@ async fn import_network_csv(
                      (connector_user_id, role, name, email, firm_or_company, linkedin_url,
                       website, sector_focus, stage_focus, ticket_size, geography, one_liner, notes, joined_user_id)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-                 ON CONFLICT (connector_user_id, role, lower(name)) DO UPDATE SET
+                 ON CONFLICT (connector_user_id, role, lower(name), namesake) DO UPDATE SET
                      email           = COALESCE(connector_network_contacts.email, EXCLUDED.email),
                      firm_or_company = COALESCE(connector_network_contacts.firm_or_company, EXCLUDED.firm_or_company),
                      linkedin_url    = COALESCE(connector_network_contacts.linkedin_url, EXCLUDED.linkedin_url),
@@ -1115,7 +1154,7 @@ async fn import_network_csv(
             skipped += 1;
         }
     }
-    Ok(Json(serde_json::json!({ "imported": imported, "skipped": skipped })))
+    Ok(Json(serde_json::json!({ "imported": imported, "skipped": skipped, "over_limit": over_limit, "contact_limit": limit })))
 }
 
 #[derive(Deserialize)]
@@ -1131,10 +1170,20 @@ async fn batch_import_network(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let user_id = resolve_network_user(&state, bearer.token(), as_user.as_user).await?;
     let own = own_type(&state, user_id).await?;
-    let (mut imported, mut skipped) = (0u32, 0u32);
+    let (tier, mut active_count) = connector_tier_and_active_count(&state, user_id).await?;
+    let limit = crate::contact_enrich::contact_limit(&tier);
+    if active_count >= limit {
+        return Err(contact_limit_reached(&tier));
+    }
+    let (mut imported, mut skipped, mut over_limit) = (0u32, 0u32, 0u32);
     for contact in body.contacts {
+        if active_count >= limit {
+            over_limit += 1;
+            continue;
+        }
         if contact.name.trim().is_empty()
             || valid_type(&contact.role, own).is_err()
+            || check_contact(&contact).is_err()
         {
             skipped += 1;
             continue;
@@ -1155,7 +1204,7 @@ async fn batch_import_network(
             r#"INSERT INTO connector_network_contacts
                      (connector_user_id, role, name, email, firm_or_company, linkedin_url, notes, joined_user_id)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-                 ON CONFLICT (connector_user_id, role, lower(name)) DO UPDATE SET
+                 ON CONFLICT (connector_user_id, role, lower(name), namesake) DO UPDATE SET
                      email = COALESCE(connector_network_contacts.email, EXCLUDED.email),
                      firm_or_company = COALESCE(connector_network_contacts.firm_or_company, EXCLUDED.firm_or_company),
                      linkedin_url = COALESCE(connector_network_contacts.linkedin_url, EXCLUDED.linkedin_url),
@@ -1167,18 +1216,19 @@ async fn batch_import_network(
         .bind(&repaired_name)
         .bind(&contact.email)
         .bind(&repaired_firm)
-        .bind(&contact.linkedin_url)
+        .bind(crate::domains::web_address(contact.linkedin_url.as_deref()))
         .bind(&repaired_notes)
         .bind(joined)
         .execute(&state.db)
         .await;
         if res.is_ok() {
             imported += 1;
+            active_count += 1;
         } else {
             skipped += 1;
         }
     }
-    Ok(Json(serde_json::json!({ "imported": imported, "skipped": skipped })))
+    Ok(Json(serde_json::json!({ "imported": imported, "skipped": skipped, "over_limit": over_limit, "contact_limit": limit })))
 }
 
 async fn stage_contacts(
@@ -1664,7 +1714,7 @@ async fn import_from_staging(
                       website, sector_focus, stage_focus, ticket_size, geography, one_liner,
                       type_check, type_reason, type_confirmed)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-                 ON CONFLICT (connector_user_id, role, lower(name)) DO UPDATE SET
+                 ON CONFLICT (connector_user_id, role, lower(name), namesake) DO UPDATE SET
                      email = COALESCE(connector_network_contacts.email, EXCLUDED.email),
                      firm_or_company = COALESCE(connector_network_contacts.firm_or_company, EXCLUDED.firm_or_company),
                      linkedin_url = COALESCE(connector_network_contacts.linkedin_url, EXCLUDED.linkedin_url),

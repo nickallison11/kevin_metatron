@@ -24,10 +24,10 @@ How each fix was checked: **live** = real requests against a throwaway server an
 | 6 | Emails visible before an intro was accepted | sent in lists and messages | only after accepting, and only if shared | live |
 | 7 | Several clicks sent several intro emails | check and save were separate steps | claimed in one step | live, both directions |
 | 8 | Kevin said "done" without saving (connector organisation, hiding a match, withdrawing) | no tools for it | tools `update_connector_profile`, `hide_match`; rule: say saved only after a tool did | live, AI |
-| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded | AI |
+| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded; prices listed per currency | AI, except the last price change: open |
 | 10 | Search missed members and own matches | whole sentence searched as one text | words and places searched apart, own matches included | live, unit |
 | 11 | Intro email argued against the match | gaps allowed in `intro_reasoning` | match prompt forbids it | AI, open |
-| 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added; language rule moved to the end of the prompt | AI, except German: open |
+| 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added; language rule moved to the end of the prompt | AI |
 | 13 | Direct-message alerts never reached Telegram | text id read as a number | goes through `channel::alert_on` | live up to the saved alert; real Telegram not tested |
 | 14 | Same contact name twice = error; CSV over the limit unclear; batch import ignored the limit | unique index on the name | 409 for real duplicates, namesakes allowed, imports report `over_limit` | live (add, CSV). Batch: code only |
 | 15 | Yearly invoice saved as monthly | wrong fallback | period read from the invoice dates | unit |
@@ -48,6 +48,11 @@ Not a bug: `javascript:` links were first reported as account takeover. React bl
 Open question for Nick: the cheque criterion counts as met when the investor's range is far below the round ($25K–150K for a $1M raise).
 
 ## Test runs
+
+### 2027-01-01, language fix on dev (7ecd47f4), $0.05
+7 messages (German, French, English, switching within one conversation) as +founder and +founderpro.
+- Right: the language, 7 of 7.
+- Wrong (1): in French, Basic was "19,99 €" a month (real: €17.99). Each price sentence held both currencies and Claude Haiku mixed them. Prices are now listed per currency. Not yet retested with AI.
 
 ### 2027-01-01, Kevin's answers on dev (fd6a457e), $0.07
 12 messages through `/kevin/test-reply` as +founder, +founderpro, +investor, +connector.

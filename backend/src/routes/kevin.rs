@@ -1153,8 +1153,8 @@ async fn role_for_plans(state: &AppState, user_id: Uuid) -> String {
 }
 
 /// What the paid plans cost. Prices as in frontend/lib/pricing.ts (keep in step).
-const BASIC_PRICE: &str = "Basic paid monthly: $19.99 or €17.99 a month. Basic paid yearly: $199.99 or €179.99 a year";
-const PRO_PRICE: &str = "Pro paid monthly: $39.99 or €35.99 a month. Pro paid yearly: $399.99 or €359.99 a year";
+const BASIC_PRICE: &str = "Basic in euros: €17.99 a month, or €179.99 a year. Basic in dollars: $19.99 a month, or $199.99 a year (the euro and dollar numbers differ)";
+const PRO_PRICE: &str = "Pro in euros: €35.99 a month, or €359.99 a year. Pro in dollars: $39.99 a month, or $399.99 a year (the euro and dollar numbers differ)";
 
 /// What Kevin says when asked about plans: both prices on every plan (with
 /// only Pro's, Kevin told a Basic user a made-up Basic price, 2026-12-22),

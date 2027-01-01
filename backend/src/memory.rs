@@ -138,10 +138,18 @@ async fn append_text_memory_turn(db: &PgPool, user_id: Uuid, content: &str) -> R
     Ok(())
 }
 
+/// A note with the day it was written. After a week it also says that its days
+/// are over: with only the date, Kevin still prepared the user for "Thursday"
+/// from a note more than three weeks old (2027-01-01).
+const NOTE_WITH_AGE: &str = "'(noted ' || to_char(created_at AT TIME ZONE 'UTC', 'FMDay FMDD FMMonth YYYY') || ') ' || content \
+     || CASE WHEN created_at < now() - interval '7 days' \
+        THEN ' [This note is ' || (now()::date - created_at::date) || ' days old. A meeting or day it mentions, like \"Thursday\", is over: it is not the meeting the user talks about now.]' \
+        ELSE '' END";
+
 async fn fetch_recent_text_memories(db: &PgPool, user_id: Uuid) -> Result<Vec<String>, String> {
-    let rows: Vec<String> = sqlx::query_scalar(
+    let rows: Vec<String> = sqlx::query_scalar(&format!(
         r#"
-        SELECT '(noted ' || to_char(created_at AT TIME ZONE 'UTC', 'FMDay FMDD FMMonth YYYY') || ') ' || content FROM (
+        SELECT {NOTE_WITH_AGE} FROM (
             SELECT content, created_at
             FROM kevin_text_memories
             WHERE user_id = $1
@@ -149,8 +157,8 @@ async fn fetch_recent_text_memories(db: &PgPool, user_id: Uuid) -> Result<Vec<St
             LIMIT 10
         ) sub
         ORDER BY sub.created_at ASC
-        "#,
-    )
+        "#
+    ))
     .bind(user_id)
     .fetch_all(db)
     .await
@@ -237,15 +245,15 @@ pub async fn recall_memories(
             match embed_text(db, http, key, user_id, query).await {
                 Ok(query_embedding_values) => {
                     let query_embedding = Vector::from(query_embedding_values);
-                    semantic = sqlx::query_scalar(
+                    semantic = sqlx::query_scalar(&format!(
                         r#"
-                        SELECT '(noted ' || to_char(created_at AT TIME ZONE 'UTC', 'FMDay FMDD FMMonth YYYY') || ') ' || content
+                        SELECT {NOTE_WITH_AGE}
                         FROM kevin_memories
                         WHERE user_id = $1
                         ORDER BY embedding <=> $2 ASC
                         LIMIT 5
-                        "#,
-                    )
+                        "#
+                    ))
                     .bind(user_id)
                     .bind(query_embedding)
                     .fetch_all(db)

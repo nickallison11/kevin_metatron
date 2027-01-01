@@ -24,7 +24,7 @@ How each fix was checked: **live** = real requests against a throwaway server an
 | 6 | Emails visible before an intro was accepted | sent in lists and messages | only after accepting, and only if shared | live |
 | 7 | Several clicks sent several intro emails | check and save were separate steps | claimed in one step | live, both directions |
 | 8 | Kevin said "done" without saving (connector organisation, hiding a match, withdrawing) | no tools for it | tools `update_connector_profile`, `hide_match`; rule: say saved only after a tool did | live, AI |
-| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded; prices listed per currency | AI, except the last price change: open |
+| 9 | Wrong prices, someone else's score as your own, a call used as a reason against an intro | unclear context | context and rules reworded; prices listed per currency | AI: 7 of 8 right on 5e9f957e; still open when an old wrong price is in the chat |
 | 10 | Search missed members and own matches | whole sentence searched as one text | words and places searched apart, own matches included | live, unit |
 | 11 | Intro email argued against the match | gaps allowed in `intro_reasoning` | match prompt forbids it | AI, open |
 | 12 | Kevin offered things he can't do; answered German in English | not in his rules | rules added; language rule moved to the end of the prompt | AI |
@@ -49,10 +49,16 @@ Open question for Nick: the cheque criterion counts as met when the investor's r
 
 ## Test runs
 
+### 2027-01-01, price fix on dev (5e9f957e), $0.102 (limit was $0.10)
+
+- 8 price questions as +founder (Free) and +founderpro (Pro), in French, German and English: 7 right. 2 of the 10 planned were not asked (spending stop).
+- Wrong (1): +founderpro, French, "19,99 €" for Basic monthly again (real: €17.99). Same question, same account as on 7ecd47f4. That earlier wrong answer was still in the same chat session and the new one is nearly word for word the same, so it was most likely copied, although the prompt says to ignore earlier prices. +founder, without the wrong answer in its chat, got the same question right. Not fixed yet.
+- Spend: one Claude Sonnet answer on +founderpro cost $0.055, more than half the run. Plan for that in limits: the stop only checks before each question.
+
 ### 2027-01-01, language fix on dev (7ecd47f4), $0.05
 7 messages (German, French, English, switching within one conversation) as +founder and +founderpro.
 - Right: the language, 7 of 7.
-- Wrong (1): in French, Basic was "19,99 €" a month (real: €17.99). Each price sentence held both currencies and Claude Haiku mixed them. Prices are now listed per currency. Not yet retested with AI.
+- Wrong (1): in French, Basic was "19,99 €" a month (real: €17.99). Each price sentence held both currencies and Claude Haiku mixed them. Prices are now listed per currency (retested: see the run above).
 
 ### 2027-01-01, Kevin's answers on dev (fd6a457e), $0.07
 12 messages through `/kevin/test-reply` as +founder, +founderpro, +investor, +connector.

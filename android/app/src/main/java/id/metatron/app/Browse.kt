@@ -79,7 +79,7 @@ data class InvestorRow(
 @Serializable data class RatingRow(val investorUserId: String, val reviewCount: Int, val avgStars: Double? = null)
 
 @Serializable
-data class StartupDetail(val profile: Profile, val angelScore: AngelScore? = null, val angelRating: AngelRating? = null, val communityScore: CommunityScore? = null, val reviews: List<Entry>) {
+data class StartupDetail(val profile: Profile, val angelRating: AngelRating? = null, val communityScore: CommunityScore? = null, val reviews: List<Entry>) {
     @Serializable
     data class Profile(
         val companyName: String? = null, val oneLiner: String? = null, val stage: String? = null, val sector: String? = null, val country: String? = null,
@@ -445,13 +445,6 @@ fun StartupPage(id: String, book: Book) {
                     Text("Angel Score", Modifier.weight(1f), style = serif(23)); Text(r.score?.toString() ?: "–", style = serif(36)); Muted(" /100", size = 15)
                 }
                 Muted(if (r.score == null) "Not enough answers yet." else "Based on what the founder told us.")
-            }
-        } ?: d.angelScore?.let { a ->
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Angel Score", Modifier.weight(1f), style = serif(23)); Text("${a.score}", style = serif(36)); Muted(" /100", size = 15)
-                }
-                a.parts.forEach { ScoreRow(it.first, it.second.toDouble(), 25.0, palette.brand) }
             }
         }
         ReviewsCard("Reviews", d.communityScore?.communityScore, d.communityScore?.ratingCount ?: 0, d.reviews.map { it.line })

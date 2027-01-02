@@ -46,8 +46,9 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     var logo by mutableStateOf<LogoUrls?>(null); private set
     var extras by mutableStateOf<FounderExtras?>(null); private set
     var deckRequests by mutableStateOf<List<DeckRequest>>(emptyList()); private set
-    var angel by mutableStateOf<AngelScore?>(null); private set
     var angelRating by mutableStateOf<AngelRating?>(null); private set
+    /** Why there is no score. */
+    var angelNote by mutableStateOf<String?>(null); private set
     var scoring by mutableStateOf(false); private set
     var community by mutableStateOf<CommunityScore?>(null); private set
     var reviews by mutableStateOf<List<Review>>(emptyList()); private set
@@ -134,8 +135,7 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
     private suspend fun loadFounder() = coroutineScope {
         fetch<StartupProfile>("/profile") { startup = it }
         fetch<List<Pitch>>("/pitches") { pitch = it.firstOrNull() }
-        fetch<AngelScore>("/angel-score") { angel = it }
-        fetch<AngelRating>("/angel-score/rating") { angelRating = it }
+        fetch<AngelRating>("/angel-score") { angelRating = it }
         fetch<CommunityScore>("/ratings/mine/summary") { community = it }
         fetch<List<Review>>("/ratings/mine") { reviews = it }
         fetch<List<DeckView>>("/deck-views/mine") { deckViews = it }
@@ -166,11 +166,13 @@ class Book(me: Me, val api: Api, val session: Session, private val prefs: Shared
         loadNext()
     }
 
-    /** A new Angel Score only when there's none, or the pitch changed since. */
+    /** A new Angel Score only when there's none, or the pitch or deck changed since. */
     private suspend fun updateAngel() {
-        if (problem != null || angelRating != null || angel?.upToDate == true) return
+        if (problem != null || angelRating?.upToDate == true) return
         scoring = true
-        try { angel = request { api.post<AngelScore>("/angel-score") } } catch (_: ApiError) {} finally { scoring = false }
+        try { angelRating = request { api.post<AngelRating?>("/angel-score") }; angelNote = null }
+        catch (e: ApiError) { if (e.status == 422) { angelRating = null; angelNote = e.message } }
+        finally { scoring = false }
     }
 
     suspend fun page(id: String): MatchPage = request { api.get("/match-page/$id/me") }

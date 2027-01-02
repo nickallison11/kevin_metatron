@@ -617,7 +617,7 @@ async fn view(state: &Arc<AppState>, match_id: Uuid, viewer: Uuid) -> Result<Val
             }
             crate::linkedin::spawn_refresh(state.clone(), uid);
             card.score = if p.role == "STARTUP" {
-                sqlx::query_scalar("SELECT score FROM angel_scores WHERE founder_user_id = $1")
+                sqlx::query_scalar("SELECT score FROM startup_scores WHERE founder_user_id = $1")
                     .bind(uid)
                     .fetch_optional(&state.db)
                     .await

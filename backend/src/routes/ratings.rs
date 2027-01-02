@@ -14,7 +14,6 @@ use crate::email;
 use crate::identity::{require_reviewer, require_role, require_user_optional};
 use crate::state::AppState;
 
-use super::angel_score::{redact_breakdown_if_free, AngelScore};
 use super::unsubscribe::{generate_token, verify_token};
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -133,7 +132,7 @@ async fn list_startups(
         FROM profiles p
         INNER JOIN users u ON u.id = p.user_id
         LEFT JOIN linkedin_enrichment le ON le.user_id = p.user_id
-        LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
+        LEFT JOIN startup_scores a ON a.founder_user_id = p.user_id
         LEFT JOIN startup_community_scores c ON c.startup_user_id = p.user_id
         WHERE u.role = 'STARTUP'
           AND NOT COALESCE(u.is_suspended, false)
@@ -164,9 +163,6 @@ async fn list_startups(
     for r in &mut rows {
         r.verified = verified.contains(&r.user_id);
     }
-    // Angel Score sub-scores are never returned by this row shape at all
-    // (only the overall `score`), so anonymous viewers already get the
-    // free-tier-equivalent view -- nothing further to redact here.
     Ok(Json(rows))
 }
 
@@ -227,8 +223,6 @@ struct PublicReviewRow {
 #[derive(Serialize)]
 struct StartupDetailResponse {
     profile: StartupProfilePublic,
-    angel_score: Option<AngelScore>,
-    /// The new score, where there is one; shown instead of the old.
     angel_rating: Option<super::angel_score::RatingView>,
     community_score: Option<CommunityScoreSummary>,
     reviews: Vec<PublicReviewRow>,
@@ -257,16 +251,6 @@ async fn get_startup(
     .await
     .map_err(internal)?
     .ok_or((StatusCode::NOT_FOUND, "startup not found".to_string()))?;
-
-    let angel_score = sqlx::query_as::<_, AngelScore>(
-        "SELECT founder_user_id, score, team_score, market_score, traction_score, pitch_score, reasoning, generated_at \
-         FROM angel_scores WHERE founder_user_id = $1",
-    )
-    .bind(startup_user_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?
-    .map(|s| redact_breakdown_if_free(s, false, false));
 
     let community_score = sqlx::query_as::<_, CommunityScoreSummary>(
         r#"
@@ -298,7 +282,6 @@ async fn get_startup(
 
     Ok(Json(StartupDetailResponse {
         profile,
-        angel_score,
         angel_rating: super::angel_score::rating_of(&state.db, startup_user_id).await.map_err(internal)?.map(|r| r.public()),
         community_score,
         reviews,

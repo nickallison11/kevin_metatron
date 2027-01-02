@@ -144,17 +144,12 @@ async fn generate_memo(
     let (problem, solution, market_size, business_model, traction, funding_ask, use_of_funds) =
         pitch.unwrap_or_default();
 
-    let score: Option<(Option<i32>, Option<i32>, Option<i32>, Option<i32>, Option<i32>)> =
-        sqlx::query_as(
-            "SELECT score, team_score, market_score, traction_score, pitch_score FROM angel_scores WHERE founder_user_id = $1",
-        )
+    let score: Option<i32> = sqlx::query_scalar("SELECT score FROM startup_scores WHERE founder_user_id = $1")
         .bind(body.founder_user_id)
         .fetch_optional(&state.db)
         .await
-        .map_err(internal)?;
-
-    let (angel_score, team_score, market_score, traction_score, pitch_score) =
-        score.unwrap_or_default();
+        .map_err(internal)?
+        .flatten();
 
     let prompt = format!(
         "You are a professional investment analyst. Write a structured investment memo for the following startup.\n\n\
@@ -162,7 +157,7 @@ async fn generate_memo(
         Problem: {problem}\nSolution: {solution}\nMarket Size: {market_size}\n\
         Business Model: {business_model}\nTraction: {traction}\n\
         Funding Ask: {funding_ask}\nUse of Funds: {use_of_funds}\n\n\
-        Angel Score: {score}/100 (Team: {team}/25, Market: {market}/25, Traction: {traction_s}/25, Pitch: {pitch}/25)\n\n\
+        Angel Score: {score}\n\n\
         Write a 600–800 word investment memo with these sections:\n\
         1. Executive Summary\n2. Problem & Solution\n3. Market Opportunity\n\
         4. Business Model\n5. Traction\n6. Team\n7. Ask & Use of Funds\n8. Risks\n9. Recommendation",
@@ -178,11 +173,7 @@ async fn generate_memo(
         traction = traction.as_deref().unwrap_or("N/A"),
         funding_ask = funding_ask.as_deref().unwrap_or("N/A"),
         use_of_funds = use_of_funds.as_deref().unwrap_or("N/A"),
-        score = angel_score.unwrap_or(0),
-        team = team_score.unwrap_or(0),
-        market = market_score.unwrap_or(0),
-        traction_s = traction_score.unwrap_or(0),
-        pitch = pitch_score.unwrap_or(0),
+        score = score.map_or("N/A".to_string(), |s| format!("{s}/100")),
     );
 
     let api_key = state.ai_api_key.as_deref().unwrap_or("");

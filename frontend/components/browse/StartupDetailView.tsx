@@ -7,15 +7,6 @@ import { LogoTile } from "@/components/LogoTile";
 import { MatchHeader } from "@/components/match/MatchHeader";
 import { webHref } from "@/lib/webAddress";
 
-type AngelScore = {
-  score: number;
-  team_score: number | null;
-  market_score: number | null;
-  traction_score: number | null;
-  pitch_score: number | null;
-  reasoning: string | null;
-};
-
 type CommunityScoreSummary = {
   rating_count: number;
   community_score: number | null;
@@ -55,8 +46,6 @@ export type StartupDetail = {
     deck_public?: boolean | null;
     logo_url?: string | null;
   };
-  angel_score: AngelScore | null;
-  /** The new score, where there is one. */
   angel_rating?: { score: number | null } | null;
   community_score: CommunityScoreSummary | null;
   reviews: ReviewRow[];
@@ -102,7 +91,7 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
   const data = await fetchStartupDetail(id);
   if (!data) notFound();
 
-  const { profile, angel_score, angel_rating, community_score, reviews } = data;
+  const { profile, angel_rating, community_score, reviews } = data;
   const chips = [profile.sector, profile.stage, profile.country].filter(Boolean) as string[];
   const links = (
     [
@@ -112,15 +101,6 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
       ["GitHub", profile.company_github_url],
     ] as const
   ).flatMap(([label, url]) => (url?.trim() ? [{ label, url }] : []));
-  const subScores = angel_score
-    ? ([
-        ["Team", angel_score.team_score],
-        ["Market", angel_score.market_score],
-        ["Traction", angel_score.traction_score],
-        ["Pitch", angel_score.pitch_score],
-      ] as const).filter(([, v]) => v != null)
-    : [];
-
   return (
     <main className="min-w-0 flex-1">
       <section className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
@@ -185,16 +165,6 @@ export async function StartupDetailView({ id, backHref }: { id: string; backHref
               ) : (
                 <span className="text-sm text-[var(--text-muted)]">Not enough answers yet.</span>
               )
-            ) : angel_score ? (
-              <>
-                <span className="text-[34px] font-semibold text-[var(--text)]">{angel_score.score}</span>
-                {subScores.length > 0 && (
-                  <span className="text-[13px] text-[var(--text-muted)]">
-                    {subScores.map(([l, v]) => `${l} ${v}`).join(" · ")}
-                  </span>
-                )}
-                {angel_score.reasoning && <p className="mt-1 text-[13px] text-[var(--text-muted)]">{angel_score.reasoning}</p>}
-              </>
             ) : (
               <span className="text-sm text-[var(--text-muted)]">Not generated yet.</span>
             )}

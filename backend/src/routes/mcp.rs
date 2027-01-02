@@ -373,7 +373,7 @@ pub(crate) async fn search_network_for(state: &AppState, user_id: Uuid, is_basic
             sqlx::query_as(
                 r#"SELECT p.user_id, p.company_name, p.one_liner, p.stage, p.sector, p.country::text, a.score
                      FROM profiles p
-                     LEFT JOIN angel_scores a ON a.founder_user_id = p.user_id
+                     LEFT JOIN startup_scores a ON a.founder_user_id = p.user_id
                      JOIN users u ON u.id = p.user_id
                     WHERE p.company_name IS NOT NULL AND p.user_id <> $3 AND NOT COALESCE(u.is_suspended, false)
                       AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w

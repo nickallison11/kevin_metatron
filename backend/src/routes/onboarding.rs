@@ -400,7 +400,7 @@ pub(crate) async fn messaging_welcome(state: &AppState, user_id: Uuid, role: &st
             .ok()
             .flatten();
             let score: Option<i32> =
-                sqlx::query_scalar("SELECT score FROM angel_scores WHERE founder_user_id = $1")
+                sqlx::query_scalar("SELECT score FROM startup_scores WHERE founder_user_id = $1")
                     .bind(user_id)
                     .fetch_optional(&state.db)
                     .await

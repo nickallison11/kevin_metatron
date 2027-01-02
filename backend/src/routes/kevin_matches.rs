@@ -165,7 +165,7 @@ const FETCH_SQL: &str = r#"
     LEFT JOIN users u ON u.id = km.matched_user_id
     LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
-    LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
+    LEFT JOIN startup_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
@@ -204,7 +204,7 @@ const FETCH_TYPED_SQL: &str = r#"
     LEFT JOIN users u ON u.id = km.matched_user_id
     LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
     LEFT JOIN profiles p ON p.user_id = km.matched_user_id
-    LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
+    LEFT JOIN startup_scores a ON a.founder_user_id = km.matched_user_id
     WHERE km.for_user_id = $1 AND km.match_type = $2
       AND NOT COALESCE(u.is_suspended, false)
       AND NULLIF(TRIM(COALESCE(km.display_name, ip.firm_name, p.company_name, '')), '') IS NOT NULL
@@ -335,7 +335,7 @@ pub(crate) async fn deals(state: &AppState, user_id: Uuid) -> Result<Vec<Deal>, 
              LEFT JOIN users u ON u.id = d.other_user_id
              LEFT JOIN profiles p ON p.user_id = d.other_user_id
              LEFT JOIN investor_profiles ip ON ip.user_id = d.other_user_id
-             LEFT JOIN angel_scores a ON a.founder_user_id = d.other_user_id
+             LEFT JOIN startup_scores a ON a.founder_user_id = d.other_user_id
              LEFT JOIN LATERAL (
                  SELECT kf.outcome, kf.reason FROM kevin_feedback kf
                   WHERE kf.user_id = $1 AND kf.about_user_id = d.other_user_id
@@ -379,7 +379,7 @@ pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<V
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
              LEFT JOIN investor_profiles ip_req ON ip_req.user_id = km.for_user_id
-             LEFT JOIN angel_scores a ON a.founder_user_id = km.for_user_id
+             LEFT JOIN startup_scores a ON a.founder_user_id = km.for_user_id
              WHERE km.matched_user_id = $1 AND km.intro_requested_at IS NOT NULL
 
              UNION ALL
@@ -395,7 +395,7 @@ pub(crate) async fn received_intros(state: &AppState, user_id: Uuid) -> Result<V
              JOIN connector_network_contacts cnc ON cnc.id = km.contact_id
              JOIN users u ON u.id = km.for_user_id
              LEFT JOIN profiles p ON p.user_id = km.for_user_id
-             LEFT JOIN angel_scores a ON a.founder_user_id = km.for_user_id
+             LEFT JOIN startup_scores a ON a.founder_user_id = km.for_user_id
              WHERE km.contact_id IS NOT NULL
                AND km.intro_requested_at IS NOT NULL
                AND LOWER(cnc.email) = LOWER($2)

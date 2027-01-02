@@ -620,7 +620,7 @@ async fn weekly_matches_for_investor(
                km.criteria
         FROM kevin_matches km
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
-        LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id
+        LEFT JOIN startup_scores a ON a.founder_user_id = km.matched_user_id
         WHERE km.for_user_id = $1
           AND km.match_type = 'investor_founder'
           AND km.intro_requested_at IS NULL
@@ -848,7 +848,7 @@ async fn monthly_report(
         FROM kevin_matches km
         LEFT JOIN investor_profiles ip ON ip.user_id = km.matched_user_id
         LEFT JOIN profiles p ON p.user_id = km.matched_user_id
-        LEFT JOIN angel_scores a ON a.founder_user_id = km.matched_user_id AND $5
+        LEFT JOIN startup_scores a ON a.founder_user_id = km.matched_user_id AND $5
         WHERE km.for_user_id = $1
           AND km.match_type = $2
           AND km.weekly_email_sent_at >= $3

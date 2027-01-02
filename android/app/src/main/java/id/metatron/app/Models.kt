@@ -188,18 +188,9 @@ data class FounderExtras(
 
 @Serializable data class LogoUrls(val logoUrl: String? = null, val iconUrl: String? = null)
 
+/** The 15-question score (GET /angel-score). No score with too few answers. */
 @Serializable
-data class AngelScore(
-    val score: Int, val teamScore: Int? = null, val marketScore: Int? = null, val tractionScore: Int? = null, val pitchScore: Int? = null,
-    val reasoning: String? = null, val upToDate: Boolean? = null,
-) {
-    val parts get() = listOf("Team" to teamScore, "Market" to marketScore, "Traction" to tractionScore, "Pitch" to pitchScore)
-        .mapNotNull { (l, v) -> v?.let { l to it } }
-}
-
-/** The 15-question score (GET /angel-score/rating). No score with too few answers. */
-@Serializable
-data class AngelRating(val score: Int? = null, val answered: Int, val needed: Int, val questions: Int, val areas: List<Area>, val missing: List<Gap>) {
+data class AngelRating(val score: Int? = null, val answered: Int, val needed: Int, val questions: Int, val areas: List<Area>, val missing: List<Gap>, val upToDate: Boolean = true) {
     @Serializable data class Area(val label: String, val points: Int, val of: Int)
     @Serializable data class Gap(val label: String, val section: String)
 }

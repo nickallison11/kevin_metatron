@@ -216,7 +216,6 @@ struct FounderCards: View {
     @Environment(Session.self) private var session
     @Environment(Store.self) private var store
     @Environment(Book.self) private var book
-    @State private var more = false
 
     private var publicPage: URL? { session.me.map { Config.web.appending(path: "startups/\($0.id.path)") } }
 
@@ -248,6 +247,7 @@ struct FounderCards: View {
                     }
                 }
             }
+            if book.scoring { Text("Updating…").font(.ui(13)).foregroundStyle(Color.muted) }
         }
     }
 
@@ -255,24 +255,10 @@ struct FounderCards: View {
         Card {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("Angel Score").font(.serif(23)); Spacer()
-                Text(book.angel.map { "\($0.score)" } ?? "–").font(.serif(40)); Text("/100").foregroundStyle(Color.muted)
+                Text("–").font(.serif(40)); Text("/100").foregroundStyle(Color.muted)
             }
-            if let a = book.angel {
-                let weakest = a.parts.min { $0.1 < $1.1 }
-                ForEach(a.parts, id: \.0) { ScoreRow(label: $0.0, value: Double($0.1), max: 25, color: $0.0 == weakest?.0 ? .star : .brand) }
-                if let weakest {
-                    HStack {
-                        Text("\(weakest.0) is holding you back.").font(.ui(14)).foregroundStyle(Color.muted); Spacer()
-                        Button("Improve it") { store.tab = .profile }.font(.ui(15, "SemiBold")).frame(minHeight: 44)
-                    }
-                    if let r = a.reasoning.filled {
-                        Text(r).font(.ui(14)).foregroundStyle(Color.muted).lineLimit(more ? nil : 3)
-                        if r.count > 140 { Button(more ? "Less" : "More") { withAnimation { more.toggle() } }.font(.ui(14, "Medium")).frame(minHeight: 44) }
-                    }
-                } else { Text("The breakdown is part of Basic and Pro.").font(.ui(14)).foregroundStyle(Color.muted) }
-                if book.scoring { Text("Updating…").font(.ui(13)).foregroundStyle(Color.muted) }
-            } else if book.scoring { Loader(label: "Scoring") } else {
-                Text("Kevin scores you once your pitch is in.").foregroundStyle(Color.muted)
+            if book.scoring { Loader(label: "Scoring") } else {
+                Text(book.angelNote ?? "Kevin scores you once your pitch is in.").foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

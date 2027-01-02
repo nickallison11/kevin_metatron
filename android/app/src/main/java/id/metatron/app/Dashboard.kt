@@ -312,34 +312,16 @@ private fun RatingCard(r: AngelRating, book: Book) = Card {
         Text("Missing answers", style = ui(14, 500))
         Flow(8) { r.missing.forEach { m -> FilterPill(m.label, false) { book.nav.edit(Part.PitchSection(m.section)) } } }
     }
+    if (book.scoring) Muted("Updating…", size = 13)
 }
 
 @Composable
 private fun AngelCard(book: Book) = Card {
-    val p = palette
-    val context = LocalContext.current
-    var more by rememberSaveable { mutableStateOf(false) }
-    val a = book.angel
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Angel Score", Modifier.weight(1f), style = serif(23))
-        Text(a?.score?.toString() ?: "–", style = serif(40)); Muted(" /100", size = 15)
+        Text("Angel Score", Modifier.weight(1f), style = serif(23)); Text("–", style = serif(40)); Muted(" /100", size = 15)
     }
-    if (a != null) {
-        val weakest = a.parts.minByOrNull { it.second }
-        a.parts.forEach { ScoreRow(it.first, it.second.toDouble(), 25.0, if (it == weakest) p.star else p.brand) }
-        if (weakest == null) Muted("The breakdown is part of Basic and Pro.")
-        else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted("${weakest.first} is holding you back.", Modifier.weight(1f)); Quiet("Improve it") { book.nav.profile() }
-            }
-            a.reasoning.filled?.let {
-                Muted(it, maxLines = if (more) Int.MAX_VALUE else 3)
-                if (it.length > 140) Quiet(if (more) "Less" else "More") { more = !more }
-            }
-        }
-        if (book.scoring) Muted("Updating…", size = 13)
-    } else if (book.scoring) Box(Modifier.fillMaxWidth(), Alignment.Center) { Loader("Scoring") }
-    else Muted("Kevin scores you once your pitch is in.", size = 15)
+    if (book.scoring) Box(Modifier.fillMaxWidth(), Alignment.Center) { Loader("Scoring") }
+    else Muted(book.angelNote ?: "Kevin scores you once your pitch is in.", size = 15)
 }
 
 @Composable

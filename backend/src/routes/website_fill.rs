@@ -293,16 +293,6 @@ pub async fn founder_fill(
     respond(found, pages)
 }
 
-/// The website's text for the Angel Score prompt (every plan, so nobody's
-/// score depends on what they pay). Empty when there is no readable site.
-pub async fn site_text_for_scoring(website: Option<&str>) -> String {
-    let Some(url) = website.and_then(normalize_url) else { return String::new() };
-    match tokio::time::timeout(std::time::Duration::from_secs(20), read_site(&url)).await {
-        Ok(Ok((text, _))) => text.chars().take(8000).collect(),
-        _ => String::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -71,8 +71,9 @@ struct Facts {
     met: Option<String>,
     /// Best match without an intro request: id, name, criteria met.
     pick: Option<(Uuid, String, Option<String>)>,
-    /// Lowest part of the Angel Score, when it's worth working on.
-    weak: Option<(&'static str, i32)>,
+    /// Lowest area of the Angel Score, when it's worth working on: name,
+    /// points, and the most there are.
+    weak: Option<(&'static str, i32, i32)>,
     waiting: usize,
     has_matches: bool,
 }
@@ -110,8 +111,8 @@ const SECTIONS: [(&str, &str, &[&str]); 7] = [
     ("team", "Add your team", &["team_background"]),
 ];
 
-/// Below this, out of 25, a part of the Angel Score is worth working on.
-const WEAK_PART: i32 = 15;
+/// Below this share of its points, an area of the Angel Score is worth working on.
+const WEAK_PERCENT: i32 = 60;
 
 /// Kevin reads a new deck in a minute or two; after this it didn't work.
 const READING_MINUTES: i64 = 10;
@@ -156,15 +157,14 @@ fn choose(f: Facts) -> NextStep {
         let title = if f.founder { format!("Ask for an intro to {name}") } else { format!("Meet {name}") };
         return step("intro", title, criteria.as_deref(), to("match", Some(id.to_string()), "See match"));
     }
-    if let Some((part, score)) = f.weak {
-        let (key, title) = match part {
-            "team" => ("team", "Strengthen your team section"),
-            "market" => ("market", "Strengthen your market section"),
-            "traction" => ("traction", "Strengthen your traction section"),
-            _ => ("overview", "Sharpen your overview"),
+    if let Some((area, points, of)) = f.weak {
+        let (key, title) = match area {
+            "Team" => ("team", "Strengthen your team section"),
+            "Traction" => ("traction", "Strengthen your traction section"),
+            "Product" => ("problem", "Strengthen your problem & solution"),
+            _ => ("market", "Strengthen your market & model"),
         };
-        let part = if part == "pitch" { "Pitch clarity".into() } else { part[..1].to_uppercase() + &part[1..] };
-        return step("score", title.into(), Some(&format!("{part} is the lowest part of your Angel Score: {score} of 25.")), to("edit", Some(key.into()), "Improve it"));
+        return step("score", title.into(), Some(&format!("{area} is the lowest part of your Angel Score: {points} of {of}.")), to("edit", Some(key.into()), "Improve it"));
     }
     if f.waiting > 0 {
         let s = if f.waiting == 1 { "" } else { "s" };
@@ -278,10 +278,11 @@ async fn founder_facts(state: &AppState, id: Uuid, paid: bool, f: &mut Facts) ->
     }
     // The breakdown is part of Basic and Pro.
     if paid {
-        f.weak = super::angel_score::current_parts(state, id)
-            .await?
-            .and_then(|parts| parts.into_iter().min_by_key(|p| p.1))
-            .filter(|p| p.1 < WEAK_PART);
+        f.weak = super::angel_score::rating_of(&state.db, id)
+            .await
+            .map_err(internal)?
+            .and_then(|r| r.weakest())
+            .filter(|(_, points, of)| points * 100 < of * WEAK_PERCENT);
     }
     Ok(())
 }
@@ -349,7 +350,7 @@ mod tests {
         let id = Uuid::nil();
         let mut f = Facts {
             request: Some((id, None)), deck: Deck::None, missing: vec![part()], pitch_done: 6, met: Some("Acme".into()),
-            pick: Some((id, "Beta".into(), Some("You meet 3 of their 4 criteria".into()))), weak: Some(("traction", 9)), waiting: 2, has_matches: true, ..founder()
+            pick: Some((id, "Beta".into(), Some("You meet 3 of their 4 criteria".into()))), weak: Some(("Traction", 9, 18)), waiting: 2, has_matches: true, ..founder()
         };
         let clone = |f: &Facts| Facts {
             founder: f.founder, request: f.request.clone(), deck: f.deck, missing: f.missing.iter().map(|_| part()).collect(), pitch_done: f.pitch_done,
@@ -369,7 +370,7 @@ mod tests {
         f.met = None;
         assert_eq!(choose(clone(&f)).title, "Ask for an intro to Beta");
         f.pick = None;
-        assert_eq!(choose(clone(&f)).detail.as_deref(), Some("Traction is the lowest part of your Angel Score: 9 of 25."));
+        assert_eq!(choose(clone(&f)).detail.as_deref(), Some("Traction is the lowest part of your Angel Score: 9 of 18."));
         f.weak = None;
         assert_eq!(choose(clone(&f)).title, "Waiting to hear from 2 investors");
         f.waiting = 0;

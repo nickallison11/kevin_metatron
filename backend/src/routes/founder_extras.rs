@@ -1,5 +1,5 @@
-//! The signed-up founder's own details and company links, each of which adds
-//! fixed points to their Angel Score, plus facts about their deck for the
+//! The signed-up founder's own details and company links, the accounts that add
+//! points to their Angel Score, plus facts about their deck for the
 //! Startup Profile deck panel.
 
 use std::sync::Arc;
@@ -19,14 +19,12 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new().route("/", get(get_extras).patch(patch_extras))
 }
 
-/// (id, Angel Score points). The card shows each missing one as "+ Your LinkedIn +6".
-const BOOSTS: [(&str, i32); 5] = [("name", 3), ("linkedin", 6), ("company_linkedin", 4), ("x", 2), ("github", 2)];
-
 #[derive(sqlx::FromRow)]
 struct Row {
     first_name: Option<String>,
     last_name: Option<String>,
     linkedin_url: Option<String>,
+    website: Option<String>,
     company_linkedin_url: Option<String>,
     company_x_url: Option<String>,
     company_github_url: Option<String>,
@@ -50,15 +48,12 @@ impl Row {
             _ => false,
         }
     }
-    fn bonus(&self) -> i32 {
-        BOOSTS.iter().filter(|(id, _)| self.filled(id)).map(|(_, p)| p).sum()
-    }
 }
 
 async fn load(db: &sqlx::PgPool, user_id: Uuid) -> Result<Row, sqlx::Error> {
     sqlx::query_as::<_, Row>(
         r#"
-        SELECT u.first_name, u.last_name, u.linkedin_url,
+        SELECT u.first_name, u.last_name, u.linkedin_url, p.website,
                p.company_linkedin_url, p.company_x_url, p.company_github_url,
                p.deck_cover_url, p.deck_pages, p.deck_uploaded_at
         FROM users u LEFT JOIN profiles p ON p.user_id = u.id
@@ -68,25 +63,6 @@ async fn load(db: &sqlx::PgPool, user_id: Uuid) -> Result<Row, sqlx::Error> {
     .bind(user_id)
     .fetch_one(db)
     .await
-}
-
-/// Points the founder's filled-in links add to the Angel Score.
-pub(crate) async fn profile_bonus(db: &sqlx::PgPool, user_id: Uuid) -> i32 {
-    load(db, user_id).await.map(|r| r.bonus()).unwrap_or(0)
-}
-
-/// Re-applies the link points to a stored Angel Score (no Gemini call).
-async fn refresh_angel_score(db: &sqlx::PgPool, user_id: Uuid, bonus: i32) {
-    if let Err(e) = sqlx::query(
-        "UPDATE angel_scores SET score = LEAST(100, COALESCE(base_score, score) + $2) WHERE founder_user_id = $1",
-    )
-    .bind(user_id)
-    .bind(bonus)
-    .execute(db)
-    .await
-    {
-        tracing::error!("refresh_angel_score: {e}");
-    }
 }
 
 #[derive(Serialize)]
@@ -112,9 +88,9 @@ struct ExtrasResponse {
     angel_potential: Option<i32>,
 }
 
-/// What each account still missing adds to the new score: the founder's
+/// What each account still missing adds to the Angel Score: the founder's
 /// LinkedIn 4, and 2 each until three others are shared.
-fn new_boosts(linkedin: bool, missing: Vec<&'static str>, shared: usize) -> Vec<Boost> {
+fn boosts(linkedin: bool, missing: Vec<&'static str>, shared: usize) -> Vec<Boost> {
     let own = (!linkedin).then_some(Boost { id: "linkedin", points: 4 });
     let others = missing.into_iter().filter(|_| shared < 3).map(|id| Boost { id, points: 2 });
     own.into_iter().chain(others).collect()
@@ -122,32 +98,12 @@ fn new_boosts(linkedin: bool, missing: Vec<&'static str>, shared: usize) -> Vec<
 
 async fn respond(state: &AppState, user_id: Uuid) -> Result<Json<ExtrasResponse>, (StatusCode, String)> {
     let r = load(&state.db, user_id).await.map_err(internal)?;
-    let scores: Option<(i32, Option<i32>)> =
-        sqlx::query_as("SELECT score, base_score FROM angel_scores WHERE founder_user_id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(internal)?;
-    let all: i32 = BOOSTS.iter().map(|(_, p)| p).sum();
     let rating = super::angel_score::rating_of(&state.db, user_id).await.map_err(internal)?;
-    let (missing, angel_score, angel_potential) = match rating {
-        Some(new) => {
-            let website: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profiles WHERE user_id = $1 AND NULLIF(TRIM(website), '') IS NOT NULL)")
-                .bind(user_id)
-                .fetch_one(&state.db)
-                .await
-                .map_err(internal)?;
-            let others = ["company_linkedin", "x", "github"];
-            let shared = others.iter().filter(|id| r.filled(id)).count() + usize::from(website);
-            let missing = new_boosts(r.filled("linkedin"), others.into_iter().filter(|id| !r.filled(id)).collect(), shared);
-            (missing, new.score, new.answer_points.map(|p| p + crate::angel_method::link_points(true, 3)))
-        }
-        None => (
-            BOOSTS.iter().filter(|(id, _)| !r.filled(id)).map(|(id, points)| Boost { id, points: *points }).collect(),
-            scores.map(|s| s.0),
-            scores.map(|(score, base)| (base.unwrap_or(score) + all).min(100)),
-        ),
-    };
+    let others = ["company_linkedin", "x", "github"];
+    let shared = others.iter().filter(|id| r.filled(id)).count() + usize::from(set(&r.website));
+    let missing = boosts(r.filled("linkedin"), others.into_iter().filter(|id| !r.filled(id)).collect(), shared);
+    let angel_score = rating.as_ref().and_then(|r| r.score);
+    let angel_potential = rating.and_then(|r| r.answer_points).map(|p| p + crate::angel_method::link_points(true, 3));
     let name = [r.first_name.as_deref(), r.last_name.as_deref()]
         .into_iter()
         .flatten()
@@ -183,7 +139,7 @@ async fn get_extras(
 
 #[derive(Deserialize)]
 struct PatchBody {
-    /// One of the BOOSTS ids.
+    /// name, linkedin, company_linkedin, x or github.
     field: String,
     /// Empty clears it.
     value: String,
@@ -260,8 +216,6 @@ async fn patch_extras(
     if matches!(body.field.as_str(), "linkedin" | "company_linkedin") {
         crate::linkedin::spawn_refresh(state.clone(), user.id);
     }
-    let bonus = profile_bonus(&state.db, user.id).await;
-    refresh_angel_score(&state.db, user.id, bonus).await;
     respond(&state, user.id).await
 }
 

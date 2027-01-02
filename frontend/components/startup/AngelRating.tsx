@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useUpgrade } from "@/components/upgrade/UpgradeProvider";
 import { card, eyebrow } from "@/components/startup/dashboardStyles";
 
-/** The 15-question Angel Score (GET /angel-score/rating). */
+/** The 15-question Angel Score (GET /angel-score). */
 export type AngelRating = {
   /** Null with too few answers. */
   score: number | null;
@@ -18,14 +18,16 @@ export type AngelRating = {
   generated_at: string;
 };
 
-export default function AngelRatingCard({ rating }: { rating: AngelRating }) {
+export default function AngelRatingCard({ rating, updating = false }: { rating: AngelRating; updating?: boolean }) {
   const { openUpgrade } = useUpgrade();
   const { score, areas, missing } = rating;
   return (
     <section className={`${card} p-[22px]`}>
       <div className="flex items-center justify-between gap-2">
         <span className={`${eyebrow} text-[var(--text-muted)]`}>Angel Score</span>
-        <span className="text-xs text-[var(--text-muted)]">Updated {new Date(rating.generated_at).toLocaleDateString()}</span>
+        <span className="text-xs text-[var(--text-muted)]">
+          {updating ? "Updating…" : `Updated ${new Date(rating.generated_at).toLocaleDateString()}`}
+        </span>
       </div>
 
       <div className="flex items-baseline gap-1">

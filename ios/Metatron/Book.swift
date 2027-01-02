@@ -64,15 +64,7 @@ struct DeckRequest: Decodable, Identifiable {
     let message, name, firm: String?
 }
 
-struct AngelScore: Decodable {
-    let score: Int
-    let teamScore, marketScore, tractionScore, pitchScore: Int?
-    let reasoning: String?
-    let upToDate: Bool?
-    var parts: [(String, Int)] { [("Team", teamScore), ("Market", marketScore), ("Traction", tractionScore), ("Pitch", pitchScore)].compactMap { l, v in v.map { (l, $0) } } }
-}
-
-/// The 15-question score (GET /angel-score/rating).
+/// The 15-question score (GET /angel-score).
 struct AngelRating: Decodable {
     struct Area: Decodable { let label: String; let points, of: Int }
     struct Gap: Decodable { let label, section: String }
@@ -81,6 +73,8 @@ struct AngelRating: Decodable {
     let answered, needed, questions: Int
     let areas: [Area]
     let missing: [Gap]
+    /// False once the pitch or deck changed after this score.
+    let upToDate: Bool?
 }
 
 struct CommunityScore: Decodable {
@@ -138,8 +132,9 @@ struct NextStep: Decodable {
     private(set) var logo: Logo?
     private(set) var extras: FounderExtras?
     private(set) var deckRequests: [DeckRequest] = []
-    private(set) var angel: AngelScore?
     private(set) var angelRating: AngelRating?
+    /// Why there is no score.
+    private(set) var angelNote: String?
     private(set) var scoring = false
     private(set) var community: CommunityScore?
     private(set) var reviews: [Review] = []
@@ -217,8 +212,7 @@ struct NextStep: Decodable {
     private func loadFounder() async {
         async let s: StartupProfile?? = get("/profile")
         async let p: [Pitch]? = get("/pitches")
-        async let a: AngelScore?? = get("/angel-score")
-        async let n: AngelRating?? = get("/angel-score/rating")
+        async let n: AngelRating?? = get("/angel-score")
         async let c: CommunityScore? = get("/ratings/mine/summary")
         async let r: [Review]? = get("/ratings/mine")
         async let v: [DeckView]? = get("/deck-views/mine")
@@ -227,7 +221,6 @@ struct NextStep: Decodable {
         async let q: [DeckRequest]? = get("/deck-requests")
         if let s = await s { startup = s }
         if let p = await p { pitch = p.first }
-        if let a = await a { angel = a }
         if let n = await n { angelRating = n }
         if let c = await c { community = c }
         if let r = await r { reviews = r }
@@ -257,11 +250,15 @@ struct NextStep: Decodable {
         await loadNext()
     }
 
-    /// A new Angel Score only when there's none, or the pitch changed since.
+    /// A new Angel Score only when there's none, or the pitch or deck changed since.
     private func updateAngel() async {
-        guard problem == nil, angelRating == nil, angel?.upToDate != true else { return }
+        guard problem == nil, angelRating?.upToDate != true else { return }
         scoring = true
-        if let a: AngelScore = try? await request({ try await API.shared.post("/angel-score") }) { angel = a }
+        do {
+            angelRating = try await request { try await API.shared.post("/angel-score") } as AngelRating?
+            angelNote = nil
+        } catch let e as APIError where e.status == 422 { (angelRating, angelNote) = (nil, e.message) }
+        catch {}
         scoring = false
     }
 

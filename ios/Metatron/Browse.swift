@@ -35,7 +35,6 @@ struct StartupDetail: Decodable {
         var line: ReviewLine { ReviewLine(id: id, stars: overallStars, label: label, comment: comment, at: createdAt) }
     }
     let profile: Profile
-    let angelScore: AngelScore?
     let angelRating: AngelRating?
     let communityScore: CommunityScore?
     let reviews: [Entry]
@@ -408,11 +407,6 @@ struct StartupPage: View {
                     Card {
                         HStack(alignment: .firstTextBaseline, spacing: 4) { Text("Angel Score").font(.serif(23)); Spacer(); Text(r.score.map(String.init) ?? "–").font(.serif(36)); Text("/100").foregroundStyle(Color.muted) }
                         Text(r.score == nil ? "Not enough answers yet." : "Based on what the founder told us.").font(.ui(14)).foregroundStyle(Color.muted)
-                    }
-                } else if let a = d.angelScore {
-                    Card {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) { Text("Angel Score").font(.serif(23)); Spacer(); Text("\(a.score)").font(.serif(36)); Text("/100").foregroundStyle(Color.muted) }
-                        ForEach(a.parts, id: \.0) { ScoreRow(label: $0.0, value: Double($0.1), max: 25) }
                     }
                 }
                 ReviewsCard(title: "Reviews", stars: d.communityScore?.communityScore, count: d.communityScore?.ratingCount ?? 0, reviews: d.reviews.map(\.line))

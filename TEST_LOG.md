@@ -63,6 +63,14 @@ Open question for Nick: the cheque criterion counts as met when the investor's r
 
 ## Test runs
 
+### 2027-01-02, new Angel Score everywhere on dev (e1c456ce, migration 0160), $0.44 (limit was $0.80)
+- Changed: lists, match cards, startup page, emails, next step, MCP search and Kevin's context read the 15-question score (view `startup_scores`). Website reading, the old scoring and the old link points are gone. `angel_scores` is left in place, unused. A new score only when what the AI reads changed (`material_hash`), at most once per 10 minutes and 3 a day, and not while a new deck is being read.
+- Free: `cargo test` 175 passed, web type check, iPhone and Android builds. 26 checks on a throwaway database without AI: 25 passed; the other (points per area for a paid account) was the test setup and was right on dev.
+- Found and fixed before deploying: the new one-at-a-time lock blocked itself (`then_some` builds its value even when it isn't used; use `then`).
+- Paid: 15 startups, one scoring each (3 readings), all answered. 12 got a score, 3 have too few answers. The 16th has no stage, so no call. Results: /root/paid_data/angel_scores_20270102 on KVM2.
+- Seen on screen: startup page and Browse Startups (new numbers after its 5-minute cache).
+- Not covered: the founder's own dashboard card on screen, both apps on screen, a real email, what Kevin says about the score.
+
 ### 2027-01-01, fit-only matching on dev (b6f18a27), $0.0075 (limit was $0.20)
 - Changed: the Angel Score no longer picks or orders the startups an investor is matched with and no longer reaches the AI; the person's own saved LinkedIn line goes into the ranking; company links (website, LinkedIn, X, GitHub) on the startup page.
 - Free: `cargo test` 171 passed, web type check, iPhone and Android builds. Random pick, 200 draws of 5 from 17 startups: score 29 picked 52 times, score 85 63 times.
